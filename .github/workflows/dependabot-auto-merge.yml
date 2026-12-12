@@ -1,7 +1,7 @@
 name: Dependabot auto-merge
 
 on:
-  pull_request_target:
+  pull_request:
     branches: [main]
 
 permissions: {}
@@ -52,6 +52,22 @@ jobs:
 
           echo "::error::Could not verify every commit as a signed Dependabot commit."
           exit 1
+      # Runs before any third-party action: a pull request that changes anything other than
+      # npm manifests (for example a bump of an action used here) never runs it with a write token.
+      - name: Allow only npm manifest changes
+        id: files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" |
+             jq -e 'add | length > 0 and all(.[]; (.status == "added" or .status == "modified" or .status == "removed") and (.filename == "package.json" or .filename == "pnpm-lock.yaml"))' > /dev/null; then
+            exit 0
+          fi
+          echo "::notice::This update changes files other than npm manifests and needs the maintainer."
+          exit 1
       - uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
         id: metadata
       - name: Manage auto-merge
@@ -61,6 +77,7 @@ jobs:
           # Updates to GitHub Actions need the maintainer's approval.
           ELIGIBLE: >-
             ${{ steps.commits.outcome == 'success' &&
+            steps.files.outcome == 'success' &&
             steps.metadata.outcome == 'success' &&
             steps.metadata.outputs.package-ecosystem == 'npm_and_yarn' &&
             (steps.metadata.outputs.update-type == 'version-update:semver-minor' ||
