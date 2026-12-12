@@ -4,7 +4,7 @@ Date: 2026-12-12
 
 ## Status
 
-Proposed
+Accepted (Nathan Delenclos, autonomous V1 session delegated to the coordinator agent, 2026-12-12)
 
 ## Context and problem
 
