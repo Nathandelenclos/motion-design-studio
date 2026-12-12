@@ -1,5 +1,7 @@
 name: PR title
 
+# Convention check, not a security control: a pull request can edit this workflow,
+# but any change under .github/ is gated by risk-gate (ADR-0004).
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
