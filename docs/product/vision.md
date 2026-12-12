@@ -59,7 +59,7 @@ Candidates from the maintainer's research, to confirm ticket by ticket: Remotion
 
 ## Studio experience
 
-The studio must look good, feel alive and be usable without reading the docs. The design system ticket turns these rules into tokens, components and checks.
+The studio must look good, feel alive and be usable without reading the docs. The [studio design system](../development/design-system.md) defines the tokens, components, wireframes and checks for these rules.
 
 - **Familiar layout.** Preview in the centre, timeline below, inspector on the right, project and videos on the left, like the video editors people already know (Jakob's law).
 - **One main action per screen.** The next step of the pipeline is always the primary button: approve the script, generate the voice, render. Advanced settings stay folded until needed.
