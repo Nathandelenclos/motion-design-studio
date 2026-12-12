@@ -19,6 +19,7 @@ The ubiquitous language of motion-design-studio. Code, docs, tickets and the stu
 | Narration clip | The generated audio of one scene's narration, with its word timings. | narration |
 | Word timing | Start and end time of each spoken word in a narration clip. | narration |
 | Caption | A subtitle segment built from word timings. | narration |
+| Alignment | Computing the word timings of a narration clip from its audio and its narration, when the provider returns none. | narration |
 | Music bed | A music track placed under a video, with fades and volume. | music |
 | Library | Music and sound-effect files the project owns, with source and license. | music |
 | Beat grid | The beat positions of a music bed, used to place scene cuts. | music |
@@ -34,8 +35,18 @@ The ubiquitous language of motion-design-studio. Code, docs, tickets and the stu
 | Contact sheet | Stills of every scene assembled in one image, used to check a video. | render |
 | Check | The validations a video must pass before it is declared done. | render |
 | Comment | A note pinned to a frame or a frame range for the agent to apply. | review |
+| Provider | An external service that generates speech, music, sound effects, word timings or text, called with the user's key. | providers |
+| Provider key | The user's API key for a provider, read from the environment or the OS keychain. | providers |
+| Generation key | The hash of provider, model, voice, settings and text that identifies one generated output. | providers |
+| Take | One of several outputs generated for the same request. | providers |
 | Cost | The estimated price of a provider call. | spending |
 | Budget | The maximum cost allowed for a project; calls beyond it are refused. | spending |
+| Paid call | One request to a provider that is billed to the user. | spending |
+| Cost ceiling | The highest cost a caller accepts for one command; a higher estimate is refused. | spending |
+| Permit | The approval that `spending` issues for one paid call; every provider port requires it. | spending |
+| Claim | The local record of a paid call that started and has no recorded outcome yet. | spending |
+| Ledger | The record of the paid calls of a project, one line per call. | spending |
+| Usage | What a provider reports having billed for a call: characters, seconds or tokens. | spending |
 | Command | One named operation with a public input, result and execution policy shared by the entry points that expose it. | catalog |
 | Command catalog | The registry that describes commands and dispatches their invocations under a common policy. | catalog |
 | Command invocation | A call to a named command with its input and caller's execution context. | catalog |
