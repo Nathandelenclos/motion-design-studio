@@ -57,7 +57,7 @@ Pull requests merge through GitHub auto-merge. A required check named `risk-gate
 | Release and install | `cliff.toml`, `.npmrc`, `pnpm-workspace.yaml`, `.node-version`, `pnpm-lock.yaml`, `package.json` `publishConfig`, `files`, `bin`, `engines` and `packageManager` |
 | Breaking change | `!` before the colon in the title; a `BREAKING CHANGE:` or `BREAKING-CHANGE:` footer in the body; either one in any commit |
 
-Dependabot npm minor and patch updates that pass the provenance check of `dependabot-auto-merge` are exempt from the lockfile and `package.json` rules; every other dependency change is gated. ADR-only changes follow the maintainer acceptance process of the ADR index.
+Only dependency fields of `package.json` and lockfile entries belonging to a verified Dependabot npm minor or patch update are exempt. `risk-gate` verifies that provenance itself for the exact revision under evaluation, with the same rules as `dependabot-auto-merge` (every commit authored by Dependabot, verified, committed by `web-flow`), and gates the pull request when the proof is unavailable. Every other dependency or tooling change is gated. ADR-only changes follow the maintainer acceptance process of the ADR index.
 
 Input that `risk-gate` cannot read in full counts as a risk. This covers a truncated file list, a missing patch for a file in `src/` and more than 250 commits.
 
@@ -70,10 +70,10 @@ Input that `risk-gate` cannot read in full counts as a risk. This covers a trunc
 - When the repository owner adds `human-approved`, `risk-gate` records a `human-approved` commit status on the head for the current base branch.
 - A risky pull request passes only with both the label and that status, written by `github-actions[bot]`, on the current head and base.
 - A new commit, a rebase or a new base voids the approval. `risk-gate` removes the label whenever the head and base have no matching approval, on risky and routine pull requests alike.
-- Each approval is bound to the pull request number, the reviewed head SHA, and the base ref and SHA. `risk-gate` discards stale events and publishes its result for that exact revision only. Label removal is asynchronous cleanup, not the control.
+- Approval is accepted only when a trusted record written by `risk-gate` explicitly identifies the pull request number, the reviewed head SHA, the base ref and SHA, and the risk-relevant metadata (title, body, rule matches) the maintainer reviewed. A revision mismatch or a revocation blocks the merge. `risk-gate` discards stale events and publishes its result for that exact revision only. Label removal is asynchronous cleanup, not the control.
 - A label added by anyone else records nothing.
 
-Autonomous merge of risky pull requests is enabled only after a dry run shows that GitHub accepts the required `risk-gate` result exclusively from the trusted workflow and rejects a same-name result from a workflow the pull request controls, and that a stale or revoked approval is rejected at merge time. Until both are shown, risky pull requests are merged by hand.
+`risk-gate` is made a required check, and auto-merge is enabled for risky pull requests, only after a dry run proves that GitHub accepts its result only from the trusted workflow and rejects stale results after an approval is revoked or the risk-relevant metadata changes. Until then, risky pull requests are merged by hand.
 
 Related decisions of the maintainer: a legitimate test deletion passes `test-guard` with `human-approved`; Dependabot updates of GitHub Actions need the label because they touch `.github/**`.
 
@@ -89,7 +89,7 @@ Related decisions of the maintainer: a legitimate test deletion passes `test-gua
 - Until AI review is required (MDS-5), a routine pull request merges on CI checks alone.
 - Agents on the maintainer's machine use the maintainer's GitHub login. They can add `human-approved` or edit the ruleset, and `risk-gate` cannot tell them apart from the maintainer. Preventing this is deferred to MDS-51.
 - Anyone with write access to the repository can forge the label and the status.
-- A commit pushed between the review and the click receives the approval. The run logs the approved commit SHA.
+- The maintainer approves a specific head SHA. A commit pushed between the review and the click does not match the record and blocks the merge until a new approval.
 - On a risky pull request, each rebase after `main` moves asks for the label again.
 - Whether a pull request can satisfy the required check with its own job named `risk-gate` is not verified yet.
 
@@ -97,7 +97,7 @@ Related decisions of the maintainer: a legitimate test deletion passes `test-gua
 
 - The maintainer accepts this ADR before the `risk-gate` workflow merges.
 - The dry run of the workflow checks the job name question above.
-- The required check is added to the ruleset after `risk-gate` has reported once. An agent applies ruleset changes only after the maintainer approves the exact command.
+- The required check is added to the ruleset only after the dry run above succeeds. An agent applies ruleset changes only after the maintainer approves the exact command.
 - Until `risk-gate` is required, agents do not enable auto-merge on MDS-4 pull requests.
 - MDS-9 narrows the project format path, MDS-51 addresses agents applying the label.
 
