@@ -4,7 +4,7 @@ export default defineConfig({
   entry: ["src/cli/main.ts"],
   platform: "node",
   format: "esm",
-  target: "node26",
+  target: "node22.12",
   fixedExtension: true,
   dts: false,
 });
