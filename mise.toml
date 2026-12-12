@@ -1,0 +1,5 @@
+# Kaneo CLI targets the motion-design-studio board on the maintainer's instance.
+# The workspace id is not a secret.
+[env]
+KANEO_PROFILE = "perso"
+KANEO_WORKSPACE = "hwfxg1IlIOHQipYMDYIxd4pkk31S5T5m"

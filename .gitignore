@@ -1,0 +1,10 @@
+node_modules/
+dist/
+out/
+coverage/
+.env
+.env.*
+.claude/worktrees/
+.claude/settings.local.json
+.remotion/
+test-results/

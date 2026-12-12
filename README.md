@@ -1,5 +1,28 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# MotionDesignHarness
+# motion-design-studio
 
-Created in [T3 Code](https://t3.codes).
+Make motion design videos with your coding agent. You describe the video; Claude Code, Codex or another agent writes the theme, the script and the scenes as code, generates the voice-over and the music, and renders an MP4. A local studio shows the result on a timeline, and you leave comments on frames for the agent to apply.
+
+> **Status: pre-alpha.** Nothing is usable yet. The scope is in [docs/product/vision.md](docs/product/vision.md) and the work is tracked in the issues.
+
+## Planned features
+
+- Projects with several videos sharing one theme: colours, typography, easing and durations as typed tokens.
+- A script written before any animation: scenes, narration, intent and timing.
+- Voice-over with ElevenLabs or OpenAI, timed by word timestamps, with subtitles.
+- Music from a local library or generated, with fades and ducking under the voice, plus sound effects tied to frames.
+- 2D scenes in React and 3D scenes with Three.js, rendered by [Remotion](https://www.remotion.dev).
+- Four ways for the AI to drive it: skills and CLI commands, an MCP server, your agent launched from the studio, or a built-in chat with your own LLM key.
+
+## Remotion license
+
+motion-design-studio is Apache-2.0, but it renders with Remotion, which has its own license: free for individuals and companies of up to three people, paid for larger companies. Check [Remotion's license](https://www.remotion.dev/license) before you use it at work.
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents read [AGENTS.md](AGENTS.md). Security issues: [SECURITY.md](SECURITY.md).
+
+## License
+
+[Apache-2.0](LICENSE)

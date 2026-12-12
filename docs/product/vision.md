@@ -1,0 +1,86 @@
+# Product vision and scope
+
+Status: framing agreed with the maintainer on 2026-12-12. Durable technical choices still need their ADR.
+
+## Goal
+
+motion-design-studio lets a coding agent (Claude Code, Codex, Cursor and others) produce motion design videos as code. The agent writes React and Three.js code, generates voice-over, music and sound effects through provider APIs, and renders an MP4. A local studio shows the result on a timeline so a person can review it and leave comments for the agent.
+
+It follows the model of [open-slide](https://github.com/1weiho/open-slide), which does the same for slide decks: the content is code in the user's repository, the agent writes it, and the tool provides the runtime, the preview and the skills.
+
+## Decisions taken during framing
+
+| Topic | Decision |
+| --- | --- |
+| Product shape | CLI and local studio. `npx motion-design-studio init` creates a project folder; `pnpm dev` opens the studio in the browser. No hosted service. |
+| Rendering | [Remotion](https://www.remotion.dev) for the timeline, audio and encoding, Three.js through `@remotion/three` for 3D scenes. |
+| AI entry points | All four: skills and CLI commands for external agents, an MCP server, an agent launched from the studio (the user's own Claude Code or Codex CLI), and a built-in chat with the user's own LLM key. |
+| Voice | ElevenLabs and OpenAI text-to-speech, behind one provider interface. |
+| Music | Local library first, AI-generated music as a second provider. |
+| Sound effects | Generated (ElevenLabs) or taken from a library, placed on animation events. |
+| Repository | Public on GitHub, English everywhere, Apache-2.0. |
+| Workflow | The workflow in [docs/development/workflow.md](../development/workflow.md): approved plan per ticket, ADRs accepted by the maintainer, Grace review, AI review, risk gate, auto-merge, continuous release. |
+
+## Remotion license
+
+Remotion is source-available, not open source. It is free for individuals and for companies of up to three people; larger companies need a company license from Remotion. motion-design-studio itself is Apache-2.0, but a project that renders with it depends on Remotion. The README and the docs must say so plainly. The rendering ADR records this cost and whether a second renderer under an open license is worth planning.
+
+## Concepts
+
+- **Project.** A folder created by `init`. It holds one theme and any number of videos, plus shared assets (fonts, logos, music library).
+- **Theme.** Colours, typography, spacing, easing curves and motion durations, as typed tokens. Every scene reads the theme instead of hard-coded values.
+- **Video.** One deliverable: format (16:9, 9:16, 1:1), frame rate, script, scenes, audio tracks and render settings.
+- **Script.** The scenario, written first: scenes in order, each with its narration text, intent, duration target and visual notes. Agents write and revise it before any animation code.
+- **Scene.** One React component, 2D or 3D, timed by the script and the voice-over.
+- **Audio track.** Voice-over clips (one per scene, cached by text and voice), music beds with fades and ducking under the voice, and sound effects tied to frames.
+- **Render.** A Remotion render to MP4 (and GIF for short loops), with the settings saved in the video.
+
+## Pipeline
+
+1. Define or pick a theme.
+2. Write the script.
+3. Generate the voice-over. Word timestamps set scene durations and subtitle timing.
+4. Add music and sound effects.
+5. Write the scenes, 2D or 3D.
+6. Preview in the studio, comment on frames, let the agent apply the comments.
+7. Render.
+
+Each step is a CLI command and a skill, so an agent can run the whole pipeline or one step. The MCP server, the studio agent and the built-in chat call the same command catalog, so all four entry points follow the same rules.
+
+## Toolbox
+
+Candidates from the maintainer's research, to confirm ticket by ticket: Remotion, Three.js and `@remotion/three`, maath for easing and vector maths, a physics engine (Ammo.js or Rapier, ADR needed), TSL textures for procedural materials, SVGO for imported SVG, FFmpeg through Remotion, gifski for GIF export. SuperCollider, FluidSynth, pbrt-v4 and OpenImageIO are out of scope for the first versions.
+
+## Security rules
+
+- Provider keys come from environment variables or the user's OS keychain. They are never written to project files, logs, renders or MCP responses.
+- Generated audio is cached inside the project folder. Nothing is uploaded except the text sent to the chosen provider.
+- The studio agent bridge only runs the agent CLI the user configured, inside the project folder.
+
+## Out of scope for now
+
+- Hosted or multi-user service.
+- Collaborative real-time editing.
+- Direct manipulation editing of the timeline (drag to retime). The studio shows the timeline and collects comments; the agent edits the code. To revisit after the first release.
+
+## Phases
+
+The board uses one label per phase.
+
+| Phase | Content |
+| --- | --- |
+| Workflow | Repository settings, CI, risk gate, AI review, autofix, release, Grace |
+| Foundation | Stack ADRs, CLI `init`, project and video model, theme tokens |
+| Studio | Local studio, preview, timeline, comments, render |
+| Script | Script format, script skill, theme skill |
+| Audio | Voice providers, music library and generation, sound effects, mixing |
+| AI | Command catalog, skills, MCP server, studio agent bridge, BYOK chat |
+| 3D | Three.js scenes, camera and lights, physics, procedural materials |
+| Docs | Documentation site, examples gallery, community files |
+
+## Open questions
+
+- Project file format: TypeScript config (`video.config.ts`) or JSON with a schema. Decided in the project model ADR.
+- Package layout: one package or a small monorepo (CLI, studio, Remotion helpers).
+- Physics engine: Ammo.js or Rapier.
+- Subtitles: burned into the video, exported as SRT, or both.
