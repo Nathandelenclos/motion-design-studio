@@ -1,0 +1,19 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "files": {
+    "includes": [
+      "src/**",
+      "biome.json",
+      "tsconfig.json",
+      "tsdown.config.ts",
+      "vitest.config.ts",
+      "!!test/architecture/fixtures",
+      "!!dist"
+    ]
+  },
+  "linter": {
+    "rules": {
+      "preset": "recommended"
+    }
+  }
+}

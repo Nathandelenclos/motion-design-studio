@@ -50,11 +50,20 @@ Codex: the global `hoppr-grace` plugin is disabled for this repository in `.code
 
 ## Commands
 
+Use Node 26 and pnpm 11. The repository pins their development versions in `.node-version` and `package.json`.
+
 ```sh
-pnpm install              # dependencies
+pnpm install --frozen-lockfile
+pnpm lint                 # Biome lint
+pnpm typecheck            # TypeScript without emitting files
+pnpm test                 # Vitest
 pnpm lint:architecture    # dependency rules of ADR-0002 on src/
 pnpm test:architecture    # tests of those rules
+pnpm build                # bundle the CLI into dist/main.mjs
+node dist/main.mjs --help  # run help from the local build
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md#development) to run the packed binary through `npx`.
 
 <!-- grace:begin -->
 Au premier échange d’une nouvelle conversation (thread), avant de traiter la demande, suis `grace-update` pour vérifier le kit local : récupère le manifeste avec `grace_check_installation({ harness, locale })`, valide-le et lis sa procédure courante. Si le MCP est indisponible, utilise le repli public prévu par la skill. Une demande explicite de mise à jour autorise son application après sauvegarde ; sinon, propose **Mettre à jour / Plus tard**.
