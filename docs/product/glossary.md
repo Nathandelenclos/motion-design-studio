@@ -15,6 +15,7 @@ The ubiquitous language of motion-design-studio. Code, docs, tickets and the stu
 | Token | One named theme value: colour, font, spacing, duration or easing. | theme |
 | Sonic identity | The mapping from animation events to sound effects. | theme |
 | Voice | A provider voice used for narration. | narration |
+| `voice` | Command that generates missing narration clips and word timings. | narration |
 | Narration clip | The generated audio of one scene's narration, with its word timings. | narration |
 | Word timing | Start and end time of each spoken word in a narration clip. | narration |
 | Caption | A subtitle segment built from word timings. | narration |
@@ -22,6 +23,7 @@ The ubiquitous language of motion-design-studio. Code, docs, tickets and the stu
 | Library | Music and sound-effect files the project owns, with source and license. | music |
 | Beat grid | The beat positions of a music bed, used to place scene cuts. | music |
 | Sound effect | A short sound placed on a frame. | sound-effects |
+| `sfx` | Command that places sound effects from the library. | sound-effects |
 | Cue | A named animation event emitted by a scene at a frame, which can trigger a sound effect. | sound-effects |
 | Ducking | Lowering the music bed while narration plays. | mix |
 | Loudness target | The integrated loudness a render must reach for its platform, in LUFS. | mix |
