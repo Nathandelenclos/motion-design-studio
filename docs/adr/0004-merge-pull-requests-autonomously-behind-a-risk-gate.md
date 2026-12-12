@@ -68,11 +68,12 @@ Input that `risk-gate` cannot read in full counts as a risk. This covers a trunc
 ### Label lifecycle
 
 - The maintainer explicitly approves the pull request number, the reviewed head SHA, the base ref and SHA, and the reviewed risk metadata (title, body, rule matches). Only the protected `risk-gate` workflow may record that approval. `human-approved` displays the approval; it is not the record.
+- `risk-gate` evaluates the effective squash commit title and body, including overrides on the auto-merge request. An approval becomes invalid if either changes, and merging stays blocked if either cannot be verified.
 - A missing, revoked or mismatched record blocks the merge. A new commit, a rebase, a new base or a change to the risk metadata makes the record mismatch.
 - `risk-gate` discards stale events and publishes its result for the exact revision only. Removing the label is asynchronous cleanup, not the control.
 - A label added by anyone other than the repository owner records nothing.
 
-Keep merges manual until a dry run confirms that GitHub accepts only the trusted workflow's result and blocks merging immediately after approval revocation or a change to the head, base or risk metadata. The dry run includes a routine pull request that becomes risky without a new commit. Enable auto-merge for agents only after these checks pass and `risk-gate` is required. Until then, only the maintainer starts a merge, by merging a reviewed pull request or enabling auto-merge on it; agents do not enable auto-merge themselves. The one exception is a verified Dependabot npm minor or patch update, which `dependabot-auto-merge` may still queue because it is exempt from the risk rules above.
+Keep merges manual until a dry run confirms that GitHub accepts only the trusted workflow's result and blocks merging immediately after approval revocation or a change to the head, base or risk metadata. The dry run includes a routine pull request that becomes risky without a new commit. Enable auto-merge for agents only after these checks pass and `risk-gate` is required. Until then, only the maintainer starts a merge, by merging a reviewed pull request or enabling auto-merge on it; agents do not enable auto-merge themselves. During rollout, `dependabot-auto-merge` may merge a verified Dependabot npm minor or patch update only after required checks pass and only if GitHub enforces the verified head SHA at merge time (the auto-merge request carries the expected head commit). Otherwise, the maintainer merges it.
 
 Related decisions of the maintainer: deleting a test file triggers `risk-gate`, and `test-guard` permits the deletion only when the protected workflow has recorded a valid approval for the current PR revision and risk metadata; Dependabot updates of GitHub Actions need the label because they touch `.github/**`.
 
@@ -95,7 +96,7 @@ Related decisions of the maintainer: deleting a test file triggers `risk-gate`, 
 ### Follow-up
 
 - The maintainer accepts this ADR before the `risk-gate` workflow merges.
-- The dry run of the workflow checks the job name question above, revocation, head, base and metadata changes, and a routine pull request that becomes risky without a new commit.
+- The dry run of the workflow checks the job name question above, revocation, head, base and metadata changes, squash title and body overrides on the auto-merge request, and a routine pull request that becomes risky without a new commit.
 - The required check is added to the ruleset only after the dry run above succeeds. An agent applies ruleset changes only after the maintainer approves the exact command.
 - Until `risk-gate` is required, agents do not enable auto-merge on MDS-4 pull requests.
 - MDS-9 narrows the project format path, MDS-51 addresses agents applying the label.
