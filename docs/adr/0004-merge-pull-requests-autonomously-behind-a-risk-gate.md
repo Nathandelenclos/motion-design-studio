@@ -54,21 +54,26 @@ Pull requests merge through GitHub auto-merge. A required check named `risk-gate
 | Provider keys | `src/{narration,music,sound-effects,assistant}/infrastructure/**`, `src/catalog/compose.ts`, `src/**` paths containing `key`, `secret` or `credential`; added lines with `@napi-rs/keyring` or matching `process.env.*(KEY\|TOKEN\|SECRET)` |
 | Project format | `src/project/{domain,infrastructure}/**`, until MDS-9 narrows the path |
 | Test and lint configuration | `biome.json*`, `tsconfig*.json`, `vitest.config.*`, `playwright.config.*`, `.dependency-cruiser.cjs`, `scripts/lint-architecture.js`, `lefthook.yml`, `commitlint.config.*`, `.gitleaks*`, `osv-scanner.toml`, `package.json` `scripts` |
-| Release and install | `cliff.toml`, `.npmrc`, `pnpm-workspace.yaml`, `package.json` `publishConfig`, `files` and `bin` |
+| Release and install | `cliff.toml`, `.npmrc`, `pnpm-workspace.yaml`, `.node-version`, `pnpm-lock.yaml`, `package.json` `publishConfig`, `files`, `bin`, `engines` and `packageManager` |
 | Breaking change | `!` before the colon in the title; a `BREAKING CHANGE:` or `BREAKING-CHANGE:` footer in the body; either one in any commit |
+
+Dependabot npm minor and patch updates that pass the provenance check of `dependabot-auto-merge` are exempt from the lockfile and `package.json` rules; every other dependency change is gated. ADR-only changes follow the maintainer acceptance process of the ADR index.
 
 Input that `risk-gate` cannot read in full counts as a risk. This covers a truncated file list, a missing patch for a file in `src/` and more than 250 commits.
 
 ### Trust boundary
 
-`risk-gate` runs on `pull_request_target`, so the workflow and the rules come from the base branch. It never checks out or runs pull request code. It reads files and commits through the API as data, and passes pull request text through environment variables, never into a shell command.
+`risk-gate` runs from the protected `main` base SHA and treats pull request content as data. On GitHub that means `pull_request_target`, which GitHub blocks by default on public repositories since 2 December 2026: the repository needs an Actions event policy that allows it for this workflow path only. It never checks out or runs pull request code. It reads files and commits through the API as data, and passes pull request text through environment variables, never into a shell command.
 
 ### Label lifecycle
 
 - When the repository owner adds `human-approved`, `risk-gate` records a `human-approved` commit status on the head for the current base branch.
 - A risky pull request passes only with both the label and that status, written by `github-actions[bot]`, on the current head and base.
 - A new commit, a rebase or a new base voids the approval. `risk-gate` removes the label whenever the head and base have no matching approval, on risky and routine pull requests alike.
+- Each approval is bound to the pull request number, the reviewed head SHA, and the base ref and SHA. `risk-gate` discards stale events and publishes its result for that exact revision only. Label removal is asynchronous cleanup, not the control.
 - A label added by anyone else records nothing.
+
+Autonomous merge of risky pull requests is enabled only after a dry run shows that GitHub accepts the required `risk-gate` result exclusively from the trusted workflow and rejects a same-name result from a workflow the pull request controls, and that a stale or revoked approval is rejected at merge time. Until both are shown, risky pull requests are merged by hand.
 
 Related decisions of the maintainer: a legitimate test deletion passes `test-guard` with `human-approved`; Dependabot updates of GitHub Actions need the label because they touch `.github/**`.
 

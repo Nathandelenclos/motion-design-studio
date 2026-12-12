@@ -44,6 +44,7 @@ The `main` ruleset requires branches to be up to date before merging. An `update
 
 - It runs on pushes to `main` and every hour. The schedule is needed because a merge made by auto-merge enabled with `GITHUB_TOKEN`, as for Dependabot, does not trigger `push` workflows.
 - It only touches pull requests from this repository, not from forks, and uses `gh pr update-branch --rebase`.
+- It excludes Dependabot pull requests from token rebases and comments `@dependabot rebase` on them instead, so every commit still passes the provenance check of `dependabot-auto-merge`. If Dependabot cannot rebase, the pull request stays open for the maintainer.
 - It uses the `PAT` secret, because commits pushed with `GITHUB_TOKEN` do not trigger CI. The token's scope, expiry and rotation are in [Secrets](../development/workflow.md#secrets).
 - A rebase conflict raises a warning and the workflow moves on to the next pull request.
 
@@ -67,7 +68,7 @@ The `main` ruleset requires branches to be up to date before merging. An `update
 - The strict (up to date) policy is turned on once `update-branches` works, with the maintainer's approval of the exact command.
 - The `update-branches` pull request verifies two unknowns:
   - whether rebasing over workflow changes needs the token's `workflows` permission;
-  - whether a rebased Dependabot pull request still passes the commit check of `dependabot-auto-merge`, which only accepts signed Dependabot commits and disables auto-merge otherwise.
+  - that a Dependabot pull request rebased through `@dependabot rebase` still passes the commit check of `dependabot-auto-merge`.
 
 ## Links
 
