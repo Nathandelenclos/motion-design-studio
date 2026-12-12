@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
+import process from "node:process";
 import { build } from "vite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "./run.js";
@@ -40,9 +41,6 @@ describe("init command", () => {
       const schema = await readFile(resolve(project, dirname(file), data.$schema), "utf8");
       expect(JSON.parse(schema)).toMatchObject({ type: "object" });
     }
-    expect(JSON.parse(await read("package.json")).dependencies).toHaveProperty(
-      "motion-design-studio",
-    );
     expect(await read("AGENTS.md")).toContain(".agents/skills/");
     expect(await read("CLAUDE.md")).toContain(".claude/skills/");
     expect(await readdir(join(project, "library", "music"))).toEqual([]);
@@ -71,15 +69,27 @@ describe("init command", () => {
     expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
   });
 
-  it("preserves a non-empty directory by default and replaces only generated files with force", async () => {
+  it("resolves a relative project path from the invoking directory", async () => {
+    expect(await runCli(["init", relative(process.cwd(), project), "--no-install"], output)).toBe(
+      0,
+    );
+    expect(JSON.parse(await read("motion.json")).name).toBe("My Project");
+  });
+
+  it("refuses a non-empty directory and leaves its files intact", async () => {
     await mkdir(project);
     await writeFile(join(project, "motion.json"), "old manifest");
-    await writeFile(join(project, "notes.txt"), "keep me");
 
     expect(await runCli(["init", project, "--no-install"], output)).toBe(1);
     expect(output.error).toHaveBeenCalledWith(expect.stringContaining("--force"));
-    expect((await readdir(project)).sort()).toEqual(["motion.json", "notes.txt"]);
+    expect(await readdir(project)).toEqual(["motion.json"]);
     expect(await read("motion.json")).toBe("old manifest");
+  });
+
+  it("replaces generated files and preserves unrelated files when forced", async () => {
+    await mkdir(project);
+    await writeFile(join(project, "motion.json"), "old manifest");
+    await writeFile(join(project, "notes.txt"), "keep me");
 
     expect(await runCli(["init", project, "--force", "--no-install"], output)).toBe(0);
     expect(JSON.parse(await read("motion.json")).formatVersion).toBe(1);

@@ -1,3 +1,4 @@
+import { basename, resolve } from "node:path";
 import { z } from "zod";
 import type { CreateProjectUseCase } from "../application/use-cases/create-project.js";
 
@@ -35,7 +36,8 @@ export function initCommand(createProject: CreateProjectUseCase) {
       if (!result.success) {
         throw new Error("Provide a project directory and valid init options.");
       }
-      await createProject.execute(result.data);
+      const directory = resolve(result.data.directory);
+      await createProject.execute({ ...result.data, directory, name: basename(directory) });
       return outputSchema.parse({ created: true });
     },
   };

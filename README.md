@@ -36,5 +36,8 @@ a silent 2D example, and agent instructions. The command uses the invoking packa
 Use `--no-install` to write the files offline. The project directory must be empty unless you pass
 `--force`. With `--force`, files with the same names as the generated files are replaced.
 
+Private development builds omit the unpublished CLI from the generated dependencies.
+Release builds pin the generated project to their own CLI version.
+
 The example scene is in `videos/example/scenes/intro.tsx`. Project composition discovery and the
 CLI render command are planned separately.

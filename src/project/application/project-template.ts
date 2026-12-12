@@ -49,7 +49,10 @@ const scriptSchema = z.strictObject({
 
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
-export function projectTemplate(manifest: ProjectManifest): ProjectContents {
+export function projectTemplate(
+  manifest: ProjectManifest,
+  release: { name: string; version: string; private?: boolean } = studioPackage,
+): ProjectContents {
   return {
     directories: [
       ".agents",
@@ -143,7 +146,7 @@ export function projectTemplate(manifest: ProjectManifest): ProjectContents {
         private: true,
         type: "module",
         dependencies: {
-          [studioPackage.name]: studioPackage.version,
+          ...(release.private ? {} : { [release.name]: release.version }),
           remotion: "4.0.549",
           react: "19.1.10",
           "react-dom": "19.1.10",

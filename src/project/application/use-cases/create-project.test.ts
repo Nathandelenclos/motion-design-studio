@@ -11,6 +11,7 @@ describe("create a project", () => {
 
     await create.execute({
       directory: "/projects/demo",
+      name: "demo",
       force: false,
       install,
     });
@@ -30,6 +31,7 @@ describe("create a project", () => {
     await expect(
       create.execute({
         directory: "/projects/demo",
+        name: "demo",
         force: false,
         install: true,
       }),
