@@ -22,6 +22,33 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      - name: Verify all PR commits
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          endpoint="repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"
+          # The PR commits endpoint returns at most 250 commits even with pagination.
+          if commits=$(gh api --paginate --slurp "$endpoint/commits?per_page=100") &&
+             pr=$(gh api "$endpoint") &&
+             jq -e --arg head "$PR_HEAD_SHA" --argjson pr "$pr" '
+               add
+               | $pr.head.sha == $head
+                 and length > 0
+                 and length == $pr.commits
+                 and (map(.sha) | unique | length) == $pr.commits
+                 and any(.[]; .sha == $head)
+                 and all(.[]; .author.login == "dependabot[bot]" and .commit.verification.verified == true)
+             ' <<< "$commits" > /dev/null; then
+            exit 0
+          fi
+
+          echo "::error::Could not verify every commit as a signed Dependabot commit."
+          gh pr merge --disable-auto "$PR_URL"
+          exit 1
       - uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
         id: metadata
       # Updates to GitHub Actions need the maintainer's approval.
@@ -39,9 +66,9 @@ jobs:
           rules=$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main")
           if ! jq -e '
             [.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] as $required
-            | (["pr-title", "gitleaks", "osv-scan / osv-scan"] - $required | length) == 0
+            | (["architecture", "pr-title", "gitleaks", "osv-scan / osv-scan"] - $required | length) == 0
           ' <<< "$rules" > /dev/null; then
-            echo "::notice::Auto-merge is pending the required PR title and security checks in the main ruleset."
+            echo "::notice::Auto-merge is pending the required checks in the main ruleset."
             exit 0
           fi
           gh pr merge --auto --squash --match-head-commit "$PR_HEAD_SHA" "$PR_URL"
