@@ -37,6 +37,7 @@ const cases = [
   ['reports an application file that imports an entry point', 'application-imports-entry-point', 'error inner-layers-stay-inner'],
   ['reports an application file that reaches the composition root through a relay', 'application-reaches-composition-root', 'error inner-layers-stay-inner'],
   ['reports an application file that imports its own index', 'application-imports-own-index', 'error inner-layers-skip-own-index'],
+  ['reports a context index that exposes an interface file other than commands', 'index-exposes-interface-port', 'error index-exposes-only-commands'],
   ['reports a context index that exposes infrastructure', 'index-exposes-infrastructure', 'error index-hides-infrastructure'],
   ['reports a context that imports another context past its index', 'context-imports-deep', 'error context-through-index'],
   ['reports a catalog file that imports a context past its index', 'catalog-imports-deep', 'error context-through-index'],

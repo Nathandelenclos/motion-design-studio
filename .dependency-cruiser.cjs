@@ -59,6 +59,13 @@ module.exports = {
       to: { path: '^src/$1/infrastructure/' },
     },
     {
+      name: 'index-exposes-only-commands',
+      comment: 'From its interface layer, a context index.ts exposes only commands.ts and remotion/; ports live in application/ports.',
+      severity: 'error',
+      from: { path: '^src/([^/]+)/index\\.ts$' },
+      to: { path: '^src/$1/interface/', pathNot: '^src/$1/interface/(commands\\.ts$|remotion/)' },
+    },
+    {
       name: 'context-no-entry-point',
       comment: 'Contexts import no entry point and not the composition root.',
       severity: 'error',
