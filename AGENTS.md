@@ -50,7 +50,11 @@ Codex: the global `hoppr-grace` plugin is disabled for this repository in `.code
 
 ## Commands
 
-No code yet. The skeleton ticket fills this section.
+```sh
+pnpm install              # dependencies
+pnpm lint:architecture    # dependency rules of ADR-0002 on src/
+pnpm test:architecture    # tests of those rules
+```
 
 <!-- grace:begin -->
 Au premier échange d’une nouvelle conversation (thread), avant de traiter la demande, suis `grace-update` pour vérifier le kit local : récupère le manifeste avec `grace_check_installation({ harness, locale })`, valide-le et lis sa procédure courante. Si le MCP est indisponible, utilise le repli public prévu par la skill. Une demande explicite de mise à jour autorise son application après sauvegarde ; sinon, propose **Mettre à jour / Plus tard**.
