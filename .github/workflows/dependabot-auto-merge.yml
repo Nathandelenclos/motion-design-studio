@@ -63,7 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" |
-             jq -e 'add | length > 0 and all(.[]; .filename == "package.json" or .filename == "pnpm-lock.yaml")' > /dev/null; then
+             jq -e 'add | length > 0 and all(.[]; (.status == "added" or .status == "modified" or .status == "removed") and (.filename == "package.json" or .filename == "pnpm-lock.yaml"))' > /dev/null; then
             exit 0
           fi
           echo "::notice::This update changes files other than npm manifests and needs the maintainer."
