@@ -16,18 +16,16 @@ export class NodeDependencyInstaller implements DependencyInstaller {
     const agent = this.userAgent?.split("/")[0];
     const manager = agent === "pnpm" || agent === "yarn" || agent === "bun" ? agent : "npm";
     const args = ["install"];
-    if (manager !== "yarn") args.push("--ignore-scripts");
-    if (manager === "pnpm") args.push("--ignore-pnpmfile");
+    if (manager !== "yarn" || this.userAgent?.startsWith("yarn/1.")) args.push("--ignore-scripts");
+    if (manager === "pnpm") args.push("--ignore-pnpmfile", "--ignore-workspace");
 
     try {
       await this.run(manager, args, directory);
     } catch (error) {
-      throw new Error(
-        `Project files were created. Run ${manager} install in the project directory.`,
-        {
-          cause: error,
-        },
-      );
+      const retry = `Project files were created. Run ${manager} install in the project directory.`;
+      throw new Error(error instanceof Error ? `${retry}\n${error.message}` : retry, {
+        cause: error,
+      });
     }
   }
 }
@@ -54,12 +52,37 @@ function runInstall(manager: PackageManager, args: string[], cwd: string): Promi
       cwd,
       env,
       shell: false,
-      stdio: "ignore",
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    const outputLimit = 4096;
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr += chunk.slice(0, outputLimit + 1 - stderr.length);
     });
     child.once("error", reject);
-    child.once("close", (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`Package manager exited with status ${code}.`));
+    child.once("close", (code, signal) => {
+      if (code === 0) {
+        resolve();
+        return;
+      }
+
+      // Drop the cutoff line so a partial credential cannot escape redaction.
+      if (stderr.length > outputLimit)
+        stderr = stderr.slice(0, stderr.lastIndexOf("\n", outputLimit) + 1);
+      const secrets = Object.entries(env)
+        .filter(([name]) =>
+          /token|secret|password|credential|(?:api|private|access)[_-]?key|auth/i.test(name),
+        )
+        .map(([, value]) => value)
+        .filter((value): value is string => Boolean(value))
+        .sort((a, b) => b.length - a.length);
+      for (const secret of secrets) stderr = stderr.replaceAll(secret, "[redacted]");
+      const detail = stderr
+        .replace(/(https?:\/\/)[^/\s@]+@/g, "$1[redacted]@")
+        .trim()
+        .slice(0, outputLimit);
+      const reason = signal ? `signal ${signal}` : `status ${code}`;
+      reject(new Error(`Package manager exited with ${reason}.${detail ? `\n${detail}` : ""}`));
     });
   });
 }

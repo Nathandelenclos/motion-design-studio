@@ -1,4 +1,14 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  readlink,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import process from "node:process";
@@ -23,7 +33,7 @@ afterEach(async () => {
 const read = (file: string) => readFile(join(project, file), "utf8");
 
 describe("init command", () => {
-  it("creates an example project with local schemas and agent instructions offline", async () => {
+  it("creates an example project manifest offline", async () => {
     expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
     expect(output.error).not.toHaveBeenCalled();
 
@@ -31,6 +41,11 @@ describe("init command", () => {
       name: "My Project",
       formatVersion: 1,
     });
+  });
+
+  it("references local schemas for the generated JSON files", async () => {
+    expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
+
     for (const file of [
       "motion.json",
       "theme/tokens.json",
@@ -41,9 +56,52 @@ describe("init command", () => {
       const schema = await readFile(resolve(project, dirname(file), data.$schema), "utf8");
       expect(JSON.parse(schema)).toMatchObject({ type: "object" });
     }
+  });
+
+  it("leaves instructions for using the same skills in both agents", async () => {
+    expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
+
     expect(await read("AGENTS.md")).toContain(".agents/skills/");
     expect(await read("CLAUDE.md")).toContain(".claude/skills/");
+    expect(await read("CLAUDE.md")).toContain(".agents/skills/");
+  });
+
+  it("links Claude Code skills to the shared skills directory", async () => {
+    expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
+
+    const skills = join(project, ".claude", "skills");
+    if (process.platform !== "win32") {
+      expect(await readlink(skills)).toBe("../.agents/skills");
+    }
+    expect(await realpath(skills)).toBe(await realpath(join(project, ".agents", "skills")));
+  });
+
+  it("preserves the shared skills link when reinitializing with force", async () => {
+    expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
+    const skills = join(project, ".claude", "skills");
+    const target = await readlink(skills);
+
+    expect(await runCli(["init", project, "--force", "--no-install"], output)).toBe(0);
+    expect(await readlink(skills)).toBe(target);
+  });
+
+  it("keeps an existing Claude Code skills directory when forced", async () => {
+    const skills = join(project, ".claude", "skills");
+    await mkdir(skills, { recursive: true });
+    await writeFile(join(skills, "custom.md"), "keep me");
+
+    expect(await runCli(["init", project, "--force", "--no-install"], output)).toBe(0);
+    expect(await read(".claude/skills/custom.md")).toBe("keep me");
+  });
+
+  it("creates an empty music library", async () => {
+    expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
+
     expect(await readdir(join(project, "library", "music"))).toEqual([]);
+  });
+
+  it("bundles the example scene offline", async () => {
+    expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
 
     const bundle = await build({
       root: project,
@@ -85,6 +143,19 @@ describe("init command", () => {
     expect(await readdir(project)).toEqual(["motion.json"]);
     expect(await read("motion.json")).toBe("old manifest");
   });
+
+  it.each([{ flags: [] }, { flags: ["--force"] }])(
+    "names the staging folder after an interrupted init ($flags)",
+    async ({ flags }) => {
+      const staging = join(project, ".mds-init");
+      await mkdir(staging, { recursive: true });
+      await writeFile(join(project, "motion.json"), "keep me");
+
+      expect(await runCli(["init", project, "--no-install", ...flags], output)).toBe(1);
+      expect(output.error).toHaveBeenCalledWith(expect.stringContaining(staging));
+      expect(await read("motion.json")).toBe("keep me");
+    },
+  );
 
   it("replaces generated files and preserves unrelated files when forced", async () => {
     await mkdir(project);

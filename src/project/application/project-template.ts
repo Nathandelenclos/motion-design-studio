@@ -58,7 +58,6 @@ export function projectTemplate(
       ".agents",
       ".agents/skills",
       ".claude",
-      ".claude/skills",
       ".mds",
       ".schemas",
       "assets",
@@ -139,7 +138,8 @@ export function projectTemplate(
         "# Hello, motion\n\nIntroduce the project with a single title in three seconds.\n",
       "AGENTS.md":
         "# Project instructions\n\nLook in `.agents/skills/` for motion-design-studio skills.\n",
-      "CLAUDE.md": "@AGENTS.md\n\nClaude Code skills go in `.claude/skills/`.\n",
+      "CLAUDE.md":
+        "@AGENTS.md\n\nClaude Code reads the shared skills through `.claude/skills/`, which links to `.agents/skills/` in new projects.\n",
       ".gitignore": "node_modules/\n.mds/*\n!.mds/costs.jsonl\nvideos/*/out/\n.env\n.env.*\n",
       "package.json": json({
         name: "motion-project",
