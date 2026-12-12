@@ -4,6 +4,9 @@ One file per durable decision that is costly to undo: `docs/adr/NNNN-title-in-ke
 
 | ADR | Decision | Status |
 | --- | --- | --- |
+| [0001](0001-build-on-node-typescript-and-remotion-in-one-npm-package.md) | Build on Node, TypeScript and Remotion in one npm package | Accepted |
+| [0002](0002-organize-code-in-bounded-contexts-with-clean-layers.md) | Organize code in bounded contexts with clean layers | Accepted |
+| [0003](0003-store-projects-as-json-data-and-tsx-scenes.md) | Store projects as JSON data and TSX scenes | Accepted |
 
 ## Lifecycle
 

@@ -28,6 +28,7 @@ Board commands (`kaneo`) read `KANEO_PROFILE` and `KANEO_WORKSPACE` from `mise.t
 
 - English for everything committed: code, docs, ADRs, commit messages, PRs, issues, release notes.
 - Pick the technology best suited to the need, not the maintainer's usual stack. Record durable choices in an ADR.
+- Code follows [ADR-0002](docs/adr/0002-organize-code-in-bounded-contexts-with-clean-layers.md): bounded contexts with `domain`, `application`, `infrastructure` and `interface` layers behind the command catalog. Names come from the [glossary](docs/product/glossary.md). Designate the matching Grace talents.
 - Write tests with the code, first when possible. Every new function, command and component is covered.
 - Never weaken tests: no deleted test, no `.skip` or `.only`, no lowered threshold.
 - No new dependency, migration of the project file format, CI change or environment file change unless the approved plan says so.
