@@ -55,7 +55,7 @@ Candidates from the maintainer's research, to confirm ticket by ticket: Remotion
 
 - Provider keys come from environment variables or the user's OS keychain. They are never written to project files, logs, renders or MCP responses.
 - Generated audio is cached inside the project folder. Nothing is uploaded except the text sent to the chosen provider.
-- The studio agent bridge only runs the agent CLI the user configured, inside the project folder.
+- The studio agent bridge only starts the agent the user configured, through its Agent Client Protocol (ACP) adapter, with the project folder as working directory. It never runs other commands itself.
 
 ## Studio experience
 
@@ -65,7 +65,7 @@ The studio must look good, feel alive and be usable without reading the docs. Th
 - **One main action per screen.** The next step of the pipeline is always the primary button: approve the script, generate the voice, render. Advanced settings stay folded until needed.
 - **Immediate feedback.** Every action shows a response within 100 ms and a progress state beyond 400 ms. Long jobs (voice, render) show progress, cost and a cancel button.
 - **Keyboard first.** Space to play, J/K/L to shuttle, arrows to step frames, a command palette for every action, shortcuts listed in a help sheet.
-- **Undo and safety.** Every edit made in the studio can be undone. Paid calls and overwrites ask for confirmation and show the estimated cost.
+- **Undo and safety.** Every edit the studio writes to project files (script text, comments, render settings) can be undone. Paid calls and overwrites ask for confirmation and show the estimated cost.
 - **Guiding empty states.** An empty project or video explains the next step and offers the agent prompt that does it.
 - **Motion with purpose.** Transitions explain where things come from and go; they stay under 300 ms and respect `prefers-reduced-motion`.
 - **Accessible.** WCAG 2.2 AA: contrast, focus visible, full keyboard use, labels on every control. Dark theme by default, light theme available.
@@ -74,7 +74,7 @@ The studio must look good, feel alive and be usable without reading the docs. Th
 
 - Hosted or multi-user service.
 - Collaborative real-time editing.
-- Direct manipulation editing of the timeline (drag to retime). The studio shows the timeline and collects comments; the agent edits the code. To revisit after the first release.
+- Direct manipulation editing of the timeline (drag to retime). The studio shows the timeline, edits project data files (script, comments, render settings) and collects comments; the agent edits the scene code. To revisit after the first release.
 
 ## Phases
 

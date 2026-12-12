@@ -25,7 +25,7 @@ Parallel work only fits together when the contracts are fixed before the impleme
 
 - An orchestrator session delegates each ticket to one implementation agent working in its own git worktree.
 - At most 4 implementation agents run at once. Beyond that, the shared subscription rate limits and the maintainer's review load become the bottleneck.
-- Each worktree is isolated: dev server port derived from the worktree name, its own SQLite metadata file, shared pnpm store.
+- Each worktree is isolated: studio port derived from the worktree name, its own example project and render cache, shared pnpm store.
 - Locally, agents run targeted tests only. Full renders and end-to-end suites run in CI: a Remotion render starts a headless Chromium per worker and four agents rendering at once would saturate a laptop.
 - Implementation runs locally because the Grace conventions are only reachable from the maintainer's machine. Review, fixes and merge run in CI.
 
