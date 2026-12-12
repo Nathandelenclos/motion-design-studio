@@ -1,0 +1,478 @@
+import { createHash } from "node:crypto";
+import { appendFile, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+const APPROVAL_LABEL = "human-approved";
+const WORKFLOW_PATH = ".github/workflows/risk-gate.yml";
+const BASE_REF = "main";
+const SHA = /^[0-9a-f]{40}$/;
+const COUNT = (value) => Number.isSafeInteger(value) && value >= 0;
+const ID = (value) => COUNT(value) && value > 0;
+const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const paths = [
+  ["workflows", /^\.github\//],
+  ["runs-code", /^src\/(?:agent-bridge\/|render\/(?:infrastructure|interface)\/)/],
+  ["provider-keys", /^src\/(?:(?:narration|music|sound-effects|assistant)\/infrastructure\/|catalog\/compose\.ts$|.*(?:key|secret|credential))/i],
+  ["project-format", /^src\/project\/(?:domain|infrastructure)\//],
+  ["test-lint-config", /^(?:biome\.json[^/]*|tsconfig[^/]*\.json|(?:vitest|playwright)\.config\.[^/]+|\.dependency-cruiser\.cjs|scripts\/lint-architecture\.js|lefthook\.yml|commitlint\.config\.[^/]+|\.gitleaks[^/]*|osv-scanner\.toml)$/],
+  ["release-install", /^(?:cliff\.toml|\.npmrc|pnpm-workspace\.yaml|\.node-version)$/],
+];
+const TEST_FILE = /^(?!test\/architecture\/fixtures\/).*\.(?:test|spec)\.[cm]?[jt]sx?$/;
+const DEPENDENCIES = new Set(["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]);
+const DESCRIPTIVE_FIELDS = new Set(["description", "keywords", "homepage", "bugs", "author", "contributors", "repository", "funding"]);
+const FILE_STATES = new Set(["added", "removed", "modified", "renamed", "copied", "changed", "unchanged"]);
+
+class UnverifiedInput extends Error {}
+
+function requireInput(condition, message) {
+  if (!condition) throw new UnverifiedInput(message);
+}
+
+export function effectiveSquash(repository, pr) {
+  requireInput(
+    repository.allow_squash_merge === true &&
+      repository.squash_merge_commit_title === "PR_TITLE" &&
+      repository.squash_merge_commit_message === "PR_BODY" &&
+      typeof pr.title === "string" && pr.title.length > 0 &&
+      (pr.body === null || typeof pr.body === "string"),
+    "Could not verify squash defaults.",
+  );
+  if (pr.auto_merge === null) return [pr.title, pr.body ?? ""];
+  const request = pr.auto_merge;
+  requireInput(
+    request?.merge_method === "squash" &&
+      (request.commit_title === null || typeof request.commit_title === "string") &&
+      (request.commit_message === null || typeof request.commit_message === "string"),
+    "Could not verify squash overrides.",
+  );
+  return [request.commit_title ?? pr.title, request.commit_message ?? pr.body ?? ""];
+}
+
+export function snapshot(pr, repository, baseSha, mergeSha) {
+  requireInput(
+    ID(pr.number) && ID(repository.id) && repository.default_branch === BASE_REF &&
+      repository.owner?.type === "User" && ID(repository.owner.id) &&
+      pr.base?.repo?.id === repository.id && pr.base?.ref === BASE_REF &&
+      SHA.test(pr.head?.sha) && ID(pr.head?.repo?.id) &&
+      SHA.test(baseSha) && SHA.test(mergeSha) &&
+      typeof pr.title === "string" && (pr.body === null || typeof pr.body === "string") &&
+      typeof pr.updated_at === "string" && Number.isFinite(Date.parse(pr.updated_at)) &&
+      Array.isArray(pr.labels) && pr.labels.every((label) => typeof label?.name === "string" && ID(label.id)),
+    "Could not verify pull request metadata.",
+  );
+  return {
+    number: pr.number,
+    repositoryId: repository.id,
+    ownerId: repository.owner.id,
+    headSha: pr.head.sha,
+    headRepositoryId: pr.head.repo.id,
+    baseRef: pr.base.ref,
+    baseSha,
+    mergeSha,
+    title: pr.title,
+    body: pr.body,
+    squash: effectiveSquash(repository, pr),
+    autoMerge: pr.auto_merge !== null,
+    updatedAt: pr.updated_at,
+    hasLabel: pr.labels.some((label) => label.name === APPROVAL_LABEL),
+  };
+}
+
+function patchAdditions(file) {
+  if (typeof file.patch !== "string" || !file.patch) return null;
+  let before;
+  let after;
+  let deletions = 0;
+  const additions = [];
+  for (const line of file.patch.replace(/\n$/, "").split("\n")) {
+    if (line === "\\ No newline at end of file") continue;
+    const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+    if (hunk && (before === undefined || (before === 0 && after === 0))) {
+      before = Number(hunk[1] ?? 1);
+      after = Number(hunk[2] ?? 1);
+    } else if (line.startsWith("+") && after > 0) {
+      after -= 1;
+      additions.push(line.slice(1));
+    } else if (line.startsWith("-") && before > 0) {
+      before -= 1;
+      deletions += 1;
+    } else if (line.startsWith(" ") && before > 0 && after > 0) {
+      before -= 1;
+      after -= 1;
+    } else {
+      return null;
+    }
+  }
+  return before === 0 && after === 0 && additions.length === file.additions && deletions === file.deletions
+    ? additions
+    : null;
+}
+
+function npmUpdate(input) {
+  const { pr, repository, commits, files } = input;
+  return pr.user?.login === "dependabot[bot]" && pr.head.repo?.id === repository.id &&
+    pr.head.ref?.startsWith("dependabot/npm_and_yarn/") &&
+    files.every(({ filename, status }) => ["package.json", "pnpm-lock.yaml"].includes(filename) && status === "modified") &&
+    commits.length > 0 && commits.some(({ sha }) => sha === pr.head.sha) &&
+    new Set(commits.map(({ sha }) => sha)).size === commits.length &&
+    commits.every(({ author, committer, commit }) => {
+      if (author?.login !== "dependabot[bot]" || committer?.login !== "web-flow" ||
+          commit.verification?.verified !== true) return false;
+      // Dependabot writes this document into the signed commit message.
+      const metadata = commit.message.match(/^---\r?\nupdated-dependencies:\r?\n([\s\S]*?)^\.\.\.\r?$/m);
+      if (!metadata) return false;
+      const dependencies = metadata[1].split(/^- dependency-name: /m);
+      return dependencies.length > 1 && dependencies[0] === "" && dependencies.slice(1).every((entry) => {
+        const types = [...entry.matchAll(/^  update-type: (\S+)\r?$/gm)];
+        return types.length === 1 && /^version-update:semver-(minor|patch)$/.test(types[0][1]);
+      });
+    });
+}
+
+function lockfileSettings(lockfile) {
+  // For a signed bump, only resolution entries and the root importer's dependency maps may change.
+  return lockfile
+    .replace(/^(?:packages|snapshots):(?:\n(?: |$)[^\n]*)*/gm, "")
+    .replace(/^importers:\n(?:\n)*  \.:\n(?:(?:    (?:devDependencies|dependencies|optionalDependencies):\n)(?:      [^\n]*\n)*)+/m, "")
+    .trimEnd();
+}
+
+const breaking = (title, body) => /^[^:\r\n]+!:/u.test(title) || /^BREAKING(?: |-)CHANGE:/m.test(body);
+
+export function classify(input) {
+  const { pr, squash, commits, files, manifests, lockfiles } = input;
+  const exception = npmUpdate(input);
+  const matches = new Map();
+  const add = (rule, evidence) => matches.set(JSON.stringify([rule, evidence]), [rule, evidence]);
+  for (const file of files) {
+    const { filename, previous_filename: previous, status, additions, deletions } = file;
+    requireInput(
+      typeof filename === "string" && filename.length > 0 && FILE_STATES.has(status) &&
+        COUNT(additions) && COUNT(deletions) &&
+        (!["copied", "renamed"].includes(status) || (typeof previous === "string" && previous.length > 0)),
+      "Incomplete file change data.",
+    );
+    const affected = previous ? [filename, previous] : [filename];
+    for (const path of affected) {
+      for (const [rule, pattern] of paths) if (pattern.test(path)) add(rule, path);
+    }
+    if ((status === "removed" && TEST_FILE.test(filename)) ||
+        (status === "renamed" && TEST_FILE.test(previous) && !TEST_FILE.test(filename))) {
+      add("test-deletion", previous ?? filename);
+    }
+
+    const lines = patchAdditions(file);
+    requireInput(
+      lines !== null || (additions === 0 && deletions === 0 && !affected.some((path) => path.startsWith("src/"))),
+      "Incomplete patch change data.",
+    );
+    if (lines?.some((line) => /\b(?:child_process|execa|worker_threads)\b/.test(line))) add("runs-code", filename);
+    if (lines?.some((line) => /@napi-rs\/keyring|\bprocess\.env[^\n]*(?:KEY|TOKEN|SECRET)/.test(line))) {
+      add("provider-keys", filename);
+    }
+
+    if (affected.includes("package.json")) {
+      if (status !== "modified") {
+        add("release-install", "package.json");
+      } else {
+        requireInput(manifests?.every(object) && manifests.length === 2, "Incomplete package change data.");
+        const [before, after] = manifests;
+        for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+          if (JSON.stringify(before[key]) === JSON.stringify(after[key]) || DESCRIPTIVE_FIELDS.has(key)) continue;
+          if (DEPENDENCIES.has(key)) {
+            if (!exception) add("dependencies", "package.json:" + key);
+          } else {
+            add(key === "scripts" ? "test-lint-config" : "release-install", "package.json:" + key);
+          }
+        }
+        // A mode-only change or an unexplained patch to the manifest is also a tooling change.
+        if (lines === null) add("release-install", "package.json");
+      }
+    }
+    if (affected.includes("pnpm-lock.yaml") &&
+        !(exception && lines && lockfiles?.length === 2 &&
+          lockfiles.every((lockfile) => /^lockfileVersion: /m.test(lockfile)) &&
+          lockfileSettings(lockfiles[0]) === lockfileSettings(lockfiles[1]))) {
+      add("release-install", "pnpm-lock.yaml");
+    }
+  }
+  if (breaking(pr.title, pr.body ?? "")) add("breaking-change", "pull request");
+  if (breaking(...squash)) add("breaking-change", "squash commit");
+  for (const { sha, commit } of commits) {
+    const newline = commit.message.indexOf("\n");
+    const title = newline === -1 ? commit.message : commit.message.slice(0, newline);
+    const body = newline === -1 ? "" : commit.message.slice(newline + 1);
+    if (breaking(title, body)) add("breaking-change", sha);
+  }
+  return [...matches.values()].sort(([ar, ap], [br, bp]) => (ar === br ? ap.localeCompare(bp, "en") : ar.localeCompare(br, "en")));
+}
+
+export function approvalName(current, latest, matches) {
+  const digest = createHash("sha256").update(JSON.stringify([current, latest.id, matches])).digest("hex");
+  return "risk-approval-v1-" + current.number + "-" + digest;
+}
+
+function ownerLabel(current, latest) {
+  return current.hasLabel && latest?.event === "labeled" && ID(latest.id) && latest.actor?.id === current.ownerId;
+}
+
+export function makeApproval(event, current, latest, matches, workflowSha) {
+  if (event.action !== "labeled" || event.label?.name !== APPROVAL_LABEL ||
+      event.sender?.type !== "User" || event.sender?.id !== current.ownerId ||
+      !ownerLabel(current, latest) || workflowSha !== current.baseSha || !matches.length) return null;
+  const pr = event.pull_request;
+  if (pr?.number !== current.number || pr.head?.sha !== current.headSha ||
+      pr.base?.ref !== current.baseRef || pr.base?.sha !== current.baseSha ||
+      pr.title !== current.title || pr.body !== current.body || pr.updated_at !== current.updatedAt) return null;
+  const request = pr.auto_merge;
+  if (request === null && !current.autoMerge) return approvalName(current, latest, matches);
+  if (!current.autoMerge || request?.merge_method !== "squash" ||
+      !Object.hasOwn(request, "commit_title") || !Object.hasOwn(request, "commit_message") ||
+      (request.commit_title ?? pr.title) !== current.squash[0] ||
+      (request.commit_message ?? pr.body ?? "") !== current.squash[1]) return null;
+  return approvalName(current, latest, matches);
+}
+
+export async function hasRecordedApproval(read, current, latest, matches) {
+  if (!ownerLabel(current, latest) || !matches.length) return false;
+  const name = approvalName(current, latest, matches);
+  const result = await read("/actions/artifacts?per_page=100&name=" + name);
+  requireInput(Array.isArray(result.artifacts), "Could not read approval records.");
+  for (const artifact of result.artifacts) {
+    if (artifact.name !== name || artifact.expired !== false || !ID(artifact.workflow_run?.id)) continue;
+    const run = await read("/actions/runs/" + artifact.workflow_run.id);
+    // The run API exposes the contributor's head for pull_request_target. GitHub loads the
+    // workflow from the default branch and the script binds its checked-out SHA when recording.
+    if (run.path === WORKFLOW_PATH && run.event === "pull_request_target" &&
+        run.head_sha === current.headSha && run.head_repository?.id === current.headRepositoryId &&
+        run.repository?.id === current.repositoryId) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function github(repository, token) {
+  const root = "https://api.github.com/repos/" + repository;
+  const request = async (path, method = "GET", data) => {
+    const response = await fetch(root + path, {
+      method,
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+      body: data && JSON.stringify(data),
+    });
+    requireInput(response.ok, "GitHub API request failed (" + response.status + ").");
+    return response;
+  };
+  return {
+    read: async (path) => (await request(path)).json(),
+    request,
+    pages: async (path, limit) => {
+      const results = [];
+      for (let page = 1; page <= limit; page += 1) {
+        const joiner = path.includes("?") ? "&" : "?";
+        const response = await request(path + joiner + "per_page=100&page=" + page);
+        const items = await response.json();
+        requireInput(Array.isArray(items), "Could not read GitHub API list.");
+        results.push(...items);
+        if (!/rel="next"/.test(response.headers.get("link") ?? "")) return results;
+      }
+      throw new UnverifiedInput("GitHub API list exceeds the readable limit.");
+    },
+  };
+}
+
+async function revision(api, number) {
+  const endpoint = "/pulls/" + number;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const pr = await api.read(endpoint);
+    if (pr.state !== "open" || pr.base?.ref !== BASE_REF) return null;
+    requireInput(pr.number === number && SHA.test(pr.head?.sha), "Could not verify pull request revision.");
+    const baseSha = (await api.read("/git/ref/heads/" + BASE_REF)).object?.sha;
+    requireInput(SHA.test(baseSha), "Could not read protected base SHA.");
+    if (pr.mergeable === true && SHA.test(pr.merge_commit_sha)) {
+      const mergeSha = pr.merge_commit_sha;
+      const commit = await api.read("/git/commits/" + mergeSha);
+      if (commit.sha === mergeSha && commit.parents?.length === 2 &&
+          commit.parents[0].sha === baseSha && commit.parents[1].sha === pr.head.sha) {
+        return { pr, baseSha, mergeSha };
+      }
+    }
+    if (attempt < 3) await delay(1_000);
+  }
+  throw new UnverifiedInput("Could not verify the current test merge commit.");
+}
+
+async function latestLabel(api, number) {
+  const events = await api.pages("/issues/" + number + "/events", 20);
+  return events.findLast((event) =>
+    ["labeled", "unlabeled"].includes(event.event) && event.label?.name === APPROVAL_LABEL) ?? null;
+}
+
+async function readManifest(api, revisionSha, file) {
+  const { tree } = await api.read("/git/trees/" + revisionSha);
+  const entry = tree?.find((item) => item.path === file);
+  requireInput(entry?.type === "blob" && entry.mode === "100644" && SHA.test(entry.sha), "Invalid manifest file type.");
+  const blob = await api.read("/git/blobs/" + entry.sha);
+  requireInput(blob.sha === entry.sha && blob.encoding === "base64" && typeof blob.content === "string",
+    "Could not read manifest blob.");
+  return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(blob.content, "base64"));
+}
+
+export function verifyReadCounts(pr, files, commits) {
+  requireInput(ID(pr.changed_files) && pr.changed_files <= 3_000 && files.length === pr.changed_files &&
+    new Set(files.map((file) => file?.filename)).size === files.length,
+    "Could not read the complete PR file list.");
+  requireInput(ID(pr.commits) && pr.commits <= 250 && commits.length === pr.commits &&
+    new Set(commits.map((commit) => commit?.sha)).size === commits.length &&
+    commits.some((commit) => commit?.sha === pr.head.sha) &&
+    commits.every((commit) => SHA.test(commit?.sha) && typeof commit.commit?.message === "string"),
+    "Could not read the complete PR commit list.");
+}
+
+async function evaluate(api, { pr, baseSha, mergeSha }, repository) {
+  const current = snapshot(pr, repository, baseSha, mergeSha);
+  requireInput(pr.changed_files <= 3_000 && pr.commits <= 250, "PR input exceeds GitHub's readable limits.");
+  const endpoint = "/pulls/" + pr.number;
+  const files = await api.pages(endpoint + "/files", 30);
+  const commits = await api.pages(endpoint + "/commits", 3);
+  verifyReadCounts(pr, files, commits);
+  const input = { pr, repository, squash: current.squash, commits, files };
+  const manifestChanged = files.some(({ filename, status }) => filename === "package.json" && status === "modified");
+  if (manifestChanged) {
+    input.manifests = [
+      JSON.parse(await readManifest(api, baseSha, "package.json")),
+      JSON.parse(await readManifest(api, mergeSha, "package.json")),
+    ];
+  }
+  if (npmUpdate(input) && files.some(({ filename }) => filename === "pnpm-lock.yaml")) {
+    input.lockfiles = [
+      await readManifest(api, baseSha, "pnpm-lock.yaml"),
+      await readManifest(api, mergeSha, "pnpm-lock.yaml"),
+    ];
+  }
+  const matches = classify(input);
+  const latest = current.hasLabel ? await latestLabel(api, pr.number) : null;
+  return { current, latest, matches };
+}
+
+async function stillCurrent(api, target, approval) {
+  const next = await revision(api, target.pr.number);
+  if (!next || next.baseSha !== target.baseSha || next.mergeSha !== target.mergeSha) return false;
+  if (!approval) return true;
+  const { current, latest } = approval;
+  const repository = await api.read("");
+  return JSON.stringify(snapshot(next.pr, repository, next.baseSha, next.mergeSha)) === JSON.stringify(current) &&
+    (!current.hasLabel || (await latestLabel(api, current.number))?.id === latest?.id);
+}
+
+async function status(api, mergeSha, state, description, env, sweep) {
+  const context = "risk-gate";
+  if (sweep) {
+    const existing = (await api.read("/commits/" + mergeSha + "/status")).statuses?.find((entry) => entry.context === context);
+    if (existing?.state === state && existing.description === description && existing.creator?.login === "github-actions[bot]") {
+      return;
+    }
+  }
+  await api.request("/statuses/" + mergeSha, "POST", {
+    state, context, description,
+    target_url: "https://github.com/" + env.GITHUB_REPOSITORY + "/actions/runs/" + env.GITHUB_RUN_ID,
+  });
+}
+
+export async function runForPr(api, number, event, env, mode, sweep) {
+  const target = await revision(api, number);
+  if (!target) return mode !== "verify-approval";
+  if (target.baseSha !== (mode === "verify-approval" ? env.VERIFY_BASE_SHA : env.GITHUB_SHA)) return false;
+  if (mode === "verify-approval" &&
+      (target.pr.head.sha !== env.VERIFY_HEAD_SHA || target.mergeSha !== env.VERIFY_MERGE_SHA)) return false;
+  if (!sweep && mode === "evaluate") {
+    await status(api, target.mergeSha, "pending", "Evaluating the current pull request", env, false);
+  }
+  let evaluation;
+  let approved;
+  try {
+    evaluation = await evaluate(api, target, await api.read(""));
+    const { current, latest, matches } = evaluation;
+    const name = mode === "evaluate" && env.GITHUB_RUN_ATTEMPT === "1"
+      ? makeApproval(event, current, latest, matches, env.GITHUB_SHA)
+      : null;
+    if (name && await stillCurrent(api, target, evaluation)) {
+      await writeFile(join(env.RUNNER_TEMP, "risk-approval.txt"), name + "\n");
+      await appendFile(env.GITHUB_OUTPUT, "approval_name=" + name + "\n");
+      return true;
+    }
+    approved = await hasRecordedApproval(api.read, current, latest, matches);
+  } catch (error) {
+    if (mode !== "verify-approval" && await stillCurrent(api, target)) {
+      await status(api, target.mergeSha, "failure", "Could not verify all risk gate inputs", env, sweep);
+    }
+    throw error;
+  }
+  if (!await stillCurrent(api, target, evaluation)) return false;
+  if (mode === "verify-approval") return approved;
+  const { current, matches } = evaluation;
+  const passes = approved || matches.length === 0;
+  const description = passes
+    ? (approved ? "Owner approval recorded for this revision" : "No risk rules matched")
+    : "Awaiting owner approval";
+  // A stale event is only a wake-up. Publish the outcome of the live snapshot on its test merge SHA.
+  await status(api, current.mergeSha, passes ? "success" : "failure", description, env, sweep);
+  if (matches.length) console.log("PR #" + number + " rules: " + [...new Set(matches.map(([rule]) => rule))].join(", "));
+  if (current.hasLabel && !approved && await stillCurrent(api, target, evaluation)) {
+    await api.request("/issues/" + number + "/labels/" + APPROVAL_LABEL, "DELETE");
+  }
+  return passes;
+}
+
+export async function verifyApproval(env) {
+  const number = Number(env.PR_NUMBER);
+  if (!ID(number) || !env.GH_TOKEN || !/^[\w.-]+\/[\w.-]+$/.test(env.GITHUB_REPOSITORY ?? "")) return false;
+  try {
+    return await runForPr(github(env.GITHUB_REPOSITORY, env.GH_TOKEN), number, {}, env, "verify-approval", false);
+  } catch {
+    return false;
+  }
+}
+
+async function main(env, mode) {
+  requireInput(["evaluate", "publish"].includes(mode), "Unknown risk gate mode.");
+  requireInput(/^[\w.-]+\/[\w.-]+$/.test(env.GITHUB_REPOSITORY ?? "") && env.GH_TOKEN,
+    "Missing GitHub API context.");
+  requireInput(/^\d+$/.test(env.GITHUB_RUN_ID ?? ""), "Missing workflow run.");
+  const api = github(env.GITHUB_REPOSITORY, env.GH_TOKEN);
+  const sweep = ["push", "schedule", "workflow_dispatch"].includes(env.GITHUB_EVENT_NAME);
+  const event = mode === "evaluate" && !sweep ? JSON.parse(await readFile(env.GITHUB_EVENT_PATH, "utf8")) : {};
+  const numbers = sweep
+    ? (await api.pages("/pulls?state=open&base=main", 20)).map((pr) => pr.number)
+    : [Number(env.PR_NUMBER)];
+  for (const number of numbers) {
+    requireInput(ID(number), "Invalid pull request number.");
+    try {
+      if (!await runForPr(api, number, event, env, mode, sweep)) process.exitCode = 1;
+    } catch (error) {
+      // Only fixed diagnostics reach the log, never event payloads, response bodies, or request headers.
+      const message = error instanceof UnverifiedInput ? error.message : "Could not evaluate pull request.";
+      console.error("PR #" + number + ": " + message);
+      process.exitCode = 1;
+    }
+  }
+}
+
+if (import.meta.main) {
+  try {
+    const mode = process.argv[2];
+    if (mode === "verify-approval") process.exitCode = (await verifyApproval(process.env)) ? 0 : 1;
+    else await main(process.env, mode);
+  } catch {
+    console.error("Could not start risk gate evaluation.");
+    process.exitCode = 1;
+  }
+}

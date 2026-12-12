@@ -1,0 +1,59 @@
+name: Risk gate
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled, auto_merge_enabled, auto_merge_disabled, ready_for_review]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: risk-gate-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    # The published risk-gate status belongs to the test merge commit, not this job's base commit.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event.label.name == null || github.event.label.name == 'human-approved')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Evaluate pull request
+        id: evaluate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node .github/scripts/risk-gate.js evaluate
+      - name: Record owner approval
+        if: steps.evaluate.outputs.approval_name != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.evaluate.outputs.approval_name }}
+          path: ${{ runner.temp }}/risk-approval.txt
+          if-no-files-found: error
+      - name: Recheck and publish approval
+        if: steps.evaluate.outputs.approval_name != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node .github/scripts/risk-gate.js publish

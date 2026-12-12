@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -13,7 +13,7 @@ const two = 'it("a", () => {});\nit("b", () => {});\n';
 const config = (lines) => `export default { test: { coverage: { thresholds: { lines: ${lines} } } } };\n`;
 
 /** Commits `before`, applies `change`, commits again and runs the guard on that range. */
-function run(context, change, before = {}) {
+function run(context, change, before = {}, approve = false) {
   const dir = mkdtempSync(join(tmpdir(), "test-guard-"));
   context.after(() => rmSync(dir, { recursive: true, force: true }));
   const git = (...args) =>
@@ -43,7 +43,16 @@ function run(context, change, before = {}) {
       renameSync(join(dir, from), join(dir, to));
     },
   });
-  return spawnSync(process.execPath, [guard, base, commit()], { cwd: dir, encoding: "utf8" });
+  let script = guard;
+  if (approve) {
+    const trusted = mkdtempSync(join(tmpdir(), "test-guard-approved-"));
+    context.after(() => rmSync(trusted, { recursive: true, force: true }));
+    writeFileSync(join(trusted, "package.json"), '{"type":"module"}');
+    writeFileSync(join(trusted, "risk-gate.js"), "export const verifyApproval = async () => true;");
+    script = join(trusted, "test-guard.js");
+    copyFileSync(guard, script);
+  }
+  return spawnSync(process.execPath, [script, base, commit()], { cwd: dir, encoding: "utf8" });
 }
 
 const passes = {
@@ -128,4 +137,21 @@ test("reports a file name with shell and option characters as data", (context) =
   const result = run(context, ({ remove }) => remove(path), { [path]: two });
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.ok(result.stdout.includes(`deleted test file: ${path}`), result.stdout);
+});
+
+test("a valid risk-gate approval permits a test file deletion", (context) => {
+  const result = run(context, ({ remove }) => remove("src/a.test.ts"), {}, true);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /deletion approved/);
+});
+
+test("a valid risk-gate approval leaves other test weakening blocked", (context) => {
+  const result = run(context, ({ remove, write }) => {
+    remove("src/a.test.ts");
+    write("src/b.test.ts", 'it("a", () => {});\n');
+    write("vitest.config.ts", config(70));
+  }, { "src/b.test.ts": two }, true);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /fewer test cases/);
+  assert.match(result.stdout, /lowered coverage threshold/);
 });
