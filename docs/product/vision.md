@@ -93,7 +93,7 @@ The board uses one label per phase.
 
 ## Open questions
 
-- Project file format: TypeScript config (`video.config.ts`) or JSON with a schema. Decided in the project model ADR.
-- Package layout: one package or a small monorepo (CLI, studio, Remotion helpers).
-- Physics engine: Ammo.js or Rapier.
-- Subtitles: burned into the video, exported as SRT, or both.
+- Subtitles: burned into the video, exported as SRT, or both (MDS-25).
+- Studio preview: `@remotion/player` under Vite or embedded Remotion Studio (MDS-14).
+
+Settled: stack and package layout ([ADR-0001](../adr/0001-build-on-node-typescript-and-remotion-in-one-npm-package.md)), code organization ([ADR-0002](../adr/0002-organize-code-in-bounded-contexts-with-clean-layers.md)), project files ([ADR-0003](../adr/0003-store-projects-as-json-data-and-tsx-scenes.md)), physics with Rapier's deterministic build and a bake step (ADR-0001).

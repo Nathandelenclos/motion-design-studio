@@ -28,6 +28,7 @@ Board commands (`kaneo`) read `KANEO_PROFILE` and `KANEO_WORKSPACE` from `mise.t
 
 - English for everything committed: code, docs, ADRs, commit messages, PRs, issues, release notes.
 - Pick the technology best suited to the need, not the maintainer's usual stack. Record durable choices in an ADR.
+- Code follows [ADR-0002](docs/adr/0002-organize-code-in-bounded-contexts-with-clean-layers.md): bounded contexts with `domain`, `application`, `infrastructure` and `interface` layers behind the command catalog. Names come from the [glossary](docs/product/glossary.md). Designate the matching Grace talents.
 - Write tests with the code, first when possible. Every new function, command and component is covered.
 - Never weaken tests: no deleted test, no `.skip` or `.only`, no lowered threshold.
 - No new dependency, migration of the project file format, CI change or environment file change unless the approved plan says so.
@@ -44,6 +45,8 @@ Maintainer agents get architecture and code conventions from the Grace MCP serve
 - before the PR: `grace_review`, then `grace_record_validation`.
 
 Grace rules take precedence over conventions inferred from the code. The Grace project is `motion-design-studio-fe14` (`.mcp.json` for Claude Code, `.codex/config.toml` for Codex).
+
+Codex: the global `hoppr-grace` plugin is disabled for this repository in `.codex/config.toml`; Grace goes through the project MCP server configured there.
 
 ## Commands
 
