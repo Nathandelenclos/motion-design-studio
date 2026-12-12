@@ -59,6 +59,7 @@ pnpm typecheck            # TypeScript without emitting files
 pnpm test                 # Vitest
 pnpm lint:architecture    # dependency rules of ADR-0002 on src/
 pnpm test:architecture    # tests of those rules
+pnpm test:ci-scripts      # tests of the CI scripts in .github/scripts
 pnpm build                # bundle the CLI into dist/main.mjs
 node dist/main.mjs --help  # run help from the local build
 ```

@@ -1,0 +1,20 @@
+# Fast checks on staged files only; CI runs the full ones.
+pre-commit:
+  parallel: true
+  commands:
+    biome:
+      glob: "*.{js,ts,tsx,jsx,json}"
+      run: pnpm exec biome lint --no-errors-on-unmatched --files-ignore-unknown=true -- {staged_files}
+    gitleaks:
+      run: |
+        if command -v gitleaks >/dev/null 2>&1; then
+          gitleaks git --pre-commit --staged --redact --no-banner
+        else
+          echo "gitleaks is not installed: secret scan skipped locally (CI runs it)."
+        fi
+
+commit-msg:
+  scripts:
+    # Scripts get the message file as "$1", so a path with spaces stays one argument.
+    "commitlint.sh":
+      runner: sh
