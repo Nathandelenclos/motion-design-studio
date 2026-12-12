@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import type { DependencyInstaller } from "../application/ports/dependency-installer.js";
@@ -18,6 +20,12 @@ export class NodeDependencyInstaller implements DependencyInstaller {
     const args = ["install"];
     if (manager !== "yarn" || this.userAgent?.startsWith("yarn/1.")) args.push("--ignore-scripts");
     if (manager === "pnpm") args.push("--ignore-pnpmfile", "--ignore-workspace");
+
+    if (manager === "bun" && existsSync(join(directory, "bunfig.toml"))) {
+      throw new Error(
+        "Project files were created. Dependencies were not installed because bunfig.toml can run code during install. Review it, then run bun install in the project directory.",
+      );
+    }
 
     try {
       await this.run(manager, args, directory);
@@ -44,6 +52,8 @@ function runInstall(manager: PackageManager, args: string[], cwd: string): Promi
     NoDefaultCurrentDirectoryInExePath: "1",
     YARN_ENABLE_SCRIPTS: "false",
     YARN_IGNORE_PATH: "1",
+    // Yarn Berry searches the project and its parents for this name, skipping their plugin config.
+    YARN_RC_FILENAME: `.yarnrc-${randomUUID()}.yml`,
     npm_config_ignore_scripts: "true",
   };
 
@@ -71,7 +81,7 @@ function runInstall(manager: PackageManager, args: string[], cwd: string): Promi
         stderr = stderr.slice(0, stderr.lastIndexOf("\n", outputLimit) + 1);
       const secrets = Object.entries(env)
         .filter(([name]) =>
-          /token|secret|password|credential|(?:api|private|access)[_-]?key|auth/i.test(name),
+          /token|secret|password|credential|(?:api|private|access)[_-]?key|auth|(?:^|_)pat$/i.test(name),
         )
         .map(([, value]) => value)
         .filter((value): value is string => Boolean(value))

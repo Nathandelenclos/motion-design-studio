@@ -1,4 +1,7 @@
 import { ChildProcess, spawn } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import process from "node:process";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
@@ -61,7 +64,24 @@ describe("dependency installation", () => {
     child.emit("close", 0);
 
     await installation;
-    expect(vi.mocked(spawn).mock.lastCall?.[2]?.env?.YARN_ENABLE_SCRIPTS).toBe("false");
+    const env = vi.mocked(spawn).mock.lastCall?.[2]?.env;
+    expect(env?.YARN_ENABLE_SCRIPTS).toBe("false");
+    expect(env?.YARN_RC_FILENAME).toMatch(/^\.yarnrc-.+\.yml$/);
+  });
+
+  it("requires a manual Bun install when the project has a bunfig.toml", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "mds-install-"));
+    const run = vi.fn();
+    try {
+      await writeFile(join(directory, "bunfig.toml"), "");
+
+      await expect(new NodeDependencyInstaller("bun/1.0.0", run).install(directory)).rejects.toThrow(
+        "Project files were created. Dependencies were not installed because bunfig.toml can run code during install. Review it, then run bun install in the project directory.",
+      );
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it("includes the package manager diagnostic when installation fails", async () => {
@@ -86,9 +106,9 @@ describe("dependency installation", () => {
     await expect(installation).rejects.not.toThrow("Message after the limit");
   });
 
-  it("does not include environment secrets in an install failure", async () => {
+  it.each(["NODE_AUTH_TOKEN", "REGISTRY_PAT"])("redacts %s from an install failure", async (name) => {
     const token = "fake-registry-token-for-install-test";
-    vi.stubEnv("NODE_AUTH_TOKEN", token);
+    vi.stubEnv(name, token);
     try {
       const child = mockInstallProcess();
       const installation = new NodeDependencyInstaller("npm/11.0.0").install("/demo");
