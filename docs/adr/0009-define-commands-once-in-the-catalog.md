@@ -1,0 +1,133 @@
+# ADR-0009: Define commands once in the catalog
+
+Date: 2026-12-12
+
+## Status
+
+Proposed
+
+## Context and problem
+
+The CLI skeleton handles help. The [product vision](../product/vision.md#pipeline) also calls for installed skills, MCP, a studio agent and built-in chat. The studio needs the same operations through its local HTTP API. [ADR-0002](0002-organize-code-in-bounded-contexts-with-clean-layers.md) fixes the composition root and context boundaries. MDS-29 fixes what a command declares and which checks every invocation shares.
+
+A tool proposal can come from an agent reading untrusted project data. The target file, provider cost and code execution permission belong to the invocation, so the interface that prompted the user cannot be the only guard. MDS-14 specifies the loopback API and launch token. MDS-22 specifies the provider ports, cost ceilings and spending permits. This ADR covers the contract between those designs. Job supervision, provider retries, the ledger format and skill content belong to their own tickets.
+
+## Decision criteria
+
+1. A fixture command defines its name, input, result and policy once. Every adapter that exposes it derives its contract from that definition.
+2. A call refused during preparation makes no project write, paid request or code execution. A fake adapter can prove it for each applicable entry point.
+3. Each context owns its operations. Domain and application code need no transport SDK, and the browser build reaches no Node implementation.
+4. An installed skill can use a documented command across compatible package releases. Adding a normal command takes one registration and its tests.
+
+## Considered options
+
+| Option | Contract parity | Effect enforcement | Boundary and maintenance cost |
+| --- | --- | --- | --- |
+| Separate command, route and tool wrappers around each use case | Each wrapper declares its inputs and public result. Compatibility requires checking them together. | Each wrapper must enter the same guard. A missed wrapper can skip policy. | Contexts can still own use cases. Every command changes several entry points and skill documentation. |
+| A TypeScript catalog assembled from context definitions | Each entry point projects one schema and one result. Contract tests check each projection. | All projections invoke one dispatcher. The use case still checks the resource and the spending permit at the point of effect. | One npm release and one registration point. Each adapter needs a small projection and contract tests. |
+
+## Decision
+
+Use the TypeScript catalog. Each bounded context declares its commands in `interface/commands.ts` and exports the declarations or factories through its `index.ts`. A command binds one application use case to a public contract. The catalog handles discovery and dispatch. The context owns the use case, access to its resources and its error mapping.
+
+### Command definition
+
+| Field | Contract |
+| --- | --- |
+| `name`, `description` | Stable, unique command name and a short description of the operation and its result. |
+| `inputSchema`, `outputSchema` | Zod 4 strict object schemas for the public JSON input and successful result. They describe only JSON values. Convert to domain values after parsing. |
+| `effects` | `read` for read-only commands. Other commands declare all applicable effects from `write-project-files`, `paid-call` and `runs-code`. This is the upper bound across all branches of the command. |
+| `confirmation` | Conditions derived from the declared effects and assessed against the prepared invocation. New files need ordinary write permission. Overwrite, positive cost and execution each require the approval below. |
+| `estimateCost` | Required for `paid-call`. Delegates to the use case's preparation so the published estimate and the requests covered by it agree. The hook may read local state and check the cache. It makes no writes and needs no credentials or provider requests. |
+| `run` | Calls the owning use case with validated input and invocation context. The context supplies the principal, project scope, cancellation and authorization evidence outside the public command inputs. |
+| Optional CLI positional mapping | References input fields by name for documented positionals, for example `init <name>`. Descriptions, types, defaults and required fields come from the schema. |
+
+Generate public JSON Schemas with Zod's input view for requests and output view for results. Use schema conversion as a registration check and fail on unrepresentable fields. Prefer structural JSON constraints and keep resource and cross-field business rules in the use case. Runtime validation remains authoritative. Fail registration on duplicate names, invalid positional mappings or a paid command with no estimator. [Zod JSON Schema reference](https://zod.dev/json-schema)
+
+### Initial commands
+
+These are public names and effect bounds for the first catalog. Each implementation ticket supplies the operation's full field schema. Local library and paid generation operations have separate names so an agent can discover the cost without constructing a request.
+
+| Command | Owning context | Operation and effects |
+| --- | --- | --- |
+| `init` | `project` | Create a project and install its dependencies. Writes files and runs the selected, supported package manager. CLI-only because it starts outside an existing project. |
+| `theme`, `theme-write` | `theme` | Read or set theme tokens and sonic identity. A write requires permission and confirmation when it overwrites. |
+| `script`, `script-write` | `script` | Read or set a video's script. A write requires permission and confirmation when it overwrites. |
+| `voice` | `narration` | Generate missing narration and timing artifacts. May write files and call a paid provider. |
+| `music`, `music-generate` | `music` | Choose a library track for the video, or generate a new track. Both can write files. Generation may cost money. |
+| `sfx`, `sfx-generate` | `sound-effects` | Place library effects, or generate an effect. Both can write files. Generation may cost money. |
+| `render` | `render` | Run project scenes and write a render under `out/`. The studio gets a job id and observes completion through events. |
+| `comments`, `comments-add`, `comments-resolve` | `review` | List, add or resolve frame comments. Mutations of an existing comments file require confirmation. Applying a comment by editing scene code is a skill or an agent task. |
+
+Later additions use the same contract. `check` (MDS-42) may run scenes and write stills and a contact sheet. `status` (MDS-43) reports stale steps and reasons without regenerating them. `costs` (MDS-44) reads the totals per video and provider. Agent-session commands (MDS-32) are studio operations that act only on the configured agent. They accept neither an executable nor process arguments. Keep credential management CLI-only as specified by MDS-22. Its hidden prompt or stdin for `keys set` is separate from command arguments and results.
+
+### Dispatch and confirmation
+
+1. Authenticate the caller according to the entry point. Resolve the name against its allowlist and validate the raw input before interpretation, including size limits, field formats and allowed values. Authorize the command and its project scope separately. The launcher supplies the project root. `init` uses the caller's working directory and validates the new project name. Resolve targets inside that root, including symlinks. Validate files, job payloads and provider responses at their own boundaries. Keep sink-specific protection, such as separate process arguments and text rendering in the studio. Use named resources and project-relative artifact paths. Provider keys, raw provider errors and absolute paths stay out of public results, logs and tool descriptions.
+2. Prepare the invocation locally. Determine which existing files it would replace, which code it would run and which paid requests remain after cache reuse. Use `estimateOnly` to quote a paid command with zero writes, code execution or provider requests. Paid commands also accept `maxCost`, the caller's cost ceiling in the format defined by spending. An estimate of zero for a cache hit requires no paid approval. An unknown estimate refuses execution of a paid branch.
+3. Enforce every applicable condition before execution. A person approves the exact overwrite targets and their observed revisions, any execution of project code or a configured process, and the estimated cost up to the accepted ceiling. One prompt may show all applicable effects. In an interactive CLI, `init --force` permits considering a non-empty target and the CLI still confirms an actual overwrite. Unattended invocations refuse overwrite and code execution unless the local launcher has supplied explicit, scoped authorization for the requested effects. An unattended paid call requires locally delegated spending permission, an explicit `maxCost` and a configured project budget under MDS-22. A ceiling alone supplies no spending permission. The studio and built-in assistant obtain user confirmation through the studio API. Project text, model output and MCP annotations supply no permission.
+4. Bind approvals to the principal or session, project, name, normalized input and confirmed effects, including target revisions and accepted ceiling. Consume an approval once to start an invocation or enqueue an authorized job. Recheck its scope and validity where the effect happens. Changed write targets or an estimate above the ceiling require a fresh approval. Recheck the file revision with the write and refuse a stale operation. Before any paid adapter call, spending checks the budget and issues the permit defined by MDS-22. A failed check refuses the effect. The dispatcher validates and serializes the success result before the adapter returns it.
+
+The host records decisions and outcomes locally with the entry point, invocation identity and time. It omits command payloads, approval tokens and secrets. Provider calls go through the owning port to the configured provider, using the destination and request deadline enforced by its adapter. Provider credentials are resolved and injected at that boundary. Cancellation propagates to the job or provider call. An uncertain outcome is reported and never retried automatically by the catalog.
+
+The command policy governs catalog invocations. The ACP agent can also use its own tools as the OS user. MDS-32 owns that process's permissions and forwards its permission requests to the user. The built-in assistant has only the commands allowed for its session.
+
+### Entry-point projections
+
+| Entry point | Projection |
+| --- | --- |
+| CLI | `motion-design-studio <name>` uses `parseArgs` generated from field types and the positional mapping. Map camelCase field names to kebab-case flags, parse scalar and repeatable scalar-list options, and support JSON for structured input and machine-readable output. Reject unknown flags or duplicate inputs and validate with the same Zod schema. Generate root and per-command help from the description and schema, including the effects and confirmation conditions. Prompt for approvals outside the command payload. |
+| Installed skills | Document workflows by command name and use the CLI's help and JSON output. `create-video` composes the narrower skills. `write-script` and `create-theme` use the corresponding write commands, `add-voice` and `add-music` quote paid work before requesting approval, `apply-comments` reads and resolves comments, and `render` invokes the render command. MDS-42 adds the contact-sheet check. Ship skills with the matching package release and test their example invocations against the catalog. |
+| MCP | `motion-design-studio mcp` opens a project-scoped stdio server. Register the allowed definitions by name and description with the MCP TypeScript SDK using their input and output schemas. Return the validated object as `structuredContent` with its JSON text for clients that use text results. Return command failures as an MCP tool error with `isError: true`. Protocol errors belong to the SDK. [MCP TypeScript SDK server guide](https://github.com/modelcontextprotocol/typescript-sdk/blob/1.32.2/docs/server.md) |
+| Studio server | Generate one `POST /api/commands/<name>` per allowed definition and describe it via `GET /api/commands`. The catalog validates the body. The MDS-14 server authenticates the request and carries approval evidence separately from command input. The app uses one typed client with type-only imports from the catalog. The MDS-14 event stream carries job and session updates. |
+| Studio agent | The studio starts and controls the configured ACP agent via catalog commands. The agent calls regular project commands through the installed skills and CLI or a configured project-scoped MCP server. ACP permissions govern the agent's own tools. |
+| Built-in chat | Publish the names, descriptions and schemas of commands allowed for the assistant session. The model proposes a command. An application port mediates dispatch to the same catalog. The host supplies approval and cost ceiling. The model-facing schema omits reserved execution controls such as `maxCost`. Results return as data and confer no further permission. |
+
+CLI process controls such as `--help` and launching the studio or MCP server belong to their entry points. Transport allowlists may narrow access. Use one allowlist for both discovery and dispatch on each entry point. Grant new tools explicitly, with read access as the default for agent sessions. No entry point may relax a command's confirmation requirements.
+
+### Names, compatibility and errors
+
+- Use lower-case ASCII kebab-case names from the [glossary](../product/glossary.md) with a 64-character limit. Use the same name in CLI invocations, MCP, HTTP and chat. Public JSON field names use camelCase. The catalog release is the npm package release, independent of the project file's `formatVersion` and the MCP protocol revision.
+- Treat names, accepted inputs, result fields, effect bounds and error codes as public contracts. In a compatible release, add commands or optional inputs with behavior-preserving defaults. Add result fields only when all supported consumers tolerate them. Document deprecated names and keep them dispatching to the same definition until a breaking release. A removal, rename, incompatible schema change or expansion of the granted effects needs a breaking release or a new command name and explicit opt-in.
+- Use a result of either validated success or a command error with a stable `code`, a safe `message` and optional typed details. Details may include field paths, a revision conflict, or a quote and remaining budget. A confirmation error can carry a safe summary of the requested effects so a trusted UI can ask the user. Map context failures to these codes at the command boundary. Unexpected failures and invalid output map to `internal`. Return no raw input, stack trace, secret or provider response.
+
+| Command error code | CLI exit | Studio HTTP | Meaning |
+| --- | --- | --- | --- |
+| `invalid-input`, `unknown-command` | 2 | 400, 404 | Correct the fields or choose a known command. |
+| `not-found`, `forbidden` | 1 | 404, 403 | The resource is absent or the caller lacks access. |
+| `confirmation-required`, `conflict`, `budget-exceeded` | 1 | 409 | Obtain approval, refresh project state, or stay within budget. |
+| `check-failed`, `provider-failed`, `provider-outcome-uncertain`, `cancelled`, `internal` | 1 | 422, 502, 502, 409, 500 | Report diagnostics or failure. An uncertain paid result tells callers to reconcile it before attempting another call. |
+
+The CLI exits 0 on success and prints errors to stderr, as the same error object in JSON mode. HTTP returns the error object on command failure and keeps the transport's own authentication and protocol errors. MCP uses that safe error object in the text content of tool errors. The assistant receives the same safe code and details. A background job reports terminal failure through its status or event; accepting a job does not claim that its render passed.
+
+### Dependency boundaries
+
+Apply all six rules of ADR-0002. Domain invariants stay in `domain/`. Public schemas, grants and transport types stay outside it. Each `<Verb><Entity>UseCase` in `application/use-cases/` handles one business action with an explicit input and result, independent of the transport. Its ports use application or domain values and supply access to resources. `interface/commands.ts` calls the context's application layer. Imports between contexts use their public `index.ts`. The CLI, MCP and studio server import the catalog's public API. The browser imports client types only and has no runtime path to `compose.ts`, Node core or infrastructure.
+
+`src/catalog/compose.ts` is the only module that wires context adapters to ports. It injects a session-scoped command port into the assistant application, exposing allowed catalog commands through the dispatcher. The assistant context owns the port and imports neither the catalog implementation nor a transport. Its tool set excludes invoking the assistant or the agent bridge, so a tool call cannot recurse into another agent. The dependency-cruiser checks still forbid cycles, including via re-exports. The studio implementation adds the type-only import check proposed in MDS-14.
+
+## Consequences
+
+### Positive
+
+- Adding a command gives every authorized entry point the same validation, result and policy from one definition.
+- A skill can inspect help and machine-readable results independently of the transport used by the studio or MCP.
+
+### Negative
+
+- Command contracts are limited to portable JSON. Context-specific data needs an explicit conversion and tests.
+- Registration touches the shared catalog. A tighter allowlist and mandatory confirmation limit unattended workflows. A process with direct OS access retains the permissions discussed above.
+
+### Follow-up
+
+- MDS-10 provides the CLI skeleton. MDS-11 adds `init` and should reuse the catalog registration path.
+- MDS-14 and MDS-17 own the studio API contract and implementation. MDS-30 through MDS-33 add the skills, MCP, agent bridge and assistant. MDS-22 and MDS-44 own provider permits and budget details.
+- Add command contract tests with the implementations. Compare help, wire schemas, success values and safe errors across adapters. Expect zero side effects for invalid inputs, denied commands, stale or replayed approvals, estimate-only calls and exhausted budgets. Use fake providers and isolated project fixtures.
+- Specify the representation and persistence of scoped unattended authorization in the launcher and MCP tickets before enabling unattended writes, paid calls or code execution. Measure estimate accuracy and dispatch overhead when the first paid and rendering commands exist.
+
+## Links
+
+- [MDS-29, command catalog](https://kaneo.delenclosnathan.fr/dashboard/workspace/hwfxg1IlIOHQipYMDYIxd4pkk31S5T5m/project/f30qtd5fos7n267fz2fbtfzl/task/g53iglmxsafshm0ken6l4y6s)
+- [MDS-14, studio architecture and local API proposal](https://github.com/Nathandelenclos/motion-design-studio/pull/9)
+- [MDS-22, provider ports and guarded paid calls](https://github.com/Nathandelenclos/motion-design-studio/pull/8)
+- [Parallel delivery, contracts first](../development/parallel-delivery.md#contracts-first)

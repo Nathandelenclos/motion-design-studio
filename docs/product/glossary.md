@@ -33,6 +33,10 @@ The ubiquitous language of motion-design-studio. Code, docs, tickets and the stu
 | Comment | A note pinned to a frame or a frame range for the agent to apply. | review |
 | Cost | The estimated price of a provider call. | spending |
 | Budget | The maximum cost allowed for a project; calls beyond it are refused. | spending |
-| Command | One operation of the catalog, exposed identically by the CLI, MCP, studio and chat. | catalog |
+| Command | One named operation with a public input, result and execution policy shared by the entry points that expose it. | catalog |
+| Command catalog | The registry that describes commands and dispatches their invocations under a common policy. | catalog |
+| Command invocation | A call to a named command with its input and caller's execution context. | catalog |
+| Side effect | A command's project write, paid provider call or execution of code. | catalog |
+| Confirmation | Approval of the effects of a specific command invocation, checked before those effects occur. | catalog |
 | Agent session | A conversation with the user's coding agent started from the studio. | agent-bridge |
 | Assistant | The built-in chat that uses the user's own LLM key. | assistant |
