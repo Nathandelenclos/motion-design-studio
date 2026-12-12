@@ -148,9 +148,9 @@ This refines the "Studio UI" row of ADR-0001 and contradicts none of it: the SPA
 
 How it works:
 
-- **Preview frame.** An `<iframe>` served from its own loopback origin (ADR-0007). Its entry ships inside the package in `src/studio/preview/`, mounts the Player on the scenes of a video, and is compiled in the user's project by `bundle()` with the bundler configuration module that renders use. Its responses carry `Cache-Control: no-store`.
-- **Frame protocol.** The SPA and the frame exchange versioned `postMessage` messages, and each side checks `event.origin`. The SPA sends load, seek, play, pause and input props. The frame sends ready, current frame and error. The SPA validates what the frame sends, because scene code can post anything.
-- **Reload.** A recursive `node:fs` watch reports changes. A change in scene code calls `bundle()` again, then the SPA reloads the frame and seeks to the current frame. A change in data files sends new input props without a rebuild. One function builds the input props of the preview and of the render from project files.
+- **Preview frame.** An `<iframe>` served from its own loopback origin (ADR-0007). Its entry ships inside the package in `src/studio/preview/`, mounts the Player on the scenes of a video, and is compiled in the user's project by `bundle()` with the bundler configuration module that renders use. Its responses carry `Cache-Control: no-store`. ADR-0007 sets what the preview listener serves and the headers of both documents: the SPA sets `frame-ancestors 'none'`, the preview page accepts the exact SPA origin as its only ancestor, and preview subresources carry `Cross-Origin-Resource-Policy: same-origin`. The first version loads bundled assets only.
+- **Frame protocol.** The SPA and the frame exchange a few typed `postMessage` messages. The SPA sends load with input props, seek, play and pause. The frame sends ready, current frame and error. Both sides ship in the same package release, so the messages carry no version. Each sender sets the exact `targetOrigin` of the other side. Each receiver checks `event.origin`, `event.source` and the message schema, and drops anything else. A message from the frame changes only what the SPA displays. It cannot run a command or approve an effect (ADR-0007), because scene code can post anything.
+- **Reload.** A recursive `node:fs` watch reports changes. In the first version every change reloads the whole frame. A change in scene code calls `bundle()` again first, a change in data files does not. After the reload the SPA sends load with fresh input props and seeks to the current frame. One function builds the input props of the preview and of the render from project files. Updating a running frame without a reload is deferred.
 - **Fit with [ADR-0002](0002-organize-code-in-bounded-contexts-with-clean-layers.md).** The scene bundler and the file watcher are adapters behind ports of `render` and `project`, wired in `src/catalog/compose.ts`. `src/studio/preview/` is browser code under rule 4. `src/studio/app/` is organized by feature with glossary names, and a feature imports another only through its `index.ts`. No new bounded context.
 
 ## Consequences
@@ -169,11 +169,13 @@ How it works:
 - The override depends on the name of Remotion's render entry, which a Remotion release can change.
 - The Player differed from the render on 1 of 18 frames. The preview is not proof of the render; stills and the contact sheet stay the check.
 - The preview runs in the user's browser, whose GPU and fonts were not measured.
+- The first version of the preview loads bundled assets only (ADR-0007). A scene that loads a remote font, as the Text fixture did with `@remotion/google-fonts`, needs a local copy under `assets/`.
 
 ### Follow-up
 
 - The scene bundler and preview frame tickets add a code path that runs project code, so they hit the risk gate.
 - A test builds the preview bundle and fails when the render entry is still in it or the Player does not mount. It runs on every Remotion upgrade.
+- The preview frame ticket tests the message checks: a wrong origin, a wrong source and an invalid schema are dropped, and no frame message starts a command.
 - A short render test compares Player frames with `renderStill()` on the fixtures and records the accepted difference.
 - Measure the rebuild delay on the first example project. Above 400 ms, show a progress state and reconsider a watch mode.
 - Decide how the preview serves `staticFile()` assets without copying them on each `bundle()`.
