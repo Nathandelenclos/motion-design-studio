@@ -41,12 +41,13 @@ The ubiquitous language of motion-design-studio. Code, docs, tickets and the stu
 | Take | One of several outputs generated for the same request. | providers |
 | Cost | The estimated price of a provider call. | spending |
 | Budget | The maximum cost allowed for a project; calls beyond it are refused. | spending |
-| Paid call | One request to a provider that is billed to the user. | spending |
+| Paid call | One logical call billed to the user: one request and its allowed retries. | spending |
 | Cost ceiling | The highest cost a caller accepts for one command; a higher estimate is refused. | spending |
 | Permit | The approval that `spending` issues for one call, bound to its provider, its generation key and its claim; every provider port requires it. | spending |
 | Claim | The local reservation of a paid call's estimate, written before the request is sent and kept until the outcome is recorded in the ledger. | spending |
 | Ledger | The record of the paid calls of a project, one line per call, written once the outcome is known. | spending |
 | Usage | What a provider reports having billed for a call: characters, seconds or tokens. | spending |
+| `costs-settle` | Command that records an uncertain paid call in the ledger and releases its claim after a person confirms settlement. | spending |
 | Command | One named operation with a public input, result and execution policy shared by the entry points that expose it. | catalog |
 | Command catalog | The registry that describes commands and dispatches their invocations under a common policy. | catalog |
 | Command invocation | A call to a named command with its input and caller's execution context. | catalog |
