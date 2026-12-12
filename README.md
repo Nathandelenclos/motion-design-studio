@@ -26,3 +26,15 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents read [AGENTS.md](AGENTS.m
 ## License
 
 [Apache-2.0](LICENSE)
+
+## Create a project
+
+Run `npx motion-design-studio init my-videos` to create a project with a default theme,
+a silent 2D example, and agent instructions. The command uses the invoking package manager
+(npm, pnpm, Yarn, or Bun) and defaults to npm.
+
+Use `--no-install` to write the files offline. The project directory must be empty unless you pass
+`--force`. With `--force`, files with the same names as the generated files are replaced.
+
+The example scene is in `videos/example/scenes/intro.tsx`. Project composition discovery and the
+CLI render command are planned separately.
