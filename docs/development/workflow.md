@@ -62,7 +62,7 @@ Write an ADR only for a durable decision that is costly to undo. One decision pe
 | Merge | Auto-merge once the branch is up to date with `main`, required checks pass and all conversations are resolved (ADR to write in MDS-4) |
 | Escalation | After 3 fix attempts, or when the risk gate triggers: label `needs-human`, a PR comment, and the ticket moves to "Blocked" |
 
-Required checks, once the `Workflow` tickets are done, will be `gate`, `pr-title`, `risk-gate`, `gitleaks`, and `osv-scan / osv-scan`.
+Required checks, once the `Workflow` tickets are done, will be `gate`, `pr-title`, `risk-gate`, `gitleaks`, and `osv-scan`.
 
 `ai-review` starts as advisory. It runs on `pull_request_target` for ready, same-repository PRs from humans and reads their diff through the API. Findings cite PR lines in the review run, which GitHub associates with the base commit. The workflow adds no PR comments. It skips diffs above 40 files, 800 changed lines, 1 MiB raw, or 100 KiB of review input. A validated blocking finding fails the report job. The maintainer will decide whether to require `ai-review` after the pilot. `autofix` is pending.
 
