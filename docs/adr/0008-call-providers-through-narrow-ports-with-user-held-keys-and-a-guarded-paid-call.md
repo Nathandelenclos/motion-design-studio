@@ -71,22 +71,23 @@ One port per intention, keys from the environment then the OS keychain, a permit
 
 | Port | Context | Adapters planned |
 | --- | --- | --- |
-| `SpeechSynthesizer` | `narration` | OpenAI (MDS-23), ElevenLabs (MDS-24) |
-| `WordAligner` | `narration` | whisper.cpp local, OpenAI transcription (MDS-45) |
-| `MusicComposer` | `music` | ElevenLabs Music (MDS-27) |
-| `SoundEffectGenerator` | `sound-effects` | ElevenLabs (MDS-28) |
-| `AssistantModel` | `assistant` | AI SDK (MDS-33) |
+| `SpeechSynthesizer` | `narration` | `OpenAiSpeechSynthesizer` (MDS-23), `ElevenLabsSpeechSynthesizer` (MDS-24) |
+| `WordAligner` | `narration` | `WhisperCppWordAligner` (local), `OpenAiWordAligner` (MDS-45) |
+| `MusicComposer` | `music` | `ElevenLabsMusicComposer` (MDS-27) |
+| `SoundEffectGenerator` | `sound-effects` | `ElevenLabsSoundEffectGenerator` (MDS-28) |
+| `AssistantModel` | `assistant` | `AiSdkAssistantModel` (MDS-33) |
 
 ```ts
 // src/narration/application/ports/speech-synthesizer.ts
 export interface SpeechSynthesizer {
   readonly provider: ProviderId
   readonly timesWords: boolean // false: the use case plans a WordAligner call
-  estimate(request: SpeechRequest): Cost // pure: no network, no key
-  synthesize(request: SpeechRequest, permit: PaidCallPermit): Promise<Result<Speech, ProviderFailure>>
+  estimate(request: NarrationRequest): Cost // pure: no network, no provider key
+  synthesize(request: NarrationRequest, permit: Permit): Promise<Result<NarrationClip, ProviderFailure>>
 }
-// SpeechRequest: narration, Voice, voice settings, language
-// Speech: audio with its format, wordTimings?: WordTiming[], usage?: Usage
+// NarrationRequest: narration, Voice, voice settings, language
+// NarrationClip: audio with its format and its word timings when the provider gives them.
+// The result also carries the Usage the provider reported, when it reports one.
 ```
 
 The other ports follow the same two-method shape:
@@ -97,6 +98,8 @@ The other ports follow the same two-method shape:
 
 Ports take and return domain values only. `WordTiming` is a `narration` value object. ElevenLabs adapters group characters into words, and the conversion to Remotion's `Caption` stays in `interface/remotion/`. No provider or SDK type crosses a port.
 
+`ProviderId`, `ProviderKey`, `WordTiming`, `Usage` and the generation key are immutable value objects in the `domain/` folder of their context. They are compared by value and validated when created: a `ProviderId` is one of the registry's ids, a `ProviderKey` is not empty, a `WordTiming` has a word and a start before its end. They import nothing from infrastructure.
+
 `ProviderFailure` has a fixed set of kinds: `missing-key` (names the variable to set), `key-rejected`, `rate-limited`, `quota-exhausted`, `refused-request` (with the provider's suggestion when it gives one), `cancelled` and `uncertain`. Its message is written by the adapter. It never embeds a response body or a header.
 
 ### The `providers` context
@@ -105,16 +108,18 @@ This ADR adds one context to the list of ADR-0002: `providers`. It owns `Provide
 
 - A request goes to a host fixed in code for each `ProviderId`, over HTTPS, with redirects refused. No project file can set a base URL. Voice and model identifiers from project files are validated before they enter a URL path.
 - The function adds the authentication header itself, applies the deadline and the retry rule, and maps the response to a `ProviderFailure`. Plain HTTP adapters never see the key.
-- SDK adapters (the AI SDK) get a `ProviderKey` and reveal it only where they build the client. `ProviderKey` prints as `[redacted]` through `toString`, `toJSON` and `util.inspect`. `reveal()` is called only under `infrastructure/`, which an architecture test checks.
+- SDK adapters (the AI SDK) get a `ProviderKey` and reveal it only where they build the client. `ProviderKey` prints as `[redacted]` through `toString`, `toJSON` and Node's inspect symbol, which needs no import. `reveal()` is called only under `infrastructure/`, which an architecture test checks.
 
 ### Keys
+
+In this ADR, "key" alone means a provider key. The hash that identifies an output is always written "generation key".
 
 - Lookup order for each provider: its environment variable (`ELEVENLABS_API_KEY`, `OPENAI_API_KEY`, and the name each LLM provider documents, all listed in one registry), then the OS keychain entry (service `motion-design-studio`, account the provider id) through `@napi-rs/keyring`.
 - The key is read when a request is built. No module keeps it in memory between calls, and nothing writes it anywhere.
 - `keys set <provider>` reads the key from a hidden terminal prompt or from stdin, never from an argument, and stores it in the keychain. `keys forget` deletes it. `keys status` lists each provider with `environment`, `keychain` or `missing`, and no part of the value. No command takes or returns a key value, so no key crosses the MCP server or the assistant.
 - The tool does not load `.env` files. `init` adds `.env*` to `.gitignore`.
 - When the keychain is unavailable, the tool uses the environment only and says so. It never falls back to a file.
-- Rotation and revocation belong to the user: `keys set` replaces a key, and a leaked key is revoked at the provider.
+- Rotation and revocation belong to the user: `keys set` replaces a key, `keys forget` removes it, and a leaked key is revoked at the provider. The tool cannot expire a user's key. The docs tell users to create a key for this tool alone, with the narrowest scope and spending limit the provider offers, so that revoking it breaks nothing else. A `key-rejected` failure names the command that replaces the key.
 - Every output sink (logger, CLI and MCP error output, studio events, ledger writer) replaces the exact value of each resolved key with `[redacted]`. This is a second line. The first is that keys and raw provider responses are never passed to a sink.
 - Unverified: which keyring-rs stores the `@napi-rs/keyring` build enables. keyring-rs itself maps to macOS Keychain Services, Windows Credential Manager and, on Linux, Secret Service or kernel keyutils (Context7).
 
@@ -123,12 +128,12 @@ This ADR adds one context to the list of ADR-0002: `providers`. It owns `Provide
 Every paid command accepts two inputs: `estimateOnly` and `maxCost`, the cost ceiling.
 
 1. The use case builds each request and its generation key: the SHA-256 of the canonical JSON of port, provider, model, voice, settings, text or prompt, duration, output format, take number and the adapter's request version.
-2. An output that already carries this key is reused with no call. Generated audio is its own cache, in the committed folders of ADR-0003: narration clips in `videos/<slug>/audio/`, composed music in `library/music/`, generated sound effects in `library/sfx/`. Each output records its key, provider, model and request next to it. Another take of the same request needs a new take number.
+2. An output that already carries this generation key is reused with no call. Generated audio is its own cache, in the committed folders of ADR-0003: narration clips in `videos/<slug>/audio/`, composed music in `library/music/`, generated sound effects in `library/sfx/`. Each output records its generation key, provider, model and request next to it. Another take of the same request needs a new take number.
 3. The use case sums `estimate()` over the remaining calls, alignment included, and asks `spending` for permits.
 4. `spending` refuses when the ceiling is missing or lower than the estimate, when the ledger total plus open claims plus the estimate exceeds the budget, or when it cannot read the ledger or the budget. A refusal returns the estimate and the remaining budget, and no request leaves the machine.
-5. For each call, `spending` creates a claim: a file named after the generation key under `.mds/paid-calls/`, created with the exclusive flag. A claim that already exists means the same call is running or ended without an answer. The command stops and reports it. It does not call again.
+5. For each call, `spending` creates a claim: a file named after the generation key under `.mds/paid-calls/`, created with the exclusive flag. The claim holds a call id, the estimate, the command and the time. A claim that already exists means the same call is running or ended without an answer. The command stops and reports it. It does not call again. Once it holds the claim, the use case looks again for an output with this generation key. If another run produced it meanwhile, it removes the claim and reuses the output.
 6. The adapter sends the request with the permit, which carries the claim and an `AbortSignal`.
-7. On success the use case writes the output with a temporary file and a rename, `spending` appends one ledger line (provider, command, estimate, reported usage, outcome, time) and removes the claim. A claim found next to its finished output is settled as succeeded.
+7. On success the use case writes the output with a temporary file and a rename. Then `spending` appends one ledger line (call id, generation key, provider, command, entry point, estimate, reported usage, outcome, time). Then it removes the claim. Settling can run twice safely: a call id already in the ledger gets no second line. A claim found next to its finished output is settled as succeeded.
 
 Where the ceiling comes from: the CLI in a terminal and the studio show the estimate and ask the person. The assistant ignores any ceiling proposed by the model and asks the person. The MCP server and the CLI without a terminal require the caller to pass `maxCost`, and they also require a project budget to exist.
 
@@ -156,6 +161,7 @@ A zero estimate needs no ceiling and leaves no ledger line. Assistant turns are 
 
 - Each contract suite runs with a random canary key. The canary must appear in the authentication header received by the fake and nowhere else: not in a returned value, an error, a captured log line or any file of the temporary project.
 - One catalog test runs every paid command through the CLI and the MCP server with canary keys in the environment and searches their output, the ledger and the project folder for the canaries.
+- A command test runs `keys set`, `keys status` and `keys forget` against a fake keychain. After `forget`, the next call fails with `missing-key`.
 - The architecture test restricts `reveal()` to `infrastructure/`. gitleaks already scans pull requests in CI.
 
 ### Threats covered
@@ -193,7 +199,7 @@ Trust boundaries: the process and the provider API, the project folder and the t
 ### Follow-up
 
 - MDS-23 creates `providers`, the first suite and the first deadlines, and ships the permit with the ceiling check.
-- MDS-44 adds the ledger, the claims, the budget and the budget requirement for unattended callers. Its criterion "one line per paid call" holds; claims are local state under `.mds/`.
+- MDS-44 adds the ledger, the claims, the budget and the budget requirement for unattended callers. Its criterion "one line per paid call" holds, with the call id and the entry point added to the line. Claims are local state under `.mds/`.
 - MDS-29 gives catalog entries the `estimateOnly` and `maxCost` inputs and records that `keys` commands carry no key value.
 - MDS-41's dependency-cruiser rules need no change for `providers`, since they are written per layer. The architecture test for `reveal()` comes with MDS-23.
 - A studio form to enter keys needs its own threat review before it exists.
