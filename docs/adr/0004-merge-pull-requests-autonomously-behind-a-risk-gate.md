@@ -67,13 +67,12 @@ Input that `risk-gate` cannot read in full counts as a risk. This covers a trunc
 
 ### Label lifecycle
 
-- When the repository owner adds `human-approved`, `risk-gate` records a `human-approved` commit status on the head for the current base branch.
-- A risky pull request passes only with both the label and that status, written by `github-actions[bot]`, on the current head and base.
-- A new commit, a rebase or a new base voids the approval. `risk-gate` removes the label whenever the head and base have no matching approval, on risky and routine pull requests alike.
-- Approval is accepted only when a trusted record written by `risk-gate` explicitly identifies the pull request number, the reviewed head SHA, the base ref and SHA, and the risk-relevant metadata (title, body, rule matches) the maintainer reviewed. A revision mismatch or a revocation blocks the merge. `risk-gate` discards stale events and publishes its result for that exact revision only. Label removal is asynchronous cleanup, not the control.
-- A label added by anyone else records nothing.
+- The maintainer explicitly approves the pull request number, the reviewed head SHA, the base ref and SHA, and the reviewed risk metadata (title, body, rule matches). Only the protected `risk-gate` workflow may record that approval. `human-approved` displays the approval; it is not the record.
+- A missing, revoked or mismatched record blocks the merge. A new commit, a rebase, a new base or a change to the risk metadata makes the record mismatch.
+- `risk-gate` discards stale events and publishes its result for the exact revision only. Removing the label is asynchronous cleanup, not the control.
+- A label added by anyone other than the repository owner records nothing.
 
-`risk-gate` is made a required check, and auto-merge is enabled for risky pull requests, only after a dry run proves that GitHub accepts its result only from the trusted workflow and rejects stale results after an approval is revoked or the risk-relevant metadata changes. Until then, risky pull requests are merged by hand.
+Keep merges manual until a dry run confirms that GitHub accepts only the trusted workflow's result and blocks merging immediately after approval revocation or a change to the head, base or risk metadata. The dry run includes a routine pull request that becomes risky without a new commit. Enable auto-merge only after these checks pass and `risk-gate` is required.
 
 Related decisions of the maintainer: a legitimate test deletion passes `test-guard` with `human-approved`; Dependabot updates of GitHub Actions need the label because they touch `.github/**`.
 
@@ -96,7 +95,7 @@ Related decisions of the maintainer: a legitimate test deletion passes `test-gua
 ### Follow-up
 
 - The maintainer accepts this ADR before the `risk-gate` workflow merges.
-- The dry run of the workflow checks the job name question above.
+- The dry run of the workflow checks the job name question above, revocation, head, base and metadata changes, and a routine pull request that becomes risky without a new commit.
 - The required check is added to the ruleset only after the dry run above succeeds. An agent applies ruleset changes only after the maintainer approves the exact command.
 - Until `risk-gate` is required, agents do not enable auto-merge on MDS-4 pull requests.
 - MDS-9 narrows the project format path, MDS-51 addresses agents applying the label.

@@ -51,7 +51,7 @@ Write an ADR only for a durable decision that is costly to undo. One decision pe
 
 - Title in Conventional Commits format. It becomes the squash commit message, so it drives the version bump.
 - Body: what, why, impact, tests, risks, and `Closes #<issue>`.
-- The agent enables auto-merge (`gh pr merge --auto --squash`) right after opening the PR.
+- The agent enables auto-merge (`gh pr merge --auto --squash`) right after opening the PR, once `risk-gate` is required after the dry run of [ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md). Until then, merges stay manual.
 
 ### Autonomous review, fixes and merge
 
@@ -82,7 +82,7 @@ GitHub blocks `pull_request_target` by default on public repositories since 2 De
 
 A PR declares a breaking change when its title has `!` before the colon (`feat!:`, `feat(api)!:`), when its body has a `BREAKING CHANGE:` or `BREAKING-CHANGE:` footer at the start of a line, or when one of its commits has either. The squash commit on `main` is the PR title and body, so they drive the major version bump; the commits are checked so that a breaking commit cannot hide behind a neutral title. When `risk-gate` cannot read every commit, for example past the 250 commits the GitHub API lists, it fails until the maintainer approves. Editing the title or body runs `risk-gate` again.
 
-The label approves the commit the maintainer reviewed. `risk-gate` becomes a required check only after the dry run of [ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md) succeeds; until then risky PRs are merged by hand. When the repository owner adds it, `risk-gate` records a `human-approved` commit status on the PR head for the current base branch. A risky PR passes only while the label is present and its head carries that status for its base. New commits, including an automatic rebase, or a new base void the approval: `risk-gate` removes the label and fails until the maintainer reviews the changes and adds it again. The label and the status defend against fork contributors and stale approvals; anyone with write access to the repository can still add both.
+The maintainer explicitly approves the PR number, the reviewed head SHA, the base ref and SHA, and the reviewed risk metadata. Only the protected `risk-gate` workflow may record that approval; `human-approved` displays it. A missing, revoked or mismatched record blocks the merge, so new commits, a rebase, a new base or edited risk metadata require a new approval. `risk-gate` becomes a required check only after the dry run of [ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md) succeeds; until then risky PRs are merged by hand. Anyone with write access to the repository can still forge the label (MDS-51).
 
 CI also fails when a test file is deleted, when `.skip` or `.only` appears, or when diff coverage drops below the threshold. The `autofix` agent cannot edit `.github/**` nor test configuration.
 
