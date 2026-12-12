@@ -82,7 +82,7 @@ jobs:
           rules=$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main")
           if ! jq -e '
             [.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] as $required
-            | (["architecture", "pr-title", "gitleaks", "osv-scan / osv-scan"] - $required | length) == 0
+            | (["architecture", "pr-title", "gitleaks", "osv-scan"] - $required | length) == 0
           ' <<< "$rules" > /dev/null; then
             echo "::notice::Auto-merge is pending the required checks in the main ruleset."
             exit 0
