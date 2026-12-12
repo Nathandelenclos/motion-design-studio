@@ -46,7 +46,7 @@ Out of scope: the code organization ([ADR-0002](0002-organize-code-in-bounded-co
 | Concern | Choice |
 | --- | --- |
 | Runtime | Node 26 for development, Node 22.12 or later for users |
-| Language | TypeScript 7 |
+| Language | TypeScript 7.1 once stable; TypeScript 6.0 until then, because dependency-cruiser needs the compiler API that TypeScript 7.0 lacks |
 | Package build | tsdown |
 | Package manager | pnpm 11 in this repository; generated projects accept npm, pnpm, yarn and bun |
 | Package layout | One package: `motion-design-studio` (CLI, commands, providers, MCP) and `motion-design-studio/runtime` (React hooks for scenes); the studio ships prebuilt inside |
@@ -93,6 +93,7 @@ Remotion wins on render parity, effort and model familiarity (criteria 1 and 6) 
 - MDS-37 checks WebGPU support in Remotion's headless Chrome before using TSL materials.
 - Licenses of `web-audio-beat-detector` and `js-synthesizer` to check before use.
 - Exact versions are pinned by the skeleton ticket (MDS-10).
+- Move from TypeScript 6.0 to 7.1 when 7.1 is stable and dependency-cruiser accepts it.
 
 ## Links
 
