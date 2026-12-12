@@ -18,3 +18,8 @@ jobs:
     uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
     with:
       fail-on-vuln: true
+      # Ignore any osv-scanner.toml the pull request could add to suppress findings.
+      scan-args: |-
+        --config=/dev/null
+        -r
+        ./
