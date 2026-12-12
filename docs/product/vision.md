@@ -57,6 +57,19 @@ Candidates from the maintainer's research, to confirm ticket by ticket: Remotion
 - Generated audio is cached inside the project folder. Nothing is uploaded except the text sent to the chosen provider.
 - The studio agent bridge only runs the agent CLI the user configured, inside the project folder.
 
+## Studio experience
+
+The studio must look good, feel alive and be usable without reading the docs. The design system ticket turns these rules into tokens, components and checks.
+
+- **Familiar layout.** Preview in the centre, timeline below, inspector on the right, project and videos on the left, like the video editors people already know (Jakob's law).
+- **One main action per screen.** The next step of the pipeline is always the primary button: approve the script, generate the voice, render. Advanced settings stay folded until needed.
+- **Immediate feedback.** Every action shows a response within 100 ms and a progress state beyond 400 ms. Long jobs (voice, render) show progress, cost and a cancel button.
+- **Keyboard first.** Space to play, J/K/L to shuttle, arrows to step frames, a command palette for every action, shortcuts listed in a help sheet.
+- **Undo and safety.** Every edit made in the studio can be undone. Paid calls and overwrites ask for confirmation and show the estimated cost.
+- **Guiding empty states.** An empty project or video explains the next step and offers the agent prompt that does it.
+- **Motion with purpose.** Transitions explain where things come from and go; they stay under 300 ms and respect `prefers-reduced-motion`.
+- **Accessible.** WCAG 2.2 AA: contrast, focus visible, full keyboard use, labels on every control. Dark theme by default, light theme available.
+
 ## Out of scope for now
 
 - Hosted or multi-user service.
