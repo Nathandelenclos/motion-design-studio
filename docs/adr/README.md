@@ -9,8 +9,8 @@ One file per durable decision that is costly to undo: `docs/adr/NNNN-title-in-ke
 | [0003](0003-store-projects-as-json-data-and-tsx-scenes.md) | Store projects as JSON data and TSX scenes | Accepted |
 | [0004](0004-merge-pull-requests-autonomously-behind-a-risk-gate.md) | Merge pull requests autonomously behind a risk gate | Accepted |
 | [0005](0005-require-up-to-date-branches-with-auto-merge.md) | Require up-to-date branches with auto-merge | Accepted |
-| [0006](0006-host-the-studio-in-a-custom-spa-with-a-preview-compiled-by-rspack.md) | Host the studio in a custom SPA with a preview compiled by Remotion's Rspack bundler | Proposed |
-| [0007](0007-expose-commands-to-the-studio-through-a-loopback-api-with-a-launch-token.md) | Expose commands to the studio through a loopback API with a per-launch token | Proposed |
+| [0006](0006-host-the-studio-in-a-custom-spa-with-a-preview-compiled-by-rspack.md) | Host the studio in a custom SPA with a preview compiled by Remotion's Rspack bundler | Accepted |
+| [0007](0007-expose-commands-to-the-studio-through-a-loopback-api-with-a-launch-token.md) | Expose commands to the studio through a loopback API with a per-launch token | Accepted |
 | [0009](0009-define-commands-once-in-the-catalog.md) | Define commands once in the catalog | Accepted |
 
 ## Lifecycle

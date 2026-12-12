@@ -4,7 +4,7 @@ Date: 2026-12-12
 
 ## Status
 
-Proposed
+Accepted (Nathan Delenclos, autonomous V1 session delegated to the coordinator agent, 2026-12-12)
 
 ## Context and problem
 
@@ -85,12 +85,12 @@ Rules:
 - **Forms.** In the first version the app has hand-written forms for the commands it exposes. Generating forms from the listed schemas is deferred.
 - **Files.** There is no generic read or write endpoint. The app reads project data through commands and writes only what ADR-0003 allows. A command resolves paths, symbolic links included, and refuses any path outside the project folder. Writes are atomic and carry the hash of the version they edited; the server refuses a stale write, which covers an agent editing the same file.
 - **Render.** A command starts a render and returns a job id. Progress arrives on the event stream. Cancel is a command.
-- **Agent bridge.** Commands start, message and cancel an agent session. No request carries an executable, arguments or a working directory. The server starts only the configured agent through its ACP adapter in the project folder, and no command changes that configuration. The agent's permission requests go to the user in the studio. After a cancel with an uncertain result, the server starts nothing again by itself.
-- **Dispatch and approval.** The route hands the request to the catalog dispatcher and adds no policy of its own. ADR-0009 applies before any effect. The dispatcher prepares the invocation, and an overwrite, a paid call with a cost above zero or an execution of project code or of the configured agent runs only with the person's approval of those exact effects. A render and the start of an agent session are executions. Without approval the command answers `confirmation-required` with a safe summary of the effects, which the app shows to the person.
+- **Agent bridge.** Commands start, message and cancel an agent session. No request carries an executable, arguments or a working directory. The server starts only the configured agent through its ACP adapter in the project folder. The choice of agent comes from the user's configuration outside the project folder, never from a project file, and no command changes it. The agent process gets an environment without the provider key variables of the ADR-0008 registry, except those the user's configuration names as the agent's own credentials. The agent's permission requests go to the user in the studio. After a cancel with an uncertain result, the server starts nothing again by itself.
+- **Dispatch and approval.** The route hands the request to the catalog dispatcher and adds no policy of its own. ADR-0009 applies before any effect. A render and the start of an agent session execute code and need no approval per invocation: the studio allowlist controls their exposure, and MCP, agent sessions and the assistant get them only when the user grants them in their allowlist. In the studio a person confirms an overwrite and a paid call with a cost above zero, with those exact effects, and replacing paid audio always needs that person. Without that confirmation the command answers `confirmation-required` with a safe summary of the effects, which the app shows. An unattended caller follows ADR-0009: `expectedRevision` for an overwrite, and a spending grant, `maxCost` and a project budget for a paid call.
 - **Approval transport.** The approval travels in a request header. The server never reads it from the JSON body, the URL or an event, so no command input can carry or forge it. ADR-0009 defines what an approval binds (session, project, command, normalized input, target revisions, accepted ceiling), that it is consumed once and that it is checked again where the effect happens. Text in project files, comments, agent output, model output and preview messages never grants it.
-- **Spending.** ADR-0008 applies to every paid command. The app asks for an estimate with `estimateOnly` and shows it, and the ceiling the person accepts becomes the command's `maxCost`. Before each paid adapter call, `spending` checks the ceiling and the budget and issues a permit. A refusal sends no request to the provider and returns the estimate and the remaining budget. Assistant turns are checked against the budget and written to the ledger without a question per turn. A command the assistant proposes goes through the same dispatcher, with an approval and a ceiling given by the person, never by the model.
+- **Spending.** ADR-0008 applies to every paid command. The app asks for an estimate with `estimateOnly` and shows it, and the ceiling the person accepts becomes the command's `maxCost`. Before each paid adapter call, `spending` checks the ceiling and the budget and issues a permit. A refusal sends no request to the provider and returns the estimate and the remaining budget. Assistant turns are checked against the budget and written to the ledger without a question per turn. A command the assistant proposes goes through the same dispatcher under the session's allowlist. The approval of an overwrite or a paid call, and its ceiling, come from the person, never from the model.
 - **Client types.** The client module of `src/studio/app/` takes its types from the catalog's Zod schemas through type-only imports, which the build erases, so rule 4 of ADR-0002 holds.
-- **Trace.** The server records each accepted or refused command (time, command, decision) in `.mds/`, without inputs, keys or the token.
+- **Trace.** The server records each accepted or refused command (time, entry point, invocation identity, command, decision, outcome) in `.mds/`, without inputs, keys or the token.
 
 ### Access checks
 
@@ -103,7 +103,7 @@ On every API request, in this order. A check that fails or cannot run refuses th
 
 Neither listener sends a CORS header. Hono's `csrf()` does not replace check 2: it validates form content types only, and in the spike it let a cross-site JSON `POST` through.
 
-The CLI opens the studio URL with the token in the fragment. The app keeps it in `sessionStorage`, removes it from the address bar and sends it in the header. The token is never a cookie: cookies are scoped by host and not by port, so the preview origin could send it. The app reads the event stream with `fetch`, because `EventSource` cannot send the header.
+The CLI does not pass the token as a process argument, which other users of the machine can read. It opens the browser on a start file in the user's temporary folder, outside the project, readable by its owner only (0600), which redirects to the studio URL with the token in the fragment. The server deletes that file after the first authenticated request. The CLI prints the URL with the token only when standard output is a terminal. The app keeps it in `sessionStorage`, removes it from the address bar and sends it in the header. The token is never a cookie: cookies are scoped by host and not by port, so the preview origin could send it. The app reads the event stream with `fetch`, because `EventSource` cannot send the header.
 
 ### Frame and messages
 
@@ -142,6 +142,7 @@ A bounded context or a module is not a trust boundary. These passages are, each 
 5. Server to agent process: ACP over the process's standard streams, configured agent only. The agent's own tools and network access stay under the agent's permission system.
 6. Preview frame to the internet: closed in the first version, WebRTC excepted (see [Network egress of the preview](#network-egress-of-the-preview)).
 7. CLI to server at launch: it creates the token, picks the ports and reads the configuration. No API route changes them.
+8. Render browser to the internet: not closed yet. Scene code in a render can send project content to a remote host until the render ticket blocks it (see [Follow-up](#follow-up)).
 
 ### Threats
 
@@ -152,17 +153,18 @@ Evidence marked "spike" was observed with Hono 5.0.2 and `@hono/node-server` 2.1
 | Web page in the user's browser | Cross-site request to a command | Paid call, file write, agent start | Checks 2, 3 and 4, no CORS header | Spike: foreign `Origin` 403, no token 401, `text/plain` 415 |
 | Web page | DNS rebinding to `127.0.0.1` | The same, plus project data and preview files | `Host` check on both listeners before routing, then the token or the read capability | Spike: foreign `Host` 403 on the API. Preview listener and static files: test to write |
 | Web page | Load preview files as subresources or in a frame | Unreleased scenes and assets | No CORS header, read capability in the URL, `Cross-Origin-Resource-Policy: same-origin`, `frame-ancestors` limited to the exact studio origin | Spike: cross-origin read refused by the browser. The headers and the capability were not exercised |
-| Web page | Frame the studio app to capture a click on an approval | Paid call, overwrite, code execution | `frame-ancestors 'none'` on the SPA | Test to write |
+| Web page | Frame the studio app to capture a click | Paid call, overwrite, render or agent start | `frame-ancestors 'none'` on the SPA | Test to write |
 | Web page or scene code | Request a preview path, or a symbolic link, that leads outside the bundle and the asset roots | Project files, user files | Allowed roots fixed in code, real path resolved, no folder listing | Test to write |
 | Device on the same network | Connect to a listener | Everything above | Loopback binding, no `--host` flag | Spike: LAN address refused with the hostname, accepted without |
-| Process of another OS user, or sandboxed without access to the user's files | Call the API or read preview files | Everything above | Per-launch token for the API, per-launch read capability for preview files | Spike: 401 without the token. Capability: test to write |
+| Process of another OS user, or sandboxed without access to the user's files | Call the API or read preview files | Everything above | Per-launch token for the API, per-launch read capability for preview files | Spike: 401 without the token. Capability and start file: test to write |
 | Caller that holds the token | Run a command the studio does not expose, or put an approval in the command input | Paid call, overwrite, code execution | Routes and list generated from one allowlist. Approval read from a header only and bound by ADR-0009 | Test to write |
 | Scene code or its npm dependencies | Call the API from the preview | Paid call, file write, agent start | Preview on its own origin, without the token and without API route | Spike, from another loopback origin: JSON `POST` stopped at the preflight, `no-cors` `text/plain` `POST` answered 403, `GET` response unreadable |
 | Scene code | Post forged messages to the app | Wrong frame or error shown, script injection, a forged approval | Exact `targetOrigin`, checks on `event.origin`, `event.source` and the schema, text rendering. Preview messages are display only | Test to write |
 | Scene code | Send project data to a remote host | Project content | Bundled assets only: preview Content Security Policy limited to the preview origin, the app's `frame-src`, frame `sandbox`. Remote assets need the maintainer's approval and a vision update. WebRTC is a declared gap | Test to write |
-| Text in project files, comments or agent output | Steer the agent or the assistant towards a paid call or an overwrite | Money, files | Treated as data. The dispatcher requires the approval of ADR-0009, carried outside the command input. `spending` enforces the ceiling, the budget and the permit of ADR-0008 | Test to write |
+| Scene code in a render | Send project data to a remote host | Project content | Declared gap: `render` stays off the studio allowlist until the render ticket blocks these requests or the maintainer accepts the gap | Test to write |
+| Text in project files, comments or agent output | Steer the agent or the assistant towards a paid call or an overwrite | Money, files | Treated as data. A paid call needs the person's approval, or a spending grant for an unattended caller, plus `maxCost` and a budget (ADR-0009, ADR-0008). An overwrite needs the person's confirmation, or `expectedRevision` for an unattended caller, which only stops stale writes. Replacing paid audio needs a person | Test to write |
 | Request to the agent bridge | Start another program, or the agent elsewhere | Files, shell | No executable, arguments or working directory in any schema. Configured agent only | Test to write |
-| Reader of logs, events or responses | Read provider keys or the token | Keys, token | Keys stay in the server process. Neither keys nor token appear in responses, events, logs or the trace | Test to write |
+| Reader of logs, events or responses | Read provider keys or the token | Keys, token | Keys are read in the server process and kept out of the agent's environment, except the agent's own credentials. A shell run as the same user can still reach them, which ADR-0008 declares. Neither keys nor token appear in responses, events, logs or the trace | Test to write |
 
 ## Consequences
 
@@ -176,10 +178,10 @@ Evidence marked "spike" was observed with Hono 5.0.2 and `@hono/node-server` 2.1
 ### Negative
 
 - Every studio need, reads included, becomes a catalog command, and the catalog file grows (a cost ADR-0002 already names).
-- A script injection in the app would hold the token in `sessionStorage` and the whole API. The CSP and text rendering are the controls.
+- A script injection in the app would hold the token in `sessionStorage` and the whole API, renders and agent sessions included, with no prompt. The CSP and text rendering are the controls.
 - Loopback only: remote use over SSH or a dev container works only with both ports forwarded under the same numbers and opened as `127.0.0.1`, because of check 1.
 - Scenes cannot load remote fonts or assets in the first version. Fonts from a CDN, `@remotion/google-fonts` included, need a local copy.
-- A render and an agent session start ask for the person's approval, as ADR-0009 requires for code execution.
+- A render and an agent session start run without a per-invocation approval: any caller that holds the token can start them, so the token and the studio allowlist are the only gates on code execution.
 - The app handles reconnection of the event stream itself, which `EventSource` would do for free.
 - We maintain the typed client instead of using `hc`.
 - A process of the same OS user is not controlled, and neither is WebRTC from scene code.
@@ -191,12 +193,12 @@ Evidence marked "spike" was observed with Hono 5.0.2 and `@hono/node-server` 2.1
 - The tests of the threat table come with the server ticket and use fake providers.
 - A dependency-cruiser rule lets `src/studio/app/` import `src/catalog/` with type-only imports only.
 - Remote assets in the preview are a new decision: the maintainer's approval, an update of the vision's upload rule and an allowlist of hosts.
-- The render ticket decides whether renders block the network as the preview does. Until then a scene with a remote asset fails in the preview and can pass in the render.
+- The render ticket blocks network requests from scene code during renders, with the same local-assets rule as the preview, and tests it. Whether Remotion can block every request is not verified. `render` joins the studio allowlist only once that test passes or the maintainer accepts the gap.
 
 ## Links
 
 - ADR-0008, provider ports, keys and paid calls ([pull request 8](https://github.com/Nathandelenclos/motion-design-studio/pull/8))
-- ADR-0009, command catalog ([pull request 10](https://github.com/Nathandelenclos/motion-design-studio/pull/10))
+- [ADR-0009](0009-define-commands-once-in-the-catalog.md), command catalog
 - [Hono CSRF protection](https://hono.dev/docs/middleware/builtin/csrf)
 - [Hono streaming helper](https://hono.dev/docs/helpers/streaming)
 - [Workflow, risk gate](../development/workflow.md#risk-gate)

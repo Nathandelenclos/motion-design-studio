@@ -94,6 +94,5 @@ The board uses one label per phase.
 ## Open questions
 
 - Subtitles: burned into the video, exported as SRT, or both (MDS-25).
-- Studio preview: `@remotion/player` under Vite or embedded Remotion Studio (MDS-14).
 
-Settled: stack and package layout ([ADR-0001](../adr/0001-build-on-node-typescript-and-remotion-in-one-npm-package.md)), code organization ([ADR-0002](../adr/0002-organize-code-in-bounded-contexts-with-clean-layers.md)), project files ([ADR-0003](../adr/0003-store-projects-as-json-data-and-tsx-scenes.md)), physics with Rapier's deterministic build and a bake step (ADR-0001).
+Settled: stack and package layout ([ADR-0001](../adr/0001-build-on-node-typescript-and-remotion-in-one-npm-package.md)), code organization ([ADR-0002](../adr/0002-organize-code-in-bounded-contexts-with-clean-layers.md)), project files ([ADR-0003](../adr/0003-store-projects-as-json-data-and-tsx-scenes.md)), physics with Rapier's deterministic build and a bake step (ADR-0001), Studio preview with `@remotion/player` compiled by Remotion's Rspack bundler ([ADR-0006](../adr/0006-host-the-studio-in-a-custom-spa-with-a-preview-compiled-by-rspack.md)).

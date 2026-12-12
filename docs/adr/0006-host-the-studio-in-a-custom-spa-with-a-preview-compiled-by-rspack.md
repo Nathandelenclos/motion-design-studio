@@ -4,7 +4,7 @@ Date: 2026-12-12
 
 ## Status
 
-Proposed
+Accepted (Nathan Delenclos, autonomous V1 session delegated to the coordinator agent, 2026-12-12)
 
 ## Context and problem
 
@@ -148,9 +148,9 @@ This refines the "Studio UI" row of ADR-0001 and contradicts none of it: the SPA
 
 How it works:
 
-- **Preview frame.** An `<iframe>` served from its own loopback origin (ADR-0007). Its entry ships inside the package in `src/studio/preview/`, mounts the Player on the scenes of a video, and is compiled in the user's project by `bundle()` with the bundler configuration module that renders use. Its responses carry `Cache-Control: no-store`. ADR-0007 sets what the preview listener serves and the headers of both documents: the SPA sets `frame-ancestors 'none'`, the preview page accepts the exact SPA origin as its only ancestor, and preview subresources carry `Cross-Origin-Resource-Policy: same-origin`. The first version loads bundled assets only.
-- **Frame protocol.** The SPA and the frame exchange a few typed `postMessage` messages. The SPA sends load with input props, seek, play and pause. The frame sends ready, current frame and error. Both sides ship in the same package release, so the messages carry no version. Each sender sets the exact `targetOrigin` of the other side. Each receiver checks `event.origin`, `event.source` and the message schema, and drops anything else. A message from the frame changes only what the SPA displays. It cannot run a command or approve an effect (ADR-0007), because scene code can post anything.
-- **Reload.** A recursive `node:fs` watch reports changes. In the first version every change reloads the whole frame. A change in scene code calls `bundle()` again first, a change in data files does not. After the reload the SPA sends load with fresh input props and seeks to the current frame. One function builds the input props of the preview and of the render from project files. Updating a running frame without a reload is deferred.
+- **Preview iframe.** An `<iframe>` served from its own loopback origin (ADR-0007). Its entry ships inside the package in `src/studio/preview/`, mounts the Player on the scenes of a video, and is compiled in the user's project by `bundle()` with the bundler configuration module that renders use. Its responses carry `Cache-Control: no-store`. ADR-0007 sets what the preview listener serves and the headers of both documents: the SPA sets `frame-ancestors 'none'`, the preview page accepts the exact SPA origin as its only ancestor, and preview subresources carry `Cross-Origin-Resource-Policy: same-origin`. The first version loads bundled assets only.
+- **Preview iframe protocol.** The SPA and the preview iframe exchange a few typed `postMessage` messages. The SPA sends load with input props, seek, play and pause. The preview iframe sends ready, current frame and error. Both sides ship in the same package release, so the messages carry no version. Each sender sets the exact `targetOrigin` of the other side. Each receiver checks `event.origin`, `event.source` and the message schema, and drops anything else. A message from the preview iframe changes only what the SPA displays. It cannot run a command or approve an effect (ADR-0007), because scene code can post anything.
+- **Reload.** A recursive `node:fs` watch reports changes. In the first version every change reloads the whole frame. A change in scene code calls `bundle()` again first, a change in data files does not. After the reload the SPA sends load with fresh input props and seeks to the current frame. One use case of `render` builds the input props of the preview and of the render from project files. Updating a running frame without a reload is deferred.
 - **Fit with [ADR-0002](0002-organize-code-in-bounded-contexts-with-clean-layers.md).** The scene bundler and the file watcher are adapters behind ports of `render` and `project`, wired in `src/catalog/compose.ts`. `src/studio/preview/` is browser code under rule 4. `src/studio/app/` is organized by feature with glossary names, and a feature imports another only through its `index.ts`. No new bounded context.
 
 ## Consequences
