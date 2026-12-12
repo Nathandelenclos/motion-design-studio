@@ -1,6 +1,6 @@
 # Studio wireframes
 
-Brackets mark controls. The bold action described below each wireframe gets the primary style. These templates are submitted for maintainer approval. Names and values illustrate how real project data fits. See the [design system](design-system.md) for states and keyboard behavior.
+Brackets mark controls. The bold action described below each wireframe gets the primary style. Names and values illustrate how real project data fits. See the [design system](design-system.md) for states and keyboard behavior.
 
 ## Project home
 
@@ -16,7 +16,7 @@ Brackets mark controls. The bold action described below each wireframe gets the 
 +-----------------------------------------------------------------------+
 ```
 
-**Open video** on the selected row resumes work. Other video links stay secondary. With no videos, use the list region for “Create the first video with your agent” and **Copy prompt**.
+**Open video** on the selected row resumes work. Other video links stay secondary. Include the video title in each **Open video** accessible name. With no videos, use the list region for “Create the first video with your agent” and **Copy prompt**.
 
 ## Video workspace
 
@@ -45,21 +45,21 @@ Brackets mark controls. The bold action described below each wireframe gets the 
 ## Script review
 
 ```text
-+----------------------------------------------------------------------------+
-| [Back to video]  Launch Teaser  [Render Queue] [Shortcuts]                 |
-+---------------+----------------------------------+-------------------------+
-| Scenes        | Script                           | Preview                 |
-| [Intro]       | Product                          | +---------------------+ |
-| [Product]     | Intent                           | |     Video frame     | |
-|   At playhead | Show the feature in use          | +---------------------+ |
-| [End]         | Narration                        | [Play]  Frame [041]     |
-|               | [Make every cut count.]          |                         |
-|               | Narration clip: Stale            |                         |
-|               | [Save script]                    |                         |
-+---------------+----------------------------------+-------------------------+
++------------------------------------------------------------------------------------+
+| [Project Home] [Back to video]  Launch Teaser  [Render Queue] [Dark v] [Shortcuts] |
++---------------+----------------------------------+---------------------------------+
+| Scenes        | Script                           | Preview                         |
+| [Intro]       | Product                          | +---------------------+         |
+| [Product]     | Intent                           | |     Video frame     |         |
+|   At playhead | Show the feature in use          | +---------------------+         |
+| [End]         | Narration                        | [Play]  Frame [041]             |
+|               | [Make every cut count.]          |                                 |
+|               | Narration clip: Stale            |                                 |
+|               | [Save script]                    |                                 |
++---------------+----------------------------------+---------------------------------+
 ```
 
-**Save script** is primary while there are changes. After saving, the same region shows confirmation and **Undo**. When there are no edits and approval is available, **Approve script** takes the primary position. The playhead marker updates while narration edits and keyboard focus stay on the selected scene. With no script, the editor area offers an agent prompt to draft it.
+**Save script** is primary while there are changes. After saving, the same region shows confirmation and **Undo**. The playhead marker updates while narration edits and keyboard focus stay on the selected scene. With no script, the editor area offers an agent prompt to draft it.
 
 ## Render queue
 
@@ -67,7 +67,7 @@ Brackets mark controls. The bold action described below each wireframe gets the 
 +-----------------------------------------------------------------------------+
 | [Project Home]  Render Queue                           [Dark v] [Shortcuts] |
 +-----------------------------------------------------------------------------+
-| Video [Launch Teaser v]  Format [MP4 v]  [Advanced >]  [Start render]       |
+| Video [Launch Teaser v]  File type [MP4 v]  [Advanced >]  [Start render]    |
 |                                                                             |
 | Video            State                    Output / Action                   |
 | Launch Teaser    Rendering 48%            [Cancel render]                   |
@@ -77,4 +77,4 @@ Brackets mark controls. The bold action described below each wireframe gets the 
 +-----------------------------------------------------------------------------+
 ```
 
-**Start render** is primary when the selected video can render. The queue lives below the form and keeps results visible during other work. An empty queue explains that renders will appear here after they start. An output conflict opens the shared confirmation dialog with the exact file and replacement effect.
+**Start render** is primary when the selected video can render. The queue lives below the form and keeps results visible during other work. Include the video title in each **Cancel render** accessible name. An empty queue shows an icon, the title **No renders yet**, a note that renders appear here after they start, and **Back to video**. An output conflict opens the shared confirmation dialog with the exact file and replacement effect.

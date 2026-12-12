@@ -5,12 +5,12 @@ Use this guide for the studio shell, preview, timeline, comments, script and ren
 ## Implementation
 
 - **Component library:** studio-owned React components built on semantic HTML. Use native buttons, links, fields, disclosures, progress indicators and modal dialogs. Keep V1 forms hand-written and call commands through the typed studio client.
-- **Animation library:** browser CSS transitions. Keep styles in local, linked stylesheets. Declare the tables below as CSS custom properties when building the shell and consume them in components. Use classes and data attributes for state and theme. The styles require neither a CSS-in-JS runtime nor a CSP exception for inline styles.
+- **Animation library:** browser CSS transitions. Keep styles in local, linked stylesheets. Declare the tables below as CSS custom properties when building the shell and consume them in components. Use classes and data attributes for state and appearance. Set dynamic timeline and playhead geometry through the CSSOM with React's `style` prop. CSP allows these property updates without `unsafe-inline`. [CSP style-src reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/style-src)
 - **Preview:** use the separate-origin iframe and typed messages. The studio owns transport controls and job state. Reload the frame on an accepted file change and seek to the previous frame, clamped to the new video length, when the new preview is ready. Keep focus in the shell. Treat script text, comments, agent output and frame messages as text. [Studio architecture](../adr/0006-host-the-studio-in-a-custom-spa-with-a-preview-compiled-by-rspack.md) · [Local API and CSP](../adr/0007-expose-commands-to-the-studio-through-a-loopback-api-with-a-launch-token.md)
 
 ## Layout and hierarchy
 
-A project bar links to Project Home and Render Queue and holds the theme and shortcut controls. On the video workspace, video navigation sits left, the preview and its transport sit in the center, the timeline sits below the preview and the inspector sits right. The inspector hosts details and frame comments. Keep timeline labels visible while the time axis scrolls. Preserve the video's aspect ratio with letterboxing and put controls on solid studio surfaces.
+A project bar links to Project Home and Render Queue and holds the appearance and shortcut controls. On the video workspace, video navigation sits left, the preview and its transport sit in the center, the timeline sits below the preview and the inspector sits right. The inspector hosts details and frame comments. Keep timeline labels visible while the time axis scrolls. Preserve the video's aspect ratio with letterboxing and put controls on solid studio surfaces.
 
 Use grid columns above `--layout-wide`. Under that width, stack navigation, preview and transport, timeline, then inspector in reading order. Give the preview the flexible width and let panels and controls wrap. At 320 CSS px, keep page controls within the viewport and confine horizontal scrolling to inherently two-dimensional content such as the timeline. Keep keyboard focus clear of sticky headers and tracks.
 
@@ -38,11 +38,11 @@ Give each screen one accent-filled action for the next available step. Place sec
 | `--leading-body` / `--leading-heading` | `1.5` / `1.25` |
 | `--icon-size` / `--icon-stroke` | `1rem` / `1.75` units on a 24-unit view box |
 
-Use local outline icons inheriting the surrounding colour. Use familiar symbols for play, pause, step and search. Put text on commands with consequences, such as **Cancel render**. An icon-only control needs an accessible name and a visual hint available on hover and focus. Hide icons from assistive technology when the control already has a name.
+Use local outline icons inheriting the surrounding colour. Use familiar symbols for play, pause, step and search. Put text on commands with consequences, such as **Cancel render**. Include the video title in the accessible name of each repeated **Open video** or **Cancel render** control. An icon-only control needs an accessible name and a visual hint available on hover and focus. Hide icons from assistive technology when the control already has a name.
 
 ### Colour
 
-Studio chrome uses its own tokens. The project's Theme applies to the video. Default to Dark on first use and offer Light and System preferences in the studio menu. System follows `prefers-color-scheme`. Persist the preference locally and keep native controls in the same colour scheme.
+Studio chrome uses its own tokens. The project's Theme applies to the video. Default the studio appearance to Dark on first use and offer Light and System in the studio menu. System follows `prefers-color-scheme`. Read and save the appearance in user configuration through the local API because the studio origin's port changes on each launch. Keep native controls in the same colour scheme.
 
 | Token | Dark | Light | Role |
 | --- | --- | --- | --- |
@@ -85,13 +85,13 @@ Keep transitions under 300 ms. Transition opacity or transforms to clarify an in
 | Templates | Project home, video workspace, script review, render queue | Use the same placement and labels for the same action at each scope. See the [wireframes](studio-wireframes.md) |
 | Screen examples | Populated project and video, empty project, empty script and render queue | Exercise a 200-character video title, long localized labels, empty lists and 100-item lists before marking a component stable |
 
-Use this guide as the component reference. Keep states with their component and mark new patterns experimental until exercised in a screen and checked in both themes.
+Use this guide as the component reference. Keep states with their component and mark new patterns experimental until exercised in a screen and checked in both Light and Dark appearances.
 
 ## Interaction
 
 - **Feedback:** show a pressed state, pending label or other visible acknowledgement within 100 ms. At 400 ms show a loading or progress state in the affected region. For voice and render jobs, show phase, progress when known, cost or ceiling when applicable and **Cancel** when supported. Distinguish cancellation requested, canceled and outcome uncertain. Reconnect and refresh status before offering another attempt on an uncertain job. Keep success and error messages near the last action. Announce meaningful state changes without reading every frame or progress tick.
-- **Empty states:** name what is missing and offer one next step. For work owned by the agent, offer **Copy prompt** with the video or project context. A successful copy gives immediate feedback. Reserve images for explaining a layout or action.
-- **Edits and undo:** drafts stay editable on validation errors and conflicts. After saving script text, comments or render settings, offer **Undo** next to the success message and in the palette. Undo uses the same revision-checked command path and confirmation rules as any other write. If the file changed on disk, keep the draft, explain the conflict and offer to review the latest version. Undo covers the studio's project edits. A billed call remains billed.
+- **Empty states:** show an icon, a title naming what is missing and one next step. For work owned by the agent, offer **Copy prompt** with the video or project context. A successful copy gives immediate feedback. Reserve images for explaining a layout or action.
+- **Edits and undo:** drafts stay editable on validation errors and conflicts. Saving the script or adding a comment overwrites the corresponding project file when it already exists. Follow [ADR-0009](../adr/0009-define-commands-once-in-the-catalog.md#dispatch-and-confirmation). Show the file in the dialog and ask the person in the studio to confirm the overwrite. After saving script text, comments or render settings, offer **Undo** next to the success message and in the palette. Undo uses the same revision-checked command path and confirmation rules as any other write. If the file changed on disk, keep the draft, explain the conflict and offer to review the latest version. Undo covers the studio's project edits. A billed call remains billed.
 - **Timeline and comments:** read-only scene and audio tracks show narration clips, music beds and ducking, sound effects, waveforms and markers. Label tracks and expose clip names and frame ranges in text. Activating a scene seeks to its first frame. Follow the playhead without stealing focus. Let users enter the start and end frames of a comment from the inspector, and keep resolved comments and their resolution notes visible in history.
 - **Script review:** identify the scene under the playhead without moving focus while typing. A successful narration edit visibly marks its audio **Stale**. Use the script write command so the project's key order stays stable.
 - **Render queue:** distinguish queued, rendering, cancel requested, canceled, failed and complete. Show the resulting file when available. Start renders only when the catalog exposes them to the studio. Keep an existing output intact until an applicable overwrite is confirmed.
@@ -100,7 +100,7 @@ Use this guide as the component reference. Keep states with their component and 
 
 Use a labeled modal dialog when the catalog returns `confirmation-required`. For paid branches request `estimateOnly` through the catalog. Show the command's safe effect summary in plain language. For overwrites, identify the project or video and each project-relative target and its observed revision. For paid calls, show the provider, operation, affected content, estimate and accepted ceiling in the same currency, with remaining budget when supplied. If both effects apply, show them together.
 
-For example, **Replace narration and spend up to $0.24** can show that the command sends Scene 2 narration to a named provider, replaces the listed narration file and is estimated at $0.24 USD. Use live data from the catalog in production. A free cache hit skips paid-call approval, and an overwrite or replacement of paid audio still follows the corresponding confirmation policy. If the estimate is unknown or the budget is insufficient, explain the refusal with the available cost and budget details and leave execution unavailable.
+For example, **Replace narration clip and spend up to $0.24** can show that the command sends Scene 2 narration to a named provider, replaces the listed narration file and is estimated at $0.24 USD. Use live data from the catalog in production. A free cache hit skips paid-call approval, and an overwrite or replacement of paid audio still follows the corresponding confirmation policy. If the estimate is unknown or the budget is insufficient, explain the refusal with the available cost and budget details and leave execution unavailable.
 
 Put initial focus on **Cancel**. Enter activates only the focused button. Confirming sends the catalog approval through the studio API and the agreed ceiling as `maxCost`. Changed inputs, targets or revisions, or an estimate above the ceiling, require a fresh summary and confirmation. Cancel and Escape dismiss the dialog before a side effect. On close return focus to the trigger, or its nearest logical replacement. [Approval and spending policy](../adr/0009-define-commands-once-in-the-catalog.md#dispatch-and-confirmation)
 
@@ -110,7 +110,7 @@ Put initial focus on **Cancel**. Enter activates only the focused button. Confir
 | --- | --- |
 | Tab / Shift+Tab | Move in reading order, starting with **Skip to main content** |
 | Space | Play or pause when focus is in the preview transport shortcut region |
-| J / K / L | Shuttle backward, pause, or shuttle forward in the same region |
+| J / K / L | Shuttle backward, pause, or shuttle forward in the same region. The implementing ticket must add a typed playback-rate message to the [ADR-0006 iframe protocol](../adr/0006-host-the-studio-in-a-custom-spa-with-a-preview-compiled-by-rspack.md) |
 | Left / Right | Step one frame in the same region |
 | Ctrl+K / Cmd+K | Open the command palette with its search focused |
 | Escape | Close the active dialog or palette and restore focus to the trigger |
@@ -123,9 +123,9 @@ Run these checks in CI as each screen is delivered. Use isolated fixtures and fa
 
 | Check | What must pass |
 | --- | --- |
-| Axe in Playwright | Run on the four delivered screens in both themes, including empty and error states and open dialogs. Fail on WCAG A/AA violations. Audit the studio-owned preview document separately |
+| Axe in Playwright | Run on the four delivered screens in both Light and Dark appearances, including empty and error states and open dialogs. Fail on WCAG A/AA violations. Audit the studio-owned preview document separately |
 | Keyboard workflows | Open a video, play, pause, seek by frame, select a timeline scene, save and undo an edit, visit resolved comments, and cancel a confirmation without an effect. Check visible focus, native typing behavior, modal containment and focus restoration |
-| Token contrast | Evaluate every permitted pair in the colour section and new state-specific pairs in both themes. Require 4.5:1 for text, including secondary labels, and 3:1 for essential graphics, control boundaries and focus against adjacent surfaces |
+| Token contrast | Evaluate every permitted pair in the colour section and new state-specific pairs in both Light and Dark appearances. Require 4.5:1 for text, including secondary labels, and 3:1 for essential graphics, control boundaries and focus against adjacent surfaces |
 | Reduced motion and reflow | Emulate reduced motion and verify that the UI still communicates changes without transitions or smooth scrolling. Check 200% zoom and 320 CSS px reflow, no obscured focus and equivalent narrow-layout controls |
 | Confirmation and recovery | Use a fake paid provider. Canceling leaves files and calls untouched. Confirmed cost and target match the invocation. Exercise zero and unknown estimates, budget refusal, revision conflicts, updated quotes and reconnecting jobs |
 
