@@ -25,7 +25,20 @@ PRs from forks get an automated review. They are never merged automatically: the
 
 ## Development
 
-There is no code yet. The commands land with the first skeleton ticket and will be listed in [AGENTS.md](AGENTS.md#commands).
+Use Node 26 and pnpm 11. Match the repository pins in `.node-version` and `package.json`.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm lint:architecture
+pnpm test:architecture
+pnpm build
+node dist/main.mjs --help
+```
+
+To try the npm binary, run `npm pack --ignore-scripts` from the repository after building. In an empty directory, install the resulting tarball with `npm install --ignore-scripts /path/to/motion-design-studio-0.0.0.tgz` and run `npx --offline --no -- motion-design-studio --help`.
 
 The full workflow is described in [docs/development/workflow.md](docs/development/workflow.md), significant decisions in [docs/adr](docs/adr/README.md), and the product scope in [docs/product/vision.md](docs/product/vision.md).
 

@@ -24,5 +24,18 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
       - run: pnpm lint:architecture
+      - run: pnpm test
       - run: pnpm test:architecture
+      - run: pnpm build
+      - name: Run help from the packed CLI
+        run: |
+          package_dir=$(mktemp -d)
+          trap 'rm -rf "$package_dir"' EXIT
+          archive=$(npm pack --offline --ignore-scripts --pack-destination "$package_dir")
+          cd "$package_dir"
+          npm install --offline --ignore-scripts "./$archive"
+          usage=$(npx --offline --no -- motion-design-studio --help)
+          grep -Fx 'Usage: motion-design-studio [--help]' <<< "$usage"
