@@ -6,8 +6,10 @@ const INDEX = '^src/[^/]+/index\\.ts$'
 const INFRASTRUCTURE = '^src/.+/infrastructure/'
 // Captures the context of the importing file in $1.
 const CONTEXT = '^src/([^/]+)/'
-// Tests and contract suites next to domain code may import packages such as vitest.
-const TEST_FILE = '\\.(test|spec|contract)\\.ts$'
+// Tests next to domain code may import packages such as vitest. Contract suites live in application/ports.
+const TEST_FILE = '\\.(test|spec)\\.ts$'
+// Domain may import its own domain and the domain of the shared kernel.
+const DOMAIN_TARGETS = '^src/($1|shared)/domain/'
 
 const domainStaysPure = (from, to) => ({
   name: 'domain-stays-pure',
@@ -27,10 +29,10 @@ const contextThroughIndex = (from, allowed) => ({
 
 module.exports = {
   forbidden: [
-    domainStaysPure({ path: `${CONTEXT}domain/`, pathNot: TEST_FILE }, { pathNot: '^src/($1/domain|shared)/' }),
+    domainStaysPure({ path: `${CONTEXT}domain/`, pathNot: TEST_FILE }, { pathNot: DOMAIN_TARGETS }),
     domainStaysPure(
       { path: `${CONTEXT}domain/.*${TEST_FILE}` },
-      { path: '^src/', pathNot: '^src/($1/domain|shared)/' },
+      { path: '^src/', pathNot: DOMAIN_TARGETS },
     ),
     domainStaysPure({ path: `${CONTEXT}domain/.*${TEST_FILE}` }, { dependencyTypes: ['core'] }),
     {
@@ -40,15 +42,29 @@ module.exports = {
       from: { path: '^src/[^/]+/application/' },
       to: { path: '^src/.+/(infrastructure|interface)/' },
     },
-    // Domain files may import any file of the shared kernel; other files use its index.ts.
+    // Domain files may import the shared kernel's domain directly; other files use its index.ts.
     contextThroughIndex(
       { path: CONTEXT, pathNot: [`^src/(${NOT_CONTEXTS})/`, '^src/[^/]+/domain/'] },
       [`^src/($1|${NOT_CONTEXTS})/`, INDEX],
     ),
     contextThroughIndex(
       { path: `${CONTEXT}domain/`, pathNot: `^src/(${NOT_CONTEXTS})/` },
-      [`^src/($1|shared|${NOT_CONTEXTS})/`, INDEX],
+      [`^src/($1|${NOT_CONTEXTS})/`, INDEX, DOMAIN_TARGETS],
     ),
+    {
+      name: 'index-hides-infrastructure',
+      comment: 'A context index.ts does not expose adapters; only catalog/compose.ts wires them.',
+      severity: 'error',
+      from: { path: '^src/([^/]+)/index\\.ts$' },
+      to: { path: '^src/$1/infrastructure/' },
+    },
+    {
+      name: 'context-no-entry-point',
+      comment: 'Contexts import no entry point and not the composition root.',
+      severity: 'error',
+      from: { path: '^src/[^/]+/', pathNot: `^src/(${NOT_CONTEXTS})/` },
+      to: { path: ['^src/(cli|mcp|runtime|studio)/', '^src/catalog/compose\\.ts$'] },
+    },
     contextThroughIndex(
       { path: '^src/catalog/', pathNot: '^src/catalog/compose\\.ts$' },
       [`^src/(${NOT_CONTEXTS})/`, INDEX],
