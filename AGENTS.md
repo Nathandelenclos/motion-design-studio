@@ -46,6 +46,8 @@ Maintainer agents get architecture and code conventions from the Grace MCP serve
 
 Grace rules take precedence over conventions inferred from the code. The Grace project is `motion-design-studio-fe14` (`.mcp.json` for Claude Code, `.codex/config.toml` for Codex).
 
+Codex: the global `hoppr-grace` plugin is disabled for this repository in `.codex/config.toml`; Grace goes through the project MCP server configured there.
+
 ## Commands
 
 No code yet. The skeleton ticket fills this section.

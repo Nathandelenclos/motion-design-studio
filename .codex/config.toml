@@ -1,2 +1,9 @@
 [mcp_servers.grace]
 url = "https://grace-mcp.hoppr.tech/mcp/motion-design-studio-fe14"
+
+# The global Grace plugin needs a multi-project connector; this repository uses the project server above.
+[plugins."hoppr-grace@grace-native"]
+enabled = false
+
+[plugins."grace@grace-native"]
+enabled = false
