@@ -1,0 +1,90 @@
+name: Dependabot auto-merge
+
+on:
+  pull_request_target:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  auto-merge:
+    if: >-
+      github.repository == 'Nathandelenclos/motion-design-studio' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Verify all PR commits
+        id: commits
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"
+          # The PR commits endpoint returns at most 250 commits even with pagination.
+          if commits=$(gh api --paginate --slurp "$endpoint/commits?per_page=100") &&
+             pr=$(gh api "$endpoint") &&
+             jq -e --arg head "$PR_HEAD_SHA" --argjson pr "$pr" '
+               add
+               | $pr.head.sha == $head
+                 and length > 0
+                 and length == $pr.commits
+                 and (map(.sha) | unique | length) == $pr.commits
+                 and any(.[]; .sha == $head)
+                 and all(.[];
+                   .author.login == "dependabot[bot]"
+                   and .committer.login == "web-flow"
+                   and .commit.verification.verified == true)
+             ' <<< "$commits" > /dev/null; then
+            exit 0
+          fi
+
+          echo "::error::Could not verify every commit as a signed Dependabot commit."
+          exit 1
+      - uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        id: metadata
+      - name: Manage auto-merge
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          # Updates to GitHub Actions need the maintainer's approval.
+          ELIGIBLE: >-
+            ${{ steps.commits.outcome == 'success' &&
+            steps.metadata.outcome == 'success' &&
+            steps.metadata.outputs.package-ecosystem == 'npm_and_yarn' &&
+            (steps.metadata.outputs.update-type == 'version-update:semver-minor' ||
+            steps.metadata.outputs.update-type == 'version-update:semver-patch') }}
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$ELIGIBLE" != true ]]; then
+            enabled=$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')
+            if [[ "$enabled" == true ]]; then
+              gh pr merge --disable-auto "$PR_URL"
+            fi
+            exit 0
+          fi
+
+          # GitHub can merge immediately if there are no required checks.
+          rules=$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main")
+          if ! jq -e '
+            [.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] as $required
+            | (["architecture", "pr-title", "gitleaks", "osv-scan"] - $required | length) == 0
+          ' <<< "$rules" > /dev/null; then
+            echo "::notice::Auto-merge is pending the required checks in the main ruleset."
+            exit 0
+          fi
+          gh pr merge --auto --squash --match-head-commit "$PR_HEAD_SHA" "$PR_URL"

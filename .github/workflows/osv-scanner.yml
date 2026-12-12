@@ -1,0 +1,41 @@
+name: OSV-Scanner
+
+on:
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: osv-scanner-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  osv-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Scan pull request dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          scanner="$RUNNER_TEMP/osv-scanner_linux_amd64"
+          curl --fail --silent --show-error --location --output "$scanner" \
+            https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64
+          # SHA-256 from the official v2.7.1 release checksums.
+          printf '%s  %s\n' fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8 "$scanner" | sha256sum --check
+          chmod +x "$scanner"
+
+          # PR-controlled ignore files must not change the scan policy.
+          status=0
+          "$scanner" scan source --config=/dev/null --no-ignore -r ./ || status=$?
+          if (( status > 1 )); then
+            echo "::error::OSV-Scanner could not complete the scan (exit $status)."
+          fi
+          exit "$status"
