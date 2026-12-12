@@ -58,7 +58,7 @@ The `main` ruleset requires branches to be up to date before merging. An `update
 ### Negative
 
 - With several auto-merge pull requests open, every merge rebases the others and runs their CI again. The added CI time is unknown.
-- A rebase voids the `human-approved` label on a risky pull request ([ADR-0004](0004-merge-pull-requests-autonomously-behind-a-risk-gate.md)).
+- A rebase invalidates the approval record for a risky pull request. The maintainer must approve the new revision ([ADR-0004](0004-merge-pull-requests-autonomously-behind-a-risk-gate.md)).
 - A conflicting pull request stays open until someone rebases it by hand.
 - When the token expires, outdated pull requests must be rebased by hand.
 

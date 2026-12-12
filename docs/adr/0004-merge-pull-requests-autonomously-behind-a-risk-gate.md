@@ -43,7 +43,7 @@ Out of scope: AI review and autofix. Keeping branches up to date is [ADR-0005](0
 
 ## Decision
 
-Pull requests merge through GitHub auto-merge. A required check named `risk-gate` fails on risky changes until the repository owner adds the `human-approved` label.
+Pull requests merge through GitHub auto-merge. A required check named `risk-gate` fails on risky changes. A risky pull request passes `risk-gate` only when the protected workflow has recorded a valid approval for its current revision and risk metadata. The `human-approved` label displays that approval.
 
 ### Rules
 
@@ -87,9 +87,9 @@ Related decisions of the maintainer: a legitimate test deletion passes `test-gua
 
 - Until AI review is required (MDS-5), a routine pull request merges on CI checks alone.
 - Agents on the maintainer's machine use the maintainer's GitHub login. They can add `human-approved` or edit the ruleset, and `risk-gate` cannot tell them apart from the maintainer. Preventing this is deferred to MDS-51.
-- Anyone with write access to the repository can forge the label and the status.
+- A repository writer can apply the display label. The dry run must verify that GitHub accepts only the protected workflow's result.
 - The maintainer approves a specific head SHA. A commit pushed between the review and the click does not match the record and blocks the merge until a new approval.
-- On a risky pull request, each rebase after `main` moves asks for the label again.
+- A rebase invalidates the approval record for a risky pull request. The maintainer must approve the new revision.
 - Whether a pull request can satisfy the required check with its own job named `risk-gate` is not verified yet.
 
 ### Follow-up

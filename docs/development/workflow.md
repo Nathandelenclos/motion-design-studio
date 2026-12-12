@@ -70,7 +70,7 @@ GitHub blocks `pull_request_target` by default on public repositories since 2 De
 
 #### Risk gate
 
-`risk-gate` fails unless the maintainer adds the `human-approved` label when a PR:
+A risky PR passes `risk-gate` only when the protected workflow has recorded a valid approval for its current revision and risk metadata; the `human-approved` label displays that approval. A PR is risky when it:
 
 - touches `.github/**`;
 - adds a code path that runs project code or shell commands (agent bridge, render workers);
@@ -82,7 +82,7 @@ GitHub blocks `pull_request_target` by default on public repositories since 2 De
 
 A PR declares a breaking change when its title has `!` before the colon (`feat!:`, `feat(api)!:`), when its body has a `BREAKING CHANGE:` or `BREAKING-CHANGE:` footer at the start of a line, or when one of its commits has either. The squash commit on `main` is the PR title and body, so they drive the major version bump; the commits are checked so that a breaking commit cannot hide behind a neutral title. When `risk-gate` cannot read every commit, for example past the 250 commits the GitHub API lists, it fails until the maintainer approves. Editing the title or body runs `risk-gate` again.
 
-The maintainer explicitly approves the PR number, the reviewed head SHA, the base ref and SHA, and the reviewed risk metadata. Only the protected `risk-gate` workflow may record that approval; `human-approved` displays it. A missing, revoked or mismatched record blocks the merge, so new commits, a rebase, a new base or edited risk metadata require a new approval. `risk-gate` becomes a required check only after the dry run of [ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md) succeeds; until then risky PRs are merged by hand. Anyone with write access to the repository can still forge the label (MDS-51).
+The maintainer explicitly approves the PR number, the reviewed head SHA, the base ref and SHA, and the reviewed risk metadata. Only the protected `risk-gate` workflow may record that approval; `human-approved` displays it. A missing, revoked or mismatched record blocks the merge, so new commits, a rebase, a new base or edited risk metadata require a new approval. `risk-gate` becomes a required check only after the dry run of [ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md) succeeds; All pull requests are merged manually until the dry run succeeds and `risk-gate` is required. Anyone with write access to the repository can still forge the label (MDS-51).
 
 CI also fails when a test file is deleted, when `.skip` or `.only` appears, or when diff coverage drops below the threshold. The `autofix` agent cannot edit `.github/**` nor test configuration.
 
