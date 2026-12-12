@@ -115,6 +115,14 @@ test("fails: missing or malformed revisions", () => {
   }
 });
 
+test("fails: CI script test moved out of the runner paths", (context) => {
+  const result = run(context, ({ rename }) => rename(".github/scripts/x.test.js", "docs/x.test.js"), {
+    ".github/scripts/x.test.js": two,
+  });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /no longer run/);
+});
+
 test("reports a file name with shell and option characters as data", (context) => {
   const path = "src/-it's $(x) é.test.ts";
   const result = run(context, ({ remove }) => remove(path), { [path]: two });

@@ -106,4 +106,7 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$NEEDS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")'
+          # Every needed job must report; a missing key would otherwise pass.
+          echo "$NEEDS" | jq -e '
+            (keys | sort) == (["build", "lint", "test-guard", "typecheck", "unit"])
+            and all(.[]; .result == "success" or .result == "skipped")'

@@ -4,8 +4,8 @@ import { execFileSync } from "node:child_process";
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
-// Must follow the runners: `include` in vitest.config.ts and the test:architecture script.
-const RUN_BY_A_RUNNER = /^(src\/.*\.test\.ts|test\/architecture\/[^/]+\.test\.js)$/;
+// Must follow the runners: `include` in vitest.config.ts and the test:architecture and test:ci-scripts scripts.
+const RUN_BY_A_RUNNER = /^(src\/.*\.test\.ts|test\/architecture\/[^/]+\.test\.js|\.github\/scripts\/[^/]+\.test\.js)$/;
 const FIXTURES = /^test\/architecture\/fixtures\//;
 const VITEST_CONFIG = /^vitest\.config\.[cm]?[jt]s$/;
 const DISABLED = [

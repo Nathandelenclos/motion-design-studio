@@ -14,6 +14,7 @@ pre-commit:
         fi
 
 commit-msg:
-  commands:
-    commitlint:
-      run: pnpm exec commitlint --edit {1}
+  scripts:
+    # Scripts get the message file as "$1", so a path with spaces stays one argument.
+    "commitlint.sh":
+      runner: sh
