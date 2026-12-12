@@ -7,6 +7,8 @@ One file per durable decision that is costly to undo: `docs/adr/NNNN-title-in-ke
 | [0001](0001-build-on-node-typescript-and-remotion-in-one-npm-package.md) | Build on Node, TypeScript and Remotion in one npm package | Accepted |
 | [0002](0002-organize-code-in-bounded-contexts-with-clean-layers.md) | Organize code in bounded contexts with clean layers | Accepted |
 | [0003](0003-store-projects-as-json-data-and-tsx-scenes.md) | Store projects as JSON data and TSX scenes | Accepted |
+| [0004](0004-merge-pull-requests-autonomously-behind-a-risk-gate.md) | Merge pull requests autonomously behind a risk gate | Accepted |
+| [0005](0005-require-up-to-date-branches-with-auto-merge.md) | Require up-to-date branches with auto-merge | Accepted |
 
 ## Lifecycle
 

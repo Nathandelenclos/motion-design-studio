@@ -49,9 +49,9 @@ Write an ADR only for a durable decision that is costly to undo. One decision pe
 
 ### Pull request
 
-- Title in Conventional Commits format. It becomes the squash commit message, so it drives the version bump.
+- Use a Conventional Commits title. The effective squash commit message determines the version bump.
 - Body: what, why, impact, tests, risks, and `Closes #<issue>`.
-- The agent enables auto-merge (`gh pr merge --auto --squash`) right after opening the PR.
+- The agent enables auto-merge (`gh pr merge --auto --squash`) right after opening the PR, once `risk-gate` is required after the dry run of [ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md). Until then, only the maintainer starts a merge, by merging a reviewed pull request or enabling auto-merge on it; agents do not enable auto-merge themselves. During rollout, `dependabot-auto-merge` may merge a verified Dependabot npm minor or patch update only after required checks pass and only if GitHub enforces the verified head SHA at merge time (the auto-merge request carries the expected head commit). Otherwise, the maintainer merges it.
 
 ### Autonomous review, fixes and merge
 
@@ -59,7 +59,7 @@ Write an ADR only for a durable decision that is costly to undo. One decision pe
 | --- | --- |
 | Review | `ai-review` job (`anthropics/claude-code-action`): inline comments; the job fails when a blocking finding remains |
 | Fix | `autofix` workflow, triggered by a failed CI run or a blocking review. It reads failures and comments, pushes a fix, replies to and resolves the threads. It pushes through the Claude GitHub App so that CI runs again |
-| Merge | Auto-merge once the branch is up to date with `main`, required checks pass and all conversations are resolved (ADR to write in MDS-4) |
+| Merge | Auto-merge once the branch is up to date with `main`, required checks pass and all conversations are resolved ([ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md), [ADR-0005](../adr/0005-require-up-to-date-branches-with-auto-merge.md)) |
 | Escalation | After 3 fix attempts, or when the risk gate triggers: label `needs-human`, a PR comment, and the ticket moves to "Blocked" |
 
 Required checks, once the `Workflow` tickets are done, will be `gate`, `pr-title`, `risk-gate`, `gitleaks`, and `osv-scan`.
@@ -70,7 +70,7 @@ GitHub blocks `pull_request_target` by default on public repositories since 2 De
 
 #### Risk gate
 
-`risk-gate` fails unless the maintainer adds the `human-approved` label when a PR:
+A risky PR passes `risk-gate` only when the protected workflow has recorded a valid approval for its current revision and risk metadata; the `human-approved` label displays that approval. A PR is risky when it:
 
 - touches `.github/**`;
 - adds a code path that runs project code or shell commands (agent bridge, render workers);
@@ -80,11 +80,11 @@ GitHub blocks `pull_request_target` by default on public repositories since 2 De
 - changes release configuration;
 - declares a breaking change (`type!:` or `BREAKING CHANGE:`).
 
-A PR declares a breaking change when its title has `!` before the colon (`feat!:`, `feat(api)!:`), when its body has a `BREAKING CHANGE:` or `BREAKING-CHANGE:` footer at the start of a line, or when one of its commits has either. The squash commit on `main` is the PR title and body, so they drive the major version bump; the commits are checked so that a breaking commit cannot hide behind a neutral title. When `risk-gate` cannot read every commit, for example past the 250 commits the GitHub API lists, it fails until the maintainer approves. Editing the title or body runs `risk-gate` again.
+A PR declares a breaking change when its title has `!` before the colon (`feat!:`, `feat(api)!:`), when its body has a `BREAKING CHANGE:` or `BREAKING-CHANGE:` footer at the start of a line, or when one of its commits has either. `risk-gate` checks the effective squash title and body, including auto-merge overrides, and every PR commit for breaking-change markers. A change to either effective field invalidates approval. Merging stays blocked if either field cannot be verified. When `risk-gate` cannot read every commit, for example past the 250 commits the GitHub API lists, it fails until the maintainer approves. Editing the title or body runs `risk-gate` again.
 
-The label approves the commit the maintainer reviewed. When the repository owner adds it, `risk-gate` records a `human-approved` commit status on the PR head for the current base branch. A risky PR passes only while the label is present and its head carries that status for its base. New commits, including an automatic rebase, or a new base void the approval: `risk-gate` removes the label and fails until the maintainer reviews the changes and adds it again. The label and the status defend against fork contributors and stale approvals; anyone with write access to the repository can still add both.
+The maintainer explicitly approves the PR number, the reviewed head SHA, the base ref and SHA, and the reviewed risk metadata. Only the protected `risk-gate` workflow may record that approval; `human-approved` displays it. A missing, revoked or mismatched record blocks the merge, so new commits, a rebase, a new base or edited risk metadata require a new approval. `risk-gate` becomes a required check only after the dry run of [ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md) succeeds. Until then, only the maintainer starts a merge, by merging a reviewed pull request or enabling auto-merge on it; agents do not enable auto-merge themselves. During rollout, `dependabot-auto-merge` may merge a verified Dependabot npm minor or patch update only after required checks pass and only if GitHub enforces the verified head SHA at merge time (the auto-merge request carries the expected head commit). Otherwise, the maintainer merges it. Deleting a test file triggers `risk-gate`; `test-guard` permits it only with a valid recorded approval for the current revision. Anyone with write access to the repository can still forge the label (MDS-51).
 
-CI also fails when a test file is deleted, when `.skip` or `.only` appears, or when diff coverage drops below the threshold. The `autofix` agent cannot edit `.github/**` nor test configuration.
+CI fails when a test file is deleted without a valid approval record for the current PR revision and risk metadata, when `.skip` or `.only` appears, or when diff coverage drops below the threshold. The `autofix` agent cannot edit `.github/**` nor test configuration.
 
 #### Pull requests from forks
 
@@ -92,11 +92,11 @@ External contributions get an AI review with restricted tools. They are never au
 
 #### Dependency updates
 
-Dependabot PRs go through the same loop. Minor and patch updates auto-merge when checks pass. Major updates need the maintainer.
+Dependabot PRs go through the same loop. Only verified Dependabot npm minor or patch updates qualify for auto-merge. Required checks must pass. During rollout, GitHub must also enforce the verified head SHA at merge time. All other updates require maintainer approval.
 
 #### Secrets
 
-The `update-branches` workflow rebases outdated PRs with auto-merge enabled. It uses the `PAT` repository secret, because pushes made with the default `GITHUB_TOKEN` do not trigger CI.
+The `update-branches` workflow rebases outdated PRs with auto-merge enabled. It uses the `PAT` secret, because pushes made with the default `GITHUB_TOKEN` do not trigger CI. `PAT` is stored in a GitHub Actions environment restricted to the protected `main` branch. Only the trusted `update-branches` job uses it, and that job never checks out or executes pull request code.
 
 - Owner: the maintainer.
 - Token: fine-grained personal access token, scoped to this repository only, with `contents: write` and `pull-requests: write`.
