@@ -19,6 +19,7 @@
     "typecheck": "tsc --noEmit",
     "lint:architecture": "node scripts/lint-architecture.js",
     "test:architecture": "node --test \"test/architecture/*.test.js\"",
+    "test:ci-scripts": "node --test \".github/scripts/*.test.js\"",
     "prepare": "lefthook install"
   },
   "devDependencies": {

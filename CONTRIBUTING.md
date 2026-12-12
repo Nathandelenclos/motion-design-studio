@@ -34,11 +34,14 @@ pnpm typecheck
 pnpm test
 pnpm lint:architecture
 pnpm test:architecture
+pnpm test:ci-scripts
 pnpm build
 node dist/main.mjs --help
 ```
 
 To try the npm binary, run `npm pack --ignore-scripts` from the repository after building. In an empty directory, install the resulting tarball with `npm install --ignore-scripts /path/to/motion-design-studio-0.0.0.tgz` and run `npx --offline --no -- motion-design-studio --help`.
+
+`pnpm install` also installs the git hooks: Biome and [gitleaks](https://github.com/gitleaks/gitleaks) on staged files, commitlint on the commit message. Without a local gitleaks binary the secret scan is skipped with a warning; CI runs it in any case.
 
 The full workflow is described in [docs/development/workflow.md](docs/development/workflow.md), significant decisions in [docs/adr](docs/adr/README.md), and the product scope in [docs/product/vision.md](docs/product/vision.md).
 
