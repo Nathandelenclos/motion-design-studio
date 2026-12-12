@@ -74,10 +74,18 @@ module.exports = {
     },
     {
       name: 'inner-layers-stay-inner',
-      comment: 'Application reaches no adapter, no entry point and no composition root, even through relays. Domain is closed by domain-stays-pure.',
+      comment: 'Application reaches no adapter, no interface file other than commands.ts and remotion/, no entry point and no composition root, even through relays. Domain is closed by domain-stays-pure.',
       severity: 'error',
       from: { path: '^src/[^/]+/application/', pathNot: `^src/(${NOT_CONTEXTS})/` },
-      to: { path: [INFRASTRUCTURE, '^src/(cli|mcp|runtime|studio)/', '^src/catalog/compose\\.ts$'], reachable: true },
+      to: {
+        path: [
+          INFRASTRUCTURE,
+          '^src/[^/]+/interface/(?!commands\\.ts$|remotion/)',
+          '^src/(cli|mcp|runtime|studio)/',
+          '^src/catalog/compose\\.ts$',
+        ],
+        reachable: true,
+      },
     },
     {
       name: 'inner-layers-skip-own-index',
