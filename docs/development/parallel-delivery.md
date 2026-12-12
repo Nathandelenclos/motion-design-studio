@@ -31,7 +31,7 @@ Parallel work only fits together when the contracts are fixed before the impleme
 
 ## Integration on main
 
-- **Up-to-date branches.** Two PRs can each be green and still break `main` once combined. Branch protection requires each PR to pass CI on top of the latest `main` before auto-merge lands it. Outdated PRs with auto-merge enabled are rebased automatically (ADR to write in MDS-4). CI runs on `pull_request` and `push` events.
+- **Up-to-date branches.** Two PRs can each be green and still break `main` once combined. Branch protection requires each PR to pass CI on top of the latest `main` before auto-merge lands it. Outdated PRs with auto-merge enabled are rebased automatically ([ADR-0005](../adr/0005-require-up-to-date-branches-with-auto-merge.md)). CI runs on `pull_request` and `push` events.
 - **Project format.** Only one PR that changes the project file format (and its upgrade code) is open at a time.
 - **Lockfile.** `autofix` resolves `pnpm-lock.yaml` conflicts by rebasing and running `pnpm install`.
 - **Rebase, never merge `main` into a branch.**

@@ -59,7 +59,7 @@ Write an ADR only for a durable decision that is costly to undo. One decision pe
 | --- | --- |
 | Review | `ai-review` job (`anthropics/claude-code-action`): inline comments; the job fails when a blocking finding remains |
 | Fix | `autofix` workflow, triggered by a failed CI run or a blocking review. It reads failures and comments, pushes a fix, replies to and resolves the threads. It pushes through the Claude GitHub App so that CI runs again |
-| Merge | Auto-merge once the branch is up to date with `main`, required checks pass and all conversations are resolved (ADR to write in MDS-4) |
+| Merge | Auto-merge once the branch is up to date with `main`, required checks pass and all conversations are resolved ([ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md), [ADR-0005](../adr/0005-require-up-to-date-branches-with-auto-merge.md)) |
 | Escalation | After 3 fix attempts, or when the risk gate triggers: label `needs-human`, a PR comment, and the ticket moves to "Blocked" |
 
 Required checks, once the `Workflow` tickets are done, will be `gate`, `pr-title`, `risk-gate`, `gitleaks`, and `osv-scan`.
