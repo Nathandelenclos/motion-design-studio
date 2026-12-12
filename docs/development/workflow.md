@@ -64,6 +64,8 @@ Write an ADR only for a durable decision that is costly to undo. One decision pe
 
 Required checks, once the `Workflow` tickets are done, will be `gate`, `pr-title`, `risk-gate`, `gitleaks`, and `osv-scan`.
 
+GitHub blocks `pull_request_target` by default on public repositories since 2 December 2026, so workflows here use `pull_request`; MDS-5 must design `ai-review` within that limit or add a path-scoped event policy.
+
 `ai-review` starts as advisory. It runs on `pull_request_target` for ready, same-repository PRs from humans and reads their diff through the API. Findings cite PR lines in the review run, which GitHub associates with the base commit. The workflow adds no PR comments. It skips diffs above 40 files, 800 changed lines, 1 MiB raw, or 100 KiB of review input. A validated blocking finding fails the report job. The maintainer will decide whether to require `ai-review` after the pilot. `autofix` is pending.
 
 #### Risk gate
