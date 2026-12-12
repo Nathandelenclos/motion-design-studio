@@ -17,7 +17,7 @@ Parallelism does not shorten the critical path. Only smaller tickets on that pat
 Parallel work only fits together when the contracts are fixed before the implementations:
 
 - each provider port (voice, music, sound effects, LLM) ships with a shared contract test suite; each adapter is done when it passes that suite against a recorded fake of the provider;
-- request and response schemas live in shared zod modules, and the web client uses the typed Hono RPC client, so a mismatch fails the type check;
+- request and response schemas live in shared zod modules, and the studio client takes its types from the catalog's Zod schemas ([ADR-0007](../adr/0007-expose-commands-to-the-studio-through-a-loopback-api-with-a-launch-token.md)), so a mismatch fails the type check;
 - the AI tool catalog (schemas and execution) is fixed before the MCP server, the chat and the charts use it;
 - code is organized by feature: a ticket works in its own folder and registers itself with one line.
 
