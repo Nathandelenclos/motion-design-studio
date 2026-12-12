@@ -8,3 +8,5 @@ coverage/
 .claude/settings.local.json
 .remotion/
 test-results/
+.grace/kit-history/
+.grace/updates/
