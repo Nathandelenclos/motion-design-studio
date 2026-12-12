@@ -1,0 +1,337 @@
+import { createHash, randomUUID } from "node:crypto";
+import {
+	linkSync,
+	lstatSync,
+	mkdirSync,
+	readFileSync,
+	readdirSync,
+	realpathSync,
+	renameSync,
+	rmdirSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { hostname } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import process from "node:process";
+import { setTimeout } from "node:timers/promises";
+import { cost } from "../../shared/index.js";
+import type {
+	SpendingGrant,
+	SpendingProcess,
+	SpendingStore,
+} from "../application/ports/spending-store.js";
+import {
+	type Claim,
+	type LedgerEntry,
+	type Owner,
+	SpendingError,
+	callId,
+	claimKey,
+	generationKey,
+	readClaim,
+	readLedgerEntry,
+	readOwner,
+	record,
+} from "../domain/paid-call.js";
+
+function hasCode(error: unknown, code: string): boolean {
+	return error instanceof Error && "code" in error && error.code === code;
+}
+
+function read(path: string): string | undefined {
+	try {
+		if (!lstatSync(path).isFile())
+			throw new Error("Expected an ordinary file.");
+		return readFileSync(path, "utf8");
+	} catch (error) {
+		if (!hasCode(error, "ENOENT")) throw error;
+	}
+}
+
+function ensureDirectory(path: string) {
+	try {
+		mkdirSync(path, { mode: 0o700 });
+	} catch (error) {
+		if (!hasCode(error, "EEXIST") || !lstatSync(path).isDirectory())
+			throw error;
+	}
+}
+
+function entries(path: string): string[] {
+	try {
+		if (!lstatSync(path).isDirectory())
+			throw new Error("Expected a directory.");
+		return readdirSync(path);
+	} catch (error) {
+		if (hasCode(error, "ENOENT")) return [];
+		throw error;
+	}
+}
+
+function writeNew(path: string, value: string) {
+	writeFileSync(path, value, { flag: "wx", mode: 0o600, flush: true });
+}
+
+function replace(path: string, value: string) {
+	const stage = join(dirname(path), `.pending-${randomUUID()}`);
+	writeNew(stage, value);
+	try {
+		renameSync(stage, path);
+	} catch (error) {
+		unlinkSync(stage);
+		throw error;
+	}
+}
+
+export class FileSpending implements SpendingStore, SpendingProcess {
+	readonly owner: Owner = {
+		host: hostname(),
+		pid: process.pid,
+		runId: randomUUID(),
+	};
+	readonly #project: string;
+	readonly #state: string;
+	readonly #claims: string;
+	readonly #ledger: string;
+	readonly #configuration: string;
+	readonly #grant: string;
+
+	constructor(project: string, configuration: string) {
+		this.#project = realpathSync(project);
+		if (read(join(this.#project, "motion.json")) === undefined) {
+			throw new SpendingError(
+				"not-found",
+				"No motion.json in the project directory.",
+			);
+		}
+		this.#state = join(this.#project, ".mds");
+		this.#claims = join(this.#state, "paid-calls");
+		this.#ledger = join(this.#state, "costs.jsonl");
+		this.#configuration = join(
+			realpathSync(dirname(configuration)),
+			basename(configuration),
+		);
+		const relation = relative(this.#project, this.#configuration);
+		if (
+			!isAbsolute(relation) &&
+			relation !== ".." &&
+			!relation.startsWith(`..${sep}`)
+		) {
+			throw new SpendingError(
+				"invalid-input",
+				"The spending grant store must be outside the project.",
+			);
+		}
+		const projectId = createHash("sha256").update(this.#project).digest("hex");
+		this.#grant = join(
+			this.#configuration,
+			"spending-grants",
+			`${projectId}.json`,
+		);
+	}
+
+	newId() {
+		return randomUUID();
+	}
+	now() {
+		return new Date().toISOString();
+	}
+
+	isInactive(owner: Owner): boolean {
+		if (owner.host !== this.owner.host) return false;
+		try {
+			process.kill(owner.pid, 0);
+			return false;
+		} catch (error) {
+			return hasCode(error, "ESRCH");
+		}
+	}
+
+	async withProjectLock<T>(operation: () => T | Promise<T>): Promise<T> {
+		try {
+			ensureDirectory(this.#state);
+			const stage = join(this.#state, `.lock-${randomUUID()}`);
+			writeNew(stage, JSON.stringify(this.owner));
+			try {
+				const deadline = performance.now() + 1000;
+				let generation = 0;
+				while (performance.now() < deadline) {
+					const lock = join(
+						this.#state,
+						generation ? `spending.lock.${generation}` : "spending.lock",
+					);
+					try {
+						linkSync(stage, lock);
+					} catch (error) {
+						if (!hasCode(error, "EEXIST")) throw error;
+						const observed = read(lock);
+						if (observed === undefined) continue;
+						// Keep a dead owner's lock as a fence so a contender cannot unlink its successor.
+						if (
+							this.isInactive(readOwner(JSON.parse(observed))) &&
+							read(lock) === observed
+						) {
+							generation += 1;
+							continue;
+						}
+						await setTimeout(15);
+						continue;
+					}
+					try {
+						return await operation();
+					} finally {
+						unlinkSync(lock);
+					}
+				}
+				throw new SpendingError(
+					"conflict",
+					"The project spending lock is busy.",
+				);
+			} finally {
+				unlinkSync(stage);
+			}
+		} catch (error) {
+			if (error instanceof SpendingError) throw error;
+			throw new SpendingError(
+				"internal",
+				"Could not read or update project spending.",
+			);
+		}
+	}
+
+	budget() {
+		try {
+			const manifest = record(
+				JSON.parse(read(join(this.#project, "motion.json")) ?? ""),
+			);
+			return cost(record(manifest.budget).usdMicros);
+		} catch {
+			throw new SpendingError(
+				"invalid-input",
+				"Set a valid project budget in motion.json.",
+			);
+		}
+	}
+
+	#claimFiles() {
+		const keys = new Set<string>();
+		const ids = new Set<string>();
+		const claims = [];
+		for (const batch of entries(this.#claims).filter(
+			(name) => !name.startsWith("."),
+		)) {
+			const folder = join(this.#claims, callId(batch));
+			for (const name of entries(folder).filter(
+				(entry) => !entry.startsWith("."),
+			)) {
+				const path = join(folder, name);
+				let claim = readClaim(JSON.parse(read(path) ?? ""));
+				if (claimKey(claim) !== name) {
+					if (
+						!name.endsWith(".align") ||
+						claim.port !== "word-aligner" ||
+						claim.status !== "reserved" ||
+						claim.deferred
+					) {
+						throw new Error("Invalid claim name.");
+					}
+					// Until the rename commits, an interrupted alignment binding is still deferred.
+					claim = {
+						...claim,
+						generationKey: generationKey(name.slice(0, -6)),
+						deferred: true,
+					};
+				}
+				if (keys.has(name) || ids.has(claim.callId))
+					throw new Error("Duplicate claim.");
+				keys.add(name);
+				ids.add(claim.callId);
+				claims.push({ path, claim });
+			}
+		}
+		return claims;
+	}
+
+	claims() {
+		return this.#claimFiles().map(({ claim }) => claim);
+	}
+
+	ledger(): LedgerEntry[] {
+		const lines = read(this.#ledger);
+		if (lines === undefined || lines === "") return [];
+		if (!lines.endsWith("\n")) throw new Error("Incomplete ledger entry.");
+		const ledger = lines
+			.slice(0, -1)
+			.split("\n")
+			.map((line) => readLedgerEntry(JSON.parse(line)));
+		if (new Set(ledger.map(({ callId }) => callId)).size !== ledger.length) {
+			throw new Error("Duplicate ledger entry.");
+		}
+		return ledger;
+	}
+
+	reserve(claims: readonly Claim[]) {
+		ensureDirectory(this.#claims);
+		const id = callId(claims[0].callId);
+		const stage = join(this.#claims, `.${id}`);
+		mkdirSync(stage, { mode: 0o700 });
+		for (const claim of claims)
+			writeNew(join(stage, claimKey(claim)), JSON.stringify(claim));
+		renameSync(stage, join(this.#claims, id));
+	}
+
+	#claimPath(claim: Claim) {
+		const file = this.#claimFiles().find(
+			(file) => file.claim.callId === claim.callId,
+		);
+		if (!file) throw new Error("Missing claim.");
+		return file.path;
+	}
+
+	replaceClaim(previous: Claim, next: Claim) {
+		const path = this.#claimPath(previous);
+		replace(path, JSON.stringify(next));
+		if (claimKey(previous) !== claimKey(next))
+			renameSync(path, join(dirname(path), claimKey(next)));
+	}
+
+	release(claim: Claim) {
+		const path = this.#claimPath(claim);
+		unlinkSync(path);
+		const folder = dirname(path);
+		if (entries(folder).length === 0) rmdirSync(folder);
+	}
+
+	append(entry: LedgerEntry) {
+		const ledger = read(this.#ledger) ?? "";
+		replace(this.#ledger, `${ledger}${JSON.stringify(entry)}\n`);
+	}
+
+	grant(): SpendingGrant | undefined {
+		if (!entries(this.#configuration).includes("spending-grants")) return;
+		if (!entries(dirname(this.#grant)).includes(basename(this.#grant))) return;
+		const value = record(JSON.parse(read(this.#grant) ?? ""));
+		const total = cost(value.total);
+		const remaining = cost(value.remaining);
+		const pending = Object.fromEntries(
+			Object.entries(record(value.pending)).map(([id, amount]) => [
+				callId(id),
+				cost(amount),
+			]),
+		);
+		const reserved = Object.values(pending).reduce(
+			(sum, amount) => sum + amount,
+			0,
+		);
+		if (reserved > total - remaining)
+			throw new Error("Invalid spending grant.");
+		return { id: callId(value.id), total, remaining, pending };
+	}
+
+	saveGrant(grant: SpendingGrant) {
+		ensureDirectory(this.#configuration);
+		ensureDirectory(dirname(this.#grant));
+		replace(this.#grant, JSON.stringify(grant));
+	}
+}

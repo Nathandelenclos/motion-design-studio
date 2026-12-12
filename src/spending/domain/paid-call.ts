@@ -1,0 +1,245 @@
+import { type Cost, cost } from "../../shared/domain/cost.js";
+
+const providers = ["elevenlabs", "openai", "anthropic", "google"] as const;
+const ports = [
+	"speech-synthesizer",
+	"word-aligner",
+	"music-composer",
+	"sound-effect-generator",
+	"assistant-model",
+] as const;
+const commands = [
+	"voice",
+	"music-generate",
+	"sfx-generate",
+	"assistant",
+] as const;
+const entryPoints = [
+	"cli",
+	"mcp",
+	"studio",
+	"agent-bridge",
+	"assistant",
+] as const;
+const outcomes = [
+	"succeeded",
+	"uncertain",
+	"missing-key",
+	"key-rejected",
+	"rate-limited",
+	"quota-exhausted",
+	"refused-request",
+	"cancelled",
+	"unreachable",
+] as const;
+
+export type PaidCall = Readonly<{
+	generationKey: string;
+	provider: (typeof providers)[number];
+	port: (typeof ports)[number];
+	command: (typeof commands)[number];
+	entryPoint: (typeof entryPoints)[number];
+	estimate: Cost;
+	video?: string;
+	deferred?: boolean;
+}>;
+
+export type Owner = Readonly<{ host: string; pid: number; runId: string }>;
+export type Outcome = (typeof outcomes)[number];
+export type Usage = Readonly<{
+	characters?: number;
+	seconds?: number;
+	inputTokens?: number;
+	outputTokens?: number;
+}>;
+type RecordedCall = Omit<PaidCall, "deferred"> & {
+	callId: string;
+	time: string;
+};
+export type Claim = Readonly<
+	RecordedCall & {
+		owner: Owner;
+		deferred: boolean;
+		status: "reserved" | "started" | "uncertain";
+		grantId?: string;
+	}
+>;
+export type LedgerEntry = Readonly<
+	RecordedCall & { outcome: Outcome; usage?: Usage }
+>;
+
+type SpendingErrorCode =
+	| "budget-exceeded"
+	| "confirmation-required"
+	| "conflict"
+	| "invalid-input"
+	| "not-found"
+	| "internal";
+
+export class SpendingError extends Error {
+	readonly code: SpendingErrorCode;
+	readonly estimate?: Cost;
+	readonly remaining?: Cost;
+
+	constructor(
+		code: SpendingErrorCode,
+		message: string,
+		estimate?: Cost,
+		remaining?: Cost,
+	) {
+		super(message);
+		this.code = code;
+		this.estimate = estimate;
+		this.remaining = remaining;
+	}
+}
+
+export function record(input: unknown): Record<string, unknown> {
+	if (typeof input !== "object" || input === null || Array.isArray(input)) {
+		throw new Error("Invalid spending record.");
+	}
+	return input as Record<string, unknown>;
+}
+
+function member<T extends string>(input: unknown, values: readonly T[]): T {
+	const match = values.find((value) => value === input);
+	if (!match) throw new Error("Invalid spending record.");
+	return match;
+}
+
+function matching(input: unknown, pattern: RegExp): string {
+	if (typeof input !== "string" || !pattern.test(input))
+		throw new Error("Invalid spending record.");
+	return input;
+}
+
+export const callId = (input: unknown) =>
+	matching(input, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+export const generationKey = (input: unknown) =>
+	matching(input, /^[0-9a-f]{64}$/);
+
+export function readPaidCall(input: unknown): PaidCall {
+	const value = record(input);
+	const port = member(value.port, ports);
+	if (
+		value.deferred !== undefined &&
+		(typeof value.deferred !== "boolean" ||
+			(value.deferred && port !== "word-aligner"))
+	) {
+		throw new Error("Invalid deferred claim.");
+	}
+	return {
+		generationKey: generationKey(value.generationKey),
+		provider: member(value.provider, providers),
+		port,
+		command: member(value.command, commands),
+		entryPoint: member(value.entryPoint, entryPoints),
+		estimate: cost(value.estimate),
+		...(value.video !== undefined && {
+			video: matching(value.video, /^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+		}),
+		...(value.deferred === true && { deferred: true }),
+	};
+}
+
+export function readOwner(input: unknown): Owner {
+	const value = record(input);
+	const { pid } = value;
+	if (
+		typeof pid !== "number" ||
+		!Number.isInteger(pid) ||
+		pid <= 0 ||
+		pid > 2_147_483_647
+	) {
+		throw new Error("Invalid process id.");
+	}
+	return {
+		host: matching(value.host, /^[\w.-]{1,253}$/),
+		pid,
+		runId: callId(value.runId),
+	};
+}
+
+function readRecordedCall(value: Record<string, unknown>): RecordedCall {
+	if (
+		typeof value.time !== "string" ||
+		!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value.time) ||
+		!Number.isFinite(Date.parse(value.time))
+	) {
+		throw new Error("Invalid spending time.");
+	}
+	const { deferred: _, ...call } = readPaidCall(value);
+	return { ...call, callId: callId(value.callId), time: value.time };
+}
+
+export function readClaim(input: unknown): Claim {
+	const value = record(input);
+	return {
+		...readRecordedCall(value),
+		owner: readOwner(value.owner),
+		deferred: value.deferred === true,
+		status: member(value.status, ["reserved", "started", "uncertain"]),
+		...(value.grantId !== undefined && { grantId: callId(value.grantId) }),
+	};
+}
+
+export function readLedgerEntry(input: unknown): LedgerEntry {
+	const value = record(input);
+	const usage: Record<string, number> = {};
+	if (value.usage !== undefined) {
+		const units = record(value.usage);
+		for (const unit of [
+			"characters",
+			"seconds",
+			"inputTokens",
+			"outputTokens",
+		]) {
+			const amount = units[unit];
+			if (amount === undefined) continue;
+			if (
+				typeof amount !== "number" ||
+				!Number.isFinite(amount) ||
+				amount < 0 ||
+				(unit !== "seconds" && !Number.isSafeInteger(amount))
+			) {
+				throw new Error("Invalid usage.");
+			}
+			usage[unit] = amount;
+		}
+	}
+	return {
+		...readRecordedCall(value),
+		outcome: member(value.outcome, outcomes),
+		...(value.usage !== undefined && { usage }),
+	};
+}
+
+export function claimKey(
+	claim: Pick<PaidCall, "generationKey" | "deferred">,
+): string {
+	return claim.deferred ? `${claim.generationKey}.align` : claim.generationKey;
+}
+
+export function total(calls: readonly { estimate: Cost }[]): Cost {
+	return cost(calls.reduce((sum, call) => sum + call.estimate, 0));
+}
+
+export function costSummary(
+	ledger: readonly LedgerEntry[],
+	claims: readonly Claim[],
+) {
+	const group = (dimension: "video" | "provider") => {
+		const categories = new Map<string | null, number>();
+		for (const call of ledger) {
+			const id = call[dimension] ?? null;
+			categories.set(id, (categories.get(id) ?? 0) + call.estimate);
+		}
+		return [...categories].map(([id, amount]) => ({ id, total: cost(amount) }));
+	};
+	return {
+		total: total(ledger),
+		reserved: total(claims),
+		byVideo: group("video"),
+		byProvider: group("provider"),
+	};
+}
