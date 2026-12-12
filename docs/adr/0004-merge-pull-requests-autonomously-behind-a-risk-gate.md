@@ -72,9 +72,9 @@ Input that `risk-gate` cannot read in full counts as a risk. This covers a trunc
 - `risk-gate` discards stale events and publishes its result for the exact revision only. Removing the label is asynchronous cleanup, not the control.
 - A label added by anyone other than the repository owner records nothing.
 
-Keep merges manual until a dry run confirms that GitHub accepts only the trusted workflow's result and blocks merging immediately after approval revocation or a change to the head, base or risk metadata. The dry run includes a routine pull request that becomes risky without a new commit. Enable auto-merge only after these checks pass and `risk-gate` is required.
+Keep merges manual until a dry run confirms that GitHub accepts only the trusted workflow's result and blocks merging immediately after approval revocation or a change to the head, base or risk metadata. The dry run includes a routine pull request that becomes risky without a new commit. Enable auto-merge for agents only after these checks pass and `risk-gate` is required. Until then, only the maintainer starts a merge, by merging a reviewed pull request or enabling auto-merge on it; agents do not enable auto-merge themselves. The one exception is a verified Dependabot npm minor or patch update, which `dependabot-auto-merge` may still queue because it is exempt from the risk rules above.
 
-Related decisions of the maintainer: a legitimate test deletion passes `test-guard` with `human-approved`; Dependabot updates of GitHub Actions need the label because they touch `.github/**`.
+Related decisions of the maintainer: deleting a test file triggers `risk-gate`, and `test-guard` permits the deletion only when the protected workflow has recorded a valid approval for the current PR revision and risk metadata; Dependabot updates of GitHub Actions need the label because they touch `.github/**`.
 
 ## Consequences
 

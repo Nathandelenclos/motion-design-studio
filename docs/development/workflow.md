@@ -51,7 +51,7 @@ Write an ADR only for a durable decision that is costly to undo. One decision pe
 
 - Title in Conventional Commits format. It becomes the squash commit message, so it drives the version bump.
 - Body: what, why, impact, tests, risks, and `Closes #<issue>`.
-- The agent enables auto-merge (`gh pr merge --auto --squash`) right after opening the PR, once `risk-gate` is required after the dry run of [ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md). Until then, merges stay manual.
+- The agent enables auto-merge (`gh pr merge --auto --squash`) right after opening the PR, once `risk-gate` is required after the dry run of [ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md). Until then, only the maintainer starts a merge, by merging a reviewed pull request or enabling auto-merge on it; agents do not enable auto-merge themselves. The one exception is a verified Dependabot npm minor or patch update, which `dependabot-auto-merge` may still queue because it is exempt from the risk rules above.
 
 ### Autonomous review, fixes and merge
 
@@ -82,7 +82,7 @@ A risky PR passes `risk-gate` only when the protected workflow has recorded a va
 
 A PR declares a breaking change when its title has `!` before the colon (`feat!:`, `feat(api)!:`), when its body has a `BREAKING CHANGE:` or `BREAKING-CHANGE:` footer at the start of a line, or when one of its commits has either. The squash commit on `main` is the PR title and body, so they drive the major version bump; the commits are checked so that a breaking commit cannot hide behind a neutral title. When `risk-gate` cannot read every commit, for example past the 250 commits the GitHub API lists, it fails until the maintainer approves. Editing the title or body runs `risk-gate` again.
 
-The maintainer explicitly approves the PR number, the reviewed head SHA, the base ref and SHA, and the reviewed risk metadata. Only the protected `risk-gate` workflow may record that approval; `human-approved` displays it. A missing, revoked or mismatched record blocks the merge, so new commits, a rebase, a new base or edited risk metadata require a new approval. `risk-gate` becomes a required check only after the dry run of [ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md) succeeds; All pull requests are merged manually until the dry run succeeds and `risk-gate` is required. Anyone with write access to the repository can still forge the label (MDS-51).
+The maintainer explicitly approves the PR number, the reviewed head SHA, the base ref and SHA, and the reviewed risk metadata. Only the protected `risk-gate` workflow may record that approval; `human-approved` displays it. A missing, revoked or mismatched record blocks the merge, so new commits, a rebase, a new base or edited risk metadata require a new approval. `risk-gate` becomes a required check only after the dry run of [ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md) succeeds. Until then, only the maintainer starts a merge, by merging a reviewed pull request or enabling auto-merge on it; agents do not enable auto-merge themselves. The one exception is a verified Dependabot npm minor or patch update, which `dependabot-auto-merge` may still queue because it is exempt from the risk rules above. Deleting a test file triggers `risk-gate`; `test-guard` permits it only with a valid recorded approval for the current revision. Anyone with write access to the repository can still forge the label (MDS-51).
 
 CI also fails when a test file is deleted, when `.skip` or `.only` appears, or when diff coverage drops below the threshold. The `autofix` agent cannot edit `.github/**` nor test configuration.
 
@@ -96,7 +96,7 @@ Dependabot PRs go through the same loop. Minor and patch updates auto-merge when
 
 #### Secrets
 
-The `update-branches` workflow rebases outdated PRs with auto-merge enabled. It uses the `PAT` repository secret, because pushes made with the default `GITHUB_TOKEN` do not trigger CI.
+The `update-branches` workflow rebases outdated PRs with auto-merge enabled. It uses the `PAT` secret, because pushes made with the default `GITHUB_TOKEN` do not trigger CI. `PAT` is stored in a GitHub Actions environment restricted to the protected `main` branch. Only the trusted `update-branches` job uses it, and that job never checks out or executes pull request code.
 
 - Owner: the maintainer.
 - Token: fine-grained personal access token, scoped to this repository only, with `contents: write` and `pull-requests: write`.
