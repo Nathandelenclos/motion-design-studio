@@ -1,0 +1,3 @@
+# lefthook's postinstall only installs the git hooks; the `prepare` script does it instead.
+allowBuilds:
+  lefthook: false
