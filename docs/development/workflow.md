@@ -49,7 +49,7 @@ Write an ADR only for a durable decision that is costly to undo. One decision pe
 
 ### Pull request
 
-- Title in Conventional Commits format. It becomes the squash commit message, so it drives the version bump.
+- Use a Conventional Commits title. The effective squash commit message determines the version bump.
 - Body: what, why, impact, tests, risks, and `Closes #<issue>`.
 - The agent enables auto-merge (`gh pr merge --auto --squash`) right after opening the PR, once `risk-gate` is required after the dry run of [ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md). Until then, only the maintainer starts a merge, by merging a reviewed pull request or enabling auto-merge on it; agents do not enable auto-merge themselves. During rollout, `dependabot-auto-merge` may merge a verified Dependabot npm minor or patch update only after required checks pass and only if GitHub enforces the verified head SHA at merge time (the auto-merge request carries the expected head commit). Otherwise, the maintainer merges it.
 
@@ -80,7 +80,7 @@ A risky PR passes `risk-gate` only when the protected workflow has recorded a va
 - changes release configuration;
 - declares a breaking change (`type!:` or `BREAKING CHANGE:`).
 
-A PR declares a breaking change when its title has `!` before the colon (`feat!:`, `feat(api)!:`), when its body has a `BREAKING CHANGE:` or `BREAKING-CHANGE:` footer at the start of a line, or when one of its commits has either. The squash commit on `main` is the PR title and body, so they drive the major version bump; the commits are checked so that a breaking commit cannot hide behind a neutral title. When `risk-gate` cannot read every commit, for example past the 250 commits the GitHub API lists, it fails until the maintainer approves. Editing the title or body runs `risk-gate` again.
+A PR declares a breaking change when its title has `!` before the colon (`feat!:`, `feat(api)!:`), when its body has a `BREAKING CHANGE:` or `BREAKING-CHANGE:` footer at the start of a line, or when one of its commits has either. `risk-gate` checks the effective squash title and body, including auto-merge overrides, and every PR commit for breaking-change markers. A change to either effective field invalidates approval. Merging stays blocked if either field cannot be verified. When `risk-gate` cannot read every commit, for example past the 250 commits the GitHub API lists, it fails until the maintainer approves. Editing the title or body runs `risk-gate` again.
 
 The maintainer explicitly approves the PR number, the reviewed head SHA, the base ref and SHA, and the reviewed risk metadata. Only the protected `risk-gate` workflow may record that approval; `human-approved` displays it. A missing, revoked or mismatched record blocks the merge, so new commits, a rebase, a new base or edited risk metadata require a new approval. `risk-gate` becomes a required check only after the dry run of [ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md) succeeds. Until then, only the maintainer starts a merge, by merging a reviewed pull request or enabling auto-merge on it; agents do not enable auto-merge themselves. During rollout, `dependabot-auto-merge` may merge a verified Dependabot npm minor or patch update only after required checks pass and only if GitHub enforces the verified head SHA at merge time (the auto-merge request carries the expected head commit). Otherwise, the maintainer merges it. Deleting a test file triggers `risk-gate`; `test-guard` permits it only with a valid recorded approval for the current revision. Anyone with write access to the repository can still forge the label (MDS-51).
 
@@ -92,7 +92,7 @@ External contributions get an AI review with restricted tools. They are never au
 
 #### Dependency updates
 
-Dependabot PRs go through the same loop. Minor and patch updates auto-merge when checks pass. Major updates need the maintainer.
+Dependabot PRs go through the same loop. Only verified Dependabot npm minor or patch updates qualify for auto-merge. Required checks must pass. During rollout, GitHub must also enforce the verified head SHA at merge time. All other updates require maintainer approval.
 
 #### Secrets
 
