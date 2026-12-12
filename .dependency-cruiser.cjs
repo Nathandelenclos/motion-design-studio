@@ -37,10 +37,10 @@ module.exports = {
     domainStaysPure({ path: `${CONTEXT}domain/.*${TEST_FILE}` }, { dependencyTypes: ['core'] }),
     {
       name: 'application-no-outer-layer',
-      comment: 'Application imports no infrastructure nor interface.',
+      comment: 'Application imports no interface; inner-layers-stay-inner covers infrastructure.',
       severity: 'error',
       from: { path: '^src/[^/]+/application/' },
-      to: { path: '^src/.+/(infrastructure|interface)/' },
+      to: { path: '^src/.+/interface/' },
     },
     // Domain files may import the shared kernel's domain directly; other files use its index.ts.
     contextThroughIndex(
@@ -62,8 +62,22 @@ module.exports = {
       name: 'context-no-entry-point',
       comment: 'Contexts import no entry point and not the composition root.',
       severity: 'error',
-      from: { path: '^src/[^/]+/', pathNot: `^src/(${NOT_CONTEXTS})/` },
+      from: { path: '^src/[^/]+/', pathNot: [`^src/(${NOT_CONTEXTS})/`, '^src/[^/]+/application/'] },
       to: { path: ['^src/(cli|mcp|runtime|studio)/', '^src/catalog/compose\\.ts$'] },
+    },
+    {
+      name: 'inner-layers-stay-inner',
+      comment: 'Application reaches no adapter, no entry point and no composition root, even through relays. Domain is closed by domain-stays-pure.',
+      severity: 'error',
+      from: { path: '^src/[^/]+/application/', pathNot: `^src/(${NOT_CONTEXTS})/` },
+      to: { path: [INFRASTRUCTURE, '^src/(cli|mcp|runtime|studio)/', '^src/catalog/compose\\.ts$'], reachable: true },
+    },
+    {
+      name: 'inner-layers-skip-own-index',
+      comment: 'Domain and application do not import their own index.ts, which also exposes the interface layer.',
+      severity: 'error',
+      from: { path: '^src/([^/]+)/(domain|application)/', pathNot: `^src/(${NOT_CONTEXTS})/` },
+      to: { path: '^src/$1/index\\.ts$' },
     },
     contextThroughIndex(
       { path: '^src/catalog/', pathNot: '^src/catalog/compose\\.ts$' },
