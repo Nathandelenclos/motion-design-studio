@@ -35,6 +35,8 @@ type HandlerInput = {
     withRevision: boolean;
     estimateOnly: boolean;
     maxCost?: string;
+    duration?: string;
+    take?: string;
     elevenlabsVoice?: string;
     sceneId?: string;
     simulation?: string;
@@ -153,6 +155,7 @@ const handlers = {
 
   "script-write": projectJsonHandler(commands["script-write"]),
   "theme-write": projectJsonHandler(commands["theme-write"]),
+  sfx: projectJsonHandler(commands.sfx),
   theme: {
     invalidInputExitCode: 2,
     invalidArgumentsMessage: "Provide one theme document: tokens or sounds.",
@@ -255,6 +258,31 @@ const handlers = {
           output.error(`Warning: word timings unavailable for ${clip.path}.`);
       }
       return [estimate, ...(result.result?.clips.map((clip) => clip.path) ?? [])].join("\n");
+    },
+  },
+  "sfx-generate": {
+    invalidInputExitCode: 2,
+    invalidArgumentsMessage: "Invalid sound effect arguments. See sfx-generate --help.",
+    async run({ input, extra, options, invocation, json, values }: HandlerInput) {
+      if (
+        extra.length > 0 ||
+        new Set(options).size !== options.length ||
+        (values.maxCost !== undefined && !/^[0-9]+$/.test(values.maxCost)) ||
+        (values.take !== undefined && !/^[0-9]+$/.test(values.take)) ||
+        !/^[0-9]+(?:\.[0-9]+)?$/.test(values.duration ?? "")
+      ) {
+        throw new CommandError("invalid-input", this.invalidArgumentsMessage);
+      }
+      const result = await commands["sfx-generate"].run({
+        ...input,
+        estimateOnly: values.estimateOnly,
+        maxCost: values.maxCost === undefined ? undefined : Number(values.maxCost),
+        durationSeconds: Number(values.duration),
+        take: values.take === undefined ? undefined : Number(values.take),
+      }, spendingScope(invocation));
+      if (json) return JSON.stringify(result);
+      const warning = result.chargedOverEstimate ? "The provider charge exceeded the estimate. Check costs." : undefined;
+      return [`Estimated cost: ${dollars(result.estimate)}`, result.path, warning].filter(Boolean).join("\n");
     },
   },
   init: {
@@ -451,6 +479,8 @@ export async function runCli(
         withRevision: values["with-revision"] === true,
         estimateOnly: values["estimate-only"] === true,
         maxCost: typeof values["max-cost"] === "string" ? values["max-cost"] : undefined,
+        duration: typeof values.duration === "string" ? values.duration : undefined,
+        take: typeof values.take === "string" ? values.take : undefined,
         elevenlabsVoice: typeof values["elevenlabs-voice"] === "string" ? values["elevenlabs-voice"] : undefined,
         subtitles: typeof values.subtitles === "string" ? values.subtitles : undefined,
         sceneId: typeof values.scene === "string" ? values.scene : undefined,

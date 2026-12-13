@@ -4,11 +4,13 @@ export type Scene = Readonly<{
   intent: string;
   targetDurationSeconds: number;
   visualNotes: string;
+  cues?: Readonly<Record<string, number>>;
 }>;
 
 export type Script = Readonly<{ scenes: readonly Scene[] }>;
 
 export const sceneIdPattern = /^[a-z0-9-]+$/;
+export const cueNamePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const emptyScriptMessage = "The script must contain at least one scene.";
 
 export class ScriptValidationError extends Error {

@@ -9,7 +9,7 @@ import {
 	type Synthesis,
 	type Voice,
 } from "../application/ports/speech-synthesizer.js";
-import { wavDurationSeconds } from "../domain/wav-duration.js";
+import { wavDurationSeconds } from "../../shared/index.js";
 import { hasNarration } from "../domain/current-narration.js";
 import {
 	narrationWords,

@@ -10,6 +10,7 @@ import {
   type WordTiming,
 } from "../../../narration/index.js";
 import { videoFileSchema } from "../../../project/index.js";
+import { placeSoundEffect, type SoundEffect } from "../../../sound-effects/index.js";
 import {
   type CheckScriptUseCase,
   type Script,
@@ -32,12 +33,14 @@ export type VideoComposition = Readonly<{
     id: string;
     from: number;
     durationInFrames: number;
+    cues?: Readonly<Record<string, number>>;
     wordTimings?: readonly WordTiming[];
   }>[];
   captions?: readonly Caption[];
   burnSubtitles?: boolean;
   warnings?: readonly string[];
   musicBeds?: readonly MusicBed[];
+  soundEffects?: readonly SoundEffect[];
   narration?: readonly (NarrationInterval & Readonly<{ sceneId?: string; path?: string }>)[];
 }>;
 
@@ -122,7 +125,7 @@ export class PrepareVideoCompositionsUseCase {
         continue;
       }
 
-      const { title, format, fps, render, musicBeds = [] } = parsed.data;
+      const { title, format, fps, render, musicBeds = [], soundEffects = [] } = parsed.data;
       const scriptPath = `videos/${slug}/script.json`;
       let script: Script;
       try {
@@ -151,7 +154,8 @@ export class PrepareVideoCompositionsUseCase {
         if (clip && length > 0) {
           narration.push({ sceneId: scene.id, path: clip.path, startFrame: from, durationInFrames: length });
         }
-        if (!narrated) return { id: scene.id, from, durationInFrames: length };
+        const interval = { id: scene.id, from, durationInFrames: length, ...(scene.cues && { cues: scene.cues }) };
+        if (!narrated) return interval;
         let wordTimings = recordedWordTimings(clip?.wordTimings);
         if (!wordTimings) {
           wordTimings = estimateWordTimings(scene.narration, Math.min(seconds, length / fps));
@@ -161,7 +165,7 @@ export class PrepareVideoCompositionsUseCase {
           startSeconds: from / fps,
           endSeconds: end.frame / fps,
         }));
-        return { id: scene.id, from, durationInFrames: length, wordTimings };
+        return { ...interval, wordTimings };
       });
       const durationInFrames = end.frame;
       if (!Number.isSafeInteger(durationInFrames)) {
@@ -200,7 +204,7 @@ export class PrepareVideoCompositionsUseCase {
             continue;
           }
           const { file } = tracks[bed.trackId];
-          if (!(await this.videoFiles.hasMusicFile(projectDirectory, file))) {
+          if (!(await this.videoFiles.hasLocalAudioFile(projectDirectory, file))) {
             errors.push({
               code: "invalid-music-library",
               path: musicLibraryPath,
@@ -232,6 +236,29 @@ export class PrepareVideoCompositionsUseCase {
         if (errors.length !== previousErrors) continue;
       }
 
+      const effects: SoundEffect[] = [];
+      const previousErrors = errors.length;
+      for (const [index, placement] of soundEffects.entries()) {
+        const effect = placeSoundEffect(placement, scenes, durationInFrames);
+        const field = `soundEffects.${index}`;
+        if (!effect) {
+          errors.push({
+            code: "invalid-video-file",
+            path,
+            fields: [{ path: `${field}.${"cue" in placement ? "cue" : "frame"}`, message: "Sound effect references an unknown cue or starts outside its scene or video." }],
+          });
+        } else if (!(await this.videoFiles.hasLocalAudioFile(projectDirectory, effect.path))) {
+          errors.push({
+            code: "invalid-video-file",
+            path,
+            fields: [{ path: `${field}.path`, message: "Sound effect must be a local regular file." }],
+          });
+        } else {
+          effects.push(effect);
+        }
+      }
+      if (errors.length !== previousErrors) continue;
+
       videos.push({
         id: slug,
         title,
@@ -243,6 +270,7 @@ export class PrepareVideoCompositionsUseCase {
         ...(captions.length > 0 && { captions }),
         ...(warnings.length > 0 && { warnings }),
         ...(beds.length > 0 && { musicBeds: beds }),
+        ...(effects.length > 0 && { soundEffects: effects }),
         ...(narration.length > 0 && { narration }),
       });
     }

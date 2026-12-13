@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { Permit } from "../../../providers/index.js";
 import { readGenerationKey } from "../../../shared/index.js";
-import { wavDurationSeconds } from "../../domain/wav-duration.js";
+import { wavDurationSeconds } from "../../../shared/index.js";
 import { narrationKey, type SpeechSynthesizer } from "./speech-synthesizer.js";
 
 export function speechSynthesizerContract(

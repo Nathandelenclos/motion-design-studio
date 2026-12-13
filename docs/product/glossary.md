@@ -26,6 +26,7 @@ The ubiquitous language of motion-design-studio. Code, docs, tickets and the stu
 | Beat grid | The beat positions of a music bed, used to place scene cuts. | music |
 | Sound effect | A short sound placed on a frame. | sound-effects |
 | `sfx` | Command that places sound effects from the library. | sound-effects |
+| `sfx-generate` | Command that generates and caches a local sound effect. | sound-effects |
 | Cue | A named animation event emitted by a scene at a frame, which can trigger a sound effect. | sound-effects |
 | Ducking | Lowering the music bed while narration plays. | mix |
 | Loudness target | The integrated loudness a render must reach for its platform, in LUFS. | mix |

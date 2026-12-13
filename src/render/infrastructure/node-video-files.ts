@@ -27,7 +27,7 @@ export class NodeVideoFiles implements VideoFiles {
     return readDocument(join(projectDirectory, musicLibraryPath));
   }
 
-  async hasMusicFile(projectDirectory: string, file: string): Promise<boolean> {
+  async hasLocalAudioFile(projectDirectory: string, file: string): Promise<boolean> {
     try {
       return (
         (await hasLocalParents(projectDirectory, file)) &&

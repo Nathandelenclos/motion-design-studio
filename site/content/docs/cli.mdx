@@ -98,6 +98,22 @@ Generate narration clips for a video
 motion-design-studio voice <video-slug> [--elevenlabs-voice <voice-id>] [--scene <scene-id>] [--estimate-only] [--max-cost <usd-micros>] [--json]
 ```
 
+## `sfx`
+
+Place a local sound effect on the video timeline
+
+```sh
+motion-design-studio sfx --input-json <object|-> [--json]
+```
+
+## `sfx-generate`
+
+Generate a cached local sound effect
+
+```sh
+motion-design-studio sfx-generate <text> --duration <seconds> [--take <number>] [--estimate-only] [--max-cost <usd-micros>] [--json]
+```
+
 ## `init`
 
 Create a motion-design-studio project

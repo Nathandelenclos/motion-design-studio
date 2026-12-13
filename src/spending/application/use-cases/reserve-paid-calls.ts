@@ -6,6 +6,7 @@ import {
 	type PaidCall,
 	readClaim,
 	readPaidCall,
+	SpendingError,
 } from "../../domain/paid-call.js";
 import {
 	authorizeGrant,
@@ -25,12 +26,20 @@ export class ReservePaidCallsUseCase {
 		calls: readonly PaidCall[],
 		approval: Authorization,
 		signal = new AbortController().signal,
+		requireUnspentGeneration = false,
 	) {
 		const { store, process, deferred } = this.#claims;
 		return store.withProjectLock(() => {
 			const requests = calls.map(readPaidCall);
 			if (requests.length === 0) return [];
 			const ledger = store.ledger();
+			if (requireUnspentGeneration && requests.some((request) =>
+				ledger.some((entry) => entry.generationKey === request.generationKey &&
+					entry.outcome !== "uncertain" &&
+					(entry.actualCost ?? entry.estimate) > 0),
+			)) {
+				throw new SpendingError("conflict", "This generation has already been billed. Check the cached output or costs.");
+			}
 			const open = this.#claims.releaseRecorded(ledger);
 			const { estimate, remaining } = authorizeReservation(
 				requests,

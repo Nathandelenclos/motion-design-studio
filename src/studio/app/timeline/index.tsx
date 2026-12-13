@@ -4,6 +4,13 @@ import "./timeline.css";
 
 type AudioTrackItem = Preview["audio"][number];
 type Waveforms = Readonly<Partial<Record<number, readonly number[] | null>>>;
+const trackLabels = {
+  narration: "Narration",
+  music: "Music",
+  "sound-effects": "Sound effects",
+} satisfies Record<AudioTrackItem["track"], string>;
+
+const emptyTracks = { narration: "No narration clips", music: "No music beds", "sound-effects": "No timed cues" };
 
 function framePosition(frame: number, duration: number) {
   return `${(frame / duration) * 100}%`;
@@ -40,11 +47,11 @@ const AudioTrack = memo(function AudioTrack({
   const laneEnds: number[] = [];
   return (
     <div className="timeline-row">
-      <span className="timeline-label">{track === "narration" ? "Narration" : "Music"}</span>
+      <span className="timeline-label">{trackLabels[track]}</span>
       <div className="timeline-axis">
         {items.length === 0 && (
           <span className="timeline-empty muted">
-            {track === "narration" ? "No narration clips" : "No music beds"}
+            {emptyTracks[track]}
           </span>
         )}
         {items.map((item) => {
@@ -246,12 +253,13 @@ export function Timeline({
             waveforms={waveforms}
             musicDucking={musicDucking}
           />
-          <div className="timeline-row">
-            <span className="timeline-label">Sound effects</span>
-            <div className="timeline-axis">
-              <span className="timeline-empty muted">No timed cues</span>
-            </div>
-          </div>
+          <AudioTrack
+            track="sound-effects"
+            audio={preview.audio}
+            duration={duration}
+            waveforms={waveforms}
+            musicDucking={0}
+          />
           {pins.size > 0 && (
             <div className="timeline-row">
               <span className="timeline-label">Comments</span>

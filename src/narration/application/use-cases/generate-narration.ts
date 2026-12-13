@@ -17,7 +17,7 @@ import {
 	type Spending,
 } from "../../../spending/index.js";
 import { NarrationError } from "../narration-error.js";
-import { wavDurationSeconds } from "../../domain/wav-duration.js";
+import { wavDurationSeconds } from "../../../shared/index.js";
 import type {
 	NarrationClip,
 	NarrationClips,

@@ -1,10 +1,12 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
-import type { SendTimedSpeechRequest } from "../application/elevenlabs-transport.js";
+import type { SendSoundEffectRequest, SendTimedSpeechRequest } from "../application/elevenlabs-transport.js";
+import type { GenerationKey } from "../../shared/index.js";
+import type { Permit } from "../application/permit.js";
 import { ProviderKey } from "../domain/provider-key.js";
 import type { ProviderFailureKind } from "../domain/provider-result.js";
 
-const endpoint = "https://api.elevenlabs.io/v1/text-to-speech";
+const endpoint = "https://api.elevenlabs.io/v1";
 const deadlineMs = 120_000;
 const maxSpeechBytes = 48 * 1024 * 1024;
 const maxErrorBytes = 16 * 1024;
@@ -106,12 +108,53 @@ export function createGuardedElevenLabsTransport(
 	fetcher: typeof fetch,
 	readKey: () => string | undefined,
 ): SendTimedSpeechRequest {
+	const send = createGuardedElevenLabsRequest(fetcher, readKey);
 	return async (permit, key, { voiceId, text, model }) => {
+		if (!/^[A-Za-z0-9]{20}$/.test(voiceId)) return { kind: "refused-request" };
+		return send(permit, key, `/text-to-speech/${voiceId}/with-timestamps?output_format=wav_24000`,
+			{ text, model_id: model }, async (response) => ({ body: await readJson(response, maxSpeechBytes) }));
+	};
+}
+
+export function createGuardedSoundEffectTransport(
+	fetcher: typeof fetch,
+	readKey: () => string | undefined,
+): SendSoundEffectRequest {
+	const send = createGuardedElevenLabsRequest(fetcher, readKey);
+	return (permit, key, { text, model, durationSeconds }) =>
+		send(permit, key, "/sound-generation?output_format=wav_24000",
+			{ text, model_id: model, duration_seconds: durationSeconds },
+			async (response) => {
+				if (!response.body) throw new Error("Missing audio.");
+				const reader = response.body.getReader();
+				const audio = new Uint8Array(4 * 1024 * 1024);
+				let length = 0;
+				try {
+					for (;;) {
+						const { value, done } = await reader.read();
+						if (done) return { audio: audio.slice(0, length) };
+						audio.set(value, length);
+						length += value.length;
+					}
+				} finally {
+					void reader.cancel().catch(() => undefined);
+					reader.releaseLock();
+				}
+			});
+}
+
+function createGuardedElevenLabsRequest(fetcher: typeof fetch, readKey: () => string | undefined) {
+	return async <T extends object>(
+		permit: Permit,
+		key: GenerationKey,
+		path: string,
+		payload: object,
+		readBody: (response: Response) => Promise<T>,
+	): Promise<({ kind: "received"; credits: number } & T) | { kind: ProviderFailureKind }> => {
 		if (permit.signal.aborted) return { kind: "cancelled" };
 		if (
 			permit.provider !== "elevenlabs" ||
-			permit.generationKey !== key ||
-			!/^[A-Za-z0-9]{20}$/.test(voiceId)
+			permit.generationKey !== key
 		)
 			return { kind: "refused-request" };
 		try {
@@ -132,8 +175,8 @@ export function createGuardedElevenLabsTransport(
 			AbortSignal.timeout(deadlineMs),
 		]);
 		const stopAt = Date.now() + deadlineMs;
-		const url = `${endpoint}/${voiceId}/with-timestamps?output_format=wav_24000`;
-		const body = JSON.stringify({ text, model_id: model });
+		const url = `${endpoint}${path}`;
+		const body = JSON.stringify(payload);
 		for (let attempt = 0; attempt < maxAttempts; attempt++) {
 			if (permit.signal.aborted) return { kind: "cancelled" };
 			let response: Response;
@@ -166,10 +209,10 @@ export function createGuardedElevenLabsTransport(
 					const reported = response.headers.get("character-cost");
 					if (reported === null || !/^\d{1,12}$/.test(reported))
 						return { kind: "uncertain" };
-					const body = await readJson(response, maxSpeechBytes);
+					const body = await readBody(response);
 					return signal.aborted
 						? { kind: "uncertain" }
-						: { kind: "received", credits: Number(reported), body };
+						: { kind: "received", credits: Number(reported), ...body };
 				}
 				const { kind, retry } = await classify(response);
 				if (!retry || attempt + 1 === maxAttempts) return { kind };
@@ -197,6 +240,10 @@ export function createGuardedElevenLabsTransport(
 }
 
 export const elevenLabsTransport = createGuardedElevenLabsTransport(
+	(...args) => fetch(...args),
+	() => process.env.ELEVENLABS_API_KEY,
+);
+export const elevenLabsSoundEffectTransport = createGuardedSoundEffectTransport(
 	(...args) => fetch(...args),
 	() => process.env.ELEVENLABS_API_KEY,
 );

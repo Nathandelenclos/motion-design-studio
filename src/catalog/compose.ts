@@ -12,7 +12,7 @@ import {
 } from "../narration/index.js";
 import { OpenAiSpeechSynthesizer } from "../narration/infrastructure/openai-speech-synthesizer.js";
 import { ElevenLabsSpeechSynthesizer } from "../narration/infrastructure/elevenlabs-speech-synthesizer.js";
-import { elevenLabsTransport } from "../providers/infrastructure/guarded-elevenlabs-transport.js";
+import { elevenLabsSoundEffectTransport, elevenLabsTransport } from "../providers/infrastructure/guarded-elevenlabs-transport.js";
 import { openAiRealtimeTransport } from "../providers/infrastructure/guarded-openai-realtime.js";
 import { NodeNarrationClips } from "../narration/infrastructure/node-narration-clips.js";
 import { bundledSkillsDirectory } from "../package-assets.js";
@@ -49,6 +49,9 @@ import { RemotionVideoRenderer } from "../render/infrastructure/remotion-video-r
 import { ReviewComments, reviewCommands } from "../review/index.js";
 import { CheckScriptUseCase, EditScriptSceneUseCase, ReadStudioScriptUseCase, scriptCommand, scriptWriteCommand, studioScriptCommand, studioScriptWriteCommand } from "../script/index.js";
 import { NodeScriptReader } from "../script/infrastructure/node-script-reader.js";
+import { GenerateSoundEffectUseCase, soundEffectGenerateCommand, type SoundEffectGenerator } from "../sound-effects/index.js";
+import { ElevenLabsSoundEffectGenerator } from "../sound-effects/infrastructure/elevenlabs-sound-effect-generator.js";
+import { NodeSoundEffectLibrary } from "../sound-effects/infrastructure/node-sound-effect-library.js";
 import {
   costsCommand,
   costsSettleCommand,
@@ -63,8 +66,10 @@ import { NodePhysicsBakes } from "../staging/infrastructure/node-physics-bakes.j
 import { RapierPhysicsSimulator } from "../staging/infrastructure/rapier-physics-simulator.js";
 import { readTheme, themeCommand, themeWriteCommand } from "../theme/index.js";
 import { WriteProjectDocumentUseCase } from "./application/use-cases/write-project-document.js";
+import { PlaceSoundEffectUseCase } from "./application/use-cases/place-sound-effect.js";
 import { NodeDocumentWriter } from "./infrastructure/node-document-writer.js";
 import { createReadDispatcher } from "./read-dispatcher.js";
+import { soundEffectPlaceCommand } from "./sound-effect-placement.js";
 
 import { CommandError } from "./command.js";
 
@@ -131,6 +136,20 @@ export function composeVoice(
       elevenlabsVoice ? openElevenLabs(elevenlabsVoice) : synthesizer,
       () => createSpending(projectStore(), projectStore(), lookup),
     );
+  });
+}
+
+export function composeSoundEffectGeneration(
+  generator: SoundEffectGenerator = new ElevenLabsSoundEffectGenerator(elevenLabsSoundEffectTransport),
+) {
+  return soundEffectGenerateCommand(({ project, configuration }) => {
+    const library = new NodeSoundEffectLibrary(project);
+    const lookup: PaidOutputLookup = async ({ provider, command, port, generationKey, callId }) => {
+      if (command !== "sfx-generate" || port !== "sound-effect-generator" || provider !== generator.provider) return false;
+      const effect = await library.read(generationKey).catch(() => undefined);
+      return effect?.callId === callId ? { actualCost: effect.actualCost, usage: effect.usage } : false;
+    };
+    return new GenerateSoundEffectUseCase(generator, library, composeSpending(project, configuration, lookup));
   });
 }
 
@@ -215,6 +234,13 @@ export const commands = {
   theme: themeCommand(documents),
   "theme-write": themeWriteCommand(writeDocument),
   voice: composeVoice(new OpenAiSpeechSynthesizer(openAiRealtimeTransport)),
+  sfx: soundEffectPlaceCommand(new PlaceSoundEffectUseCase({
+    reader: documents,
+    writer: writeDocument,
+    listVideos: async (projectDirectory) => (await prepareVideoCompositions({ projectDirectory })).videos,
+    hasLocalAudioFile: (project, path) => new NodeVideoFiles().hasLocalAudioFile(project, path),
+  })),
+  "sfx-generate": composeSoundEffectGeneration(),
   init: composeInit(),
   costs: costsCommand(openSpending),
   "costs-settle": costsSettleCommand(openSpending),
