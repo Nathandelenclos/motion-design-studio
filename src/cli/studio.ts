@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { startStudio } from "../studio/server/start.js";
@@ -29,12 +28,8 @@ export async function runStudio(
     };
     process.on("SIGTERM", shutdown);
     process.on("SIGINT", shutdown);
-    if (process.stdout.isTTY) {
-      const start = await readFile(studio.startFile, "utf8");
-      const url = /url=([^"]+)/.exec(start)?.[1];
-      if (url) output.log(url);
-    }
     const url = pathToFileURL(studio.startFile).href;
+    if (process.stdout.isTTY) output.log(`Open Studio: ${url}`);
     const command =
       process.platform === "darwin"
         ? ["open", url]

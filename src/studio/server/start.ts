@@ -12,17 +12,21 @@ import { createStartFile } from "./start-file.js";
 type Fetch = (request: Request) => Response | Promise<Response>;
 const beside = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
-async function listen() {
+export async function listenOnLoopback() {
   let fetch: Fetch = () => new Response(null, { status: 503 });
   let server: ServerType;
-  const port = await new Promise<number>((resolve, reject) => {
-    server = serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => fetch(request) }, (info) =>
-      resolve(info.port),
-    );
-    server.once("error", reject);
-  });
+  const { address, port } = await new Promise<{ address: string; port: number }>(
+    (resolve, reject) => {
+      server = serve(
+        { hostname: "127.0.0.1", port: 0, fetch: (request) => fetch(request) },
+        (info) => resolve(info),
+      );
+      server.once("error", reject);
+    },
+  );
   return {
-    origin: `http://127.0.0.1:${port}`,
+    address,
+    origin: `http://${address}:${port}`,
     route(handler: Fetch) {
       fetch = handler;
     },
@@ -48,8 +52,8 @@ export async function startStudio(
   const invocation = randomUUID();
   const token = randomBytes(32).toString("base64url");
   const capability = randomBytes(32).toString("base64url");
-  let studio: Awaited<ReturnType<typeof listen>> | undefined;
-  let preview: Awaited<ReturnType<typeof listen>> | undefined;
+  let studio: Awaited<ReturnType<typeof listenOnLoopback>> | undefined;
+  let preview: Awaited<ReturnType<typeof listenOnLoopback>> | undefined;
   let start: Awaited<ReturnType<typeof createStartFile>> | undefined;
   let bundles: PreviewBundles | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -65,8 +69,8 @@ export async function startStudio(
     })());
 
   try {
-    studio = await listen();
-    preview = await listen();
+    studio = await listenOnLoopback();
+    preview = await listenOnLoopback();
     const bundler = previewBundler(root, work, beside("./preview.mjs"), beside("./runtime.mjs"));
     bundles = new PreviewBundles(
       work,

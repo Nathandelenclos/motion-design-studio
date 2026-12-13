@@ -1,7 +1,7 @@
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
-import type { Appearance, Project, StudioClient } from "./client.js";
-import { VideoWorkspace } from "./preview/video-workspace.js";
-import { ProjectHome } from "./project-home.js";
+import type { Appearance, ConnectionState, Project, StudioClient } from "./client.js";
+import { VideoWorkspace } from "./preview/index.js";
+import { ProjectHome } from "./project-home/index.js";
 
 function currentVideo() {
   const value = location.hash.match(/^#video\/(.+)$/)?.[1];
@@ -104,7 +104,7 @@ export function Studio({ client }: { client: StudioClient }) {
   const [revision, setRevision] = useState(0);
   const [project, setProject] = useState<Project>();
   const [failure, setFailure] = useState("");
-  const [reconnecting, setReconnecting] = useState(false);
+  const [connection, setConnection] = useState<ConnectionState>("connected");
 
   useEffect(() => {
     const change = () => {
@@ -119,9 +119,8 @@ export function Studio({ client }: { client: StudioClient }) {
       controller.signal,
       () => {
         setRevision((value) => value + 1);
-        setReconnecting(false);
       },
-      () => setReconnecting(true),
+      setConnection,
     );
     return () => controller.abort();
   }, [client]);
@@ -160,7 +159,13 @@ export function Studio({ client }: { client: StudioClient }) {
         </div>
       </header>
       <main id="main" tabIndex={-1} className={video ? "video-page" : "project-page"}>
-        {reconnecting && <p role="status">Reconnecting to project changes…</p>}
+        {connection === "reconnecting" && <p role="status">Reconnecting to project changes…</p>}
+        {connection === "expired" && (
+          <p role="alert">Studio session expired. Run pnpm dev again to reopen it.</p>
+        )}
+        {connection === "disconnected" && (
+          <p role="alert">Live updates disconnected. Reload Studio to reconnect.</p>
+        )}
         {failure && (
           <section className="panel" aria-label="Project error">
             <p role="alert">{failure}</p>
@@ -170,7 +175,16 @@ export function Studio({ client }: { client: StudioClient }) {
           </section>
         )}
         {project && video ? (
-          <VideoWorkspace video={video} project={project} revision={revision} client={client} />
+          <StudioErrorBoundary
+            key={video.id}
+            fallback={
+              <p role="alert">
+                Could not display this video. <a href="#project">Return to Project Home</a>.
+              </p>
+            }
+          >
+            <VideoWorkspace video={video} project={project} revision={revision} client={client} />
+          </StudioErrorBoundary>
         ) : project ? (
           <ProjectHome project={project} />
         ) : (
@@ -181,7 +195,10 @@ export function Studio({ client }: { client: StudioClient }) {
   );
 }
 
-export class StudioErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+export class StudioErrorBoundary extends Component<
+  { children: ReactNode; fallback?: ReactNode },
+  { failed: boolean }
+> {
   state = { failed: false };
 
   static getDerivedStateFromError() {
@@ -190,6 +207,7 @@ export class StudioErrorBoundary extends Component<{ children: ReactNode }, { fa
 
   render() {
     if (!this.state.failed) return this.props.children;
+    if (this.props.fallback) return this.props.fallback;
     return (
       <main className="project-page">
         <h1>Studio could not display this project</h1>

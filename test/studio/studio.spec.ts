@@ -50,7 +50,7 @@ async function fixture(page: Page, empty = false) {
     await page.goto(session.origin);
     await page.evaluate((token) => sessionStorage.setItem("studio-token", token), new URL(url).hash.slice(1));
     await page.reload();
-    await expect(page.getByRole("heading", { name: "Videos" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Videos", exact: true })).toBeVisible();
     return { close, scene, tokens };
   } catch (error) {
     await close();
@@ -179,6 +179,28 @@ test("keeps scene requests inside the preview origin and ignores foreign message
       }
     }, foreign);
     expect(fetched).toBe(false);
+    expect(requests).toBe(0);
+
+    const blocked = await child.evaluate((url) => {
+      const popup = window.open(url, "_blank");
+      try {
+        if (window.top) window.top.location.href = url;
+        return { popup: popup === null, top: false };
+      } catch (error) {
+        return { popup: popup === null, top: error instanceof DOMException && error.name === "SecurityError" };
+      }
+    }, foreign);
+    expect(blocked).toEqual({ popup: true, top: true });
+
+    const frameSourceViolation = page.evaluate((url) => new Promise<string>((resolve) => {
+      document.addEventListener("securitypolicyviolation", (event) => {
+        if (event.effectiveDirective === "frame-src") resolve(event.effectiveDirective);
+      });
+      const element = document.querySelector<HTMLIFrameElement>('iframe[title="Video preview"]');
+      if (!element) throw new Error("Missing preview iframe");
+      element.src = url;
+    }), foreign);
+    expect(await frameSourceViolation).toBe("frame-src");
     expect(requests).toBe(0);
     await expect(appearance).toBeEnabled();
   } finally {

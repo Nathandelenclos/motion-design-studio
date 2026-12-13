@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ProjectHome } from "./project-home.js";
+import { ProjectHome } from "./index.js";
 
 describe("Project Home", () => {
   it("keeps a valid video available beside a file-specific error", () => {

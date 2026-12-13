@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Project } from "./client.js";
+import type { Project } from "../client.js";
 
 const explanations = {
   "unreadable-videos-directory": "Could not read the videos directory.",
@@ -69,23 +69,25 @@ export function ProjectHome({ project }: { project: Project }) {
 
 export function VideoErrors({ errors }: { errors: Project["errors"] }) {
   return (
-    errors.length > 0 && (
-      <section className="diagnostics" aria-label="Video file errors">
-        <h3>Video file errors</h3>
-        <ul>
-          {errors.map((error) => (
-            <li key={error.path}>
-              <strong>{error.path}</strong>
-              <p>{explanations[error.code]}</p>
-              {error.fields?.map((field) => (
-                <p key={`${field.path}:${field.message}`}>
-                  {field.path} · {field.message}
-                </p>
-              ))}
-            </li>
-          ))}
-        </ul>
-      </section>
-    )
+    <div role="status" aria-live="polite">
+      {errors.length > 0 && (
+        <section className="diagnostics" aria-label="Video file errors">
+          <h3>Video file errors</h3>
+          <ul>
+            {errors.map((error) => (
+              <li key={error.path}>
+                <strong>{error.path}</strong>
+                <p>{explanations[error.code]}</p>
+                {error.fields?.map((field) => (
+                  <p key={`${field.path}:${field.message}`}>
+                    {field.path} · {field.message}
+                  </p>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
   );
 }

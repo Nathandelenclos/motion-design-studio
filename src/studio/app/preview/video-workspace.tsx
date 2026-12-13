@@ -13,7 +13,7 @@ import {
   type StudioMessage,
 } from "../../protocol.js";
 import type { Preview, Project, StudioClient, Video } from "../client.js";
-import { VideoErrors } from "../project-home.js";
+import { VideoErrors } from "../project-home/index.js";
 import { clampFrame, frameAtTime, shortcutAction } from "./transport.js";
 
 function SeekField({
@@ -88,9 +88,11 @@ function PreviewArea({
   client: StudioClient;
   revision: number;
 }) {
-  const [loaded, setLoaded] = useState<LoadedPreview>();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [{ loaded, loading, error }, setRequest] = useState<{
+    loaded?: LoadedPreview;
+    loading: boolean;
+    error?: string;
+  }>({ loading: true });
   const [retry, setRetry] = useState(0);
   const [frame, setFrame] = useState(0);
   const [playback, setPlayback] = useState<Playback>();
@@ -102,18 +104,19 @@ function PreviewArea({
   // biome-ignore lint/correctness/useExhaustiveDependencies: File revisions and Retry reload the preview.
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
-    setError("");
+    setRequest(({ loaded }) => ({ loaded, loading: true }));
     void client.command("studio-preview", { video: videoId }, controller.signal).then(
       (data) => {
         if (controller.signal.aborted) return;
-        setLoaded({ data, generation: ++generation.current });
-        setLoading(false);
+        setRequest({ loaded: { data, generation: ++generation.current }, loading: false });
       },
       (failure: unknown) => {
         if (controller.signal.aborted) return;
-        setError(failure instanceof Error ? failure.message : "The preview is unavailable.");
-        setLoading(false);
+        setRequest(({ loaded }) => ({
+          loaded,
+          loading: false,
+          error: failure instanceof Error ? failure.message : "The preview is unavailable.",
+        }));
       },
     );
     return () => controller.abort();

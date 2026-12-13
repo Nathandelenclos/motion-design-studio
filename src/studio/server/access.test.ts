@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStudioApp, createPreviewApp } from "./apps.js";
+import { composeStudio } from "../../catalog/compose.js";
+import { listenOnLoopback } from "./start.js";
 import { createStartFile } from "./start-file.js";
 import { z } from "zod";
 
@@ -32,7 +34,12 @@ describe("Studio loopback access", () => {
       appDirectory: "/missing",
       changes: new EventTarget(),
       commands: {
-        appearance: { inputSchema: z.strictObject({}), description: "Save appearance", effects: [], run },
+        appearance: {
+          inputSchema: z.strictObject({}),
+          description: "Save appearance",
+          effects: [],
+          run,
+        },
       },
     });
     const authorization = `Bearer ${token}`;
@@ -73,6 +80,77 @@ describe("Studio loopback access", () => {
     expect(authenticated).toHaveBeenCalled();
     expect(trace).toHaveBeenCalledWith("unknown-command", "refused", 404);
     expect(trace).toHaveBeenCalledWith("appearance", "accepted", 200);
+  });
+
+  it("blocks embedding the Studio document and binds the real listener to IPv4 loopback", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "mds-loopback-"));
+    directories.push(directory);
+    await writeFile(join(directory, "index.html"), "<title>Studio</title>");
+    const listener = await listenOnLoopback();
+    try {
+      expect(listener.address).toBe("127.0.0.1");
+      listener.route(
+        createStudioApp({
+          origin: listener.origin,
+          previewOrigin: preview,
+          token,
+          appDirectory: directory,
+          changes: new EventTarget(),
+          commands: {},
+          authenticated: async () => {},
+        }).fetch,
+      );
+      const response = await fetch(listener.origin);
+      expect(await response.text()).toContain("<title>Studio</title>");
+      expect(response.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    } finally {
+      await listener.close();
+    }
+  });
+
+  it("records the command decision without preserving a token or request fields", async () => {
+    const project = await mkdtemp(join(tmpdir(), "mds-audit-"));
+    directories.push(project);
+    const { record } = composeStudio(project, project, vi.fn());
+    const app = createStudioApp({
+      origin: studio,
+      previewOrigin: preview,
+      token,
+      appDirectory: project,
+      changes: new EventTarget(),
+      commands: {
+        appearance: {
+          inputSchema: z.strictObject({ appearance: z.literal("light") }),
+          description: "Save appearance",
+          effects: [],
+          run: async () => ({ appearance: "light" }),
+        },
+      },
+      authenticated: async () => {},
+      trace: (command, decision, outcome) =>
+        record({ invocation: "fixture", command, decision, outcome }),
+    });
+    const response = await app.request(studio + "/api/commands/appearance", {
+      method: "POST",
+      headers: {
+        Host: "127.0.0.1:3100",
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ appearance: "light" }),
+    });
+    expect(response.status).toBe(200);
+    const trace = await readFile(join(project, ".mds", "studio-commands.jsonl"), "utf8");
+    expect(JSON.parse(trace)).toEqual({
+      time: expect.any(String),
+      entryPoint: "studio",
+      invocation: "fixture",
+      command: "appearance",
+      decision: "accepted",
+      outcome: 200,
+    });
+    expect(trace).not.toContain(token);
+    expect(trace).not.toContain("light");
   });
 
   it("serves only capable preview files in the chosen origin with restrictive headers", async () => {

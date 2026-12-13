@@ -10,6 +10,9 @@ export type Video = Project["videos"][number];
 export type Preview = Result<"studio-preview">;
 export type Appearance = Result<"appearance">["appearance"];
 
+export type ConnectionState = "connected" | "reconnecting" | "expired" | "disconnected";
+const expiredMessage = "Studio session expired. Run pnpm dev again to reopen it.";
+
 export function studioClient(token: string) {
   const authorization = { Authorization: `Bearer ${token}` };
   return {
@@ -23,7 +26,12 @@ export function studioClient(token: string) {
         headers: { ...authorization, "Content-Type": "application/json" },
         body: JSON.stringify(input),
         signal,
+      }).catch(() => {
+        throw new Error(
+          "Could not reach Studio. Check that the project dev server is still running.",
+        );
       });
+      if (response.status === 401 || response.status === 403) throw new Error(expiredMessage);
       if (!response.ok) {
         const error = await response.json().catch(() => undefined);
         throw new Error(
@@ -34,14 +42,26 @@ export function studioClient(token: string) {
       }
       return response.json();
     },
-    async watch(signal: AbortSignal, refresh: () => void, reconnect: () => void) {
+    async watch(
+      signal: AbortSignal,
+      refresh: () => void,
+      status: (state: ConnectionState) => void,
+    ) {
+      let failures = 0;
       while (!signal.aborted) {
         try {
           const response = await fetch("/api/events", {
             headers: authorization,
             signal,
           });
-          if (response.status === 401 || response.status === 403) return reconnect();
+          if (response.status === 401 || response.status === 403) return status("expired");
+          if (
+            response.status >= 400 &&
+            response.status < 500 &&
+            ![408, 429].includes(response.status)
+          ) {
+            return status("disconnected");
+          }
           if (!response.ok || !response.body) throw new Error("File events unavailable");
           const stream = response.body.pipeThrough(new TextDecoderStream()).getReader();
           let pending = "";
@@ -51,7 +71,12 @@ export function studioClient(token: string) {
               if (done) break;
               const events = (pending + value).split("\n\n");
               pending = events.pop() ?? "";
-              for (const event of events) if (event.startsWith("event: change\n")) refresh();
+              for (const event of events) {
+                if (!event.startsWith("event: change\n")) continue;
+                failures = 0;
+                status("connected");
+                refresh();
+              }
             }
           } finally {
             stream.releaseLock();
@@ -60,7 +85,8 @@ export function studioClient(token: string) {
           if (signal.aborted) return;
         }
         if (signal.aborted) return;
-        reconnect();
+        if (++failures > 3) return status("disconnected");
+        status("reconnecting");
         await new Promise((resolve) => setTimeout(resolve, 1_000));
       }
     },
