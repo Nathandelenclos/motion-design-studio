@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "provider": "openai",
+  "requestVersion": "realtime-2026-12-13-v1",
+  "generationKey":
+    "10cd0a6d80726dbf2c13cc63256c21d7d3e627938eb4bedb5514fdc1e727f2cc",
+  "callId": "174dcb74-11f3-41fe-b05d-bfa34f198862",
+  "request": {
+    "narration": "Sunset starts at seven.",
+    "model": "gpt-realtime-2.1-mini",
+    "voiceId": "marin",
+    "language": "auto",
+    "settings": {},
+    "format": "wav",
+    "take": 1
+  },
+  "usage": {
+    "cost": 825,
+    "units": {
+      "inputTokens": 66,
+      "outputTokens": 70
+    }
+  },
+  "wordTimings": [
+    {
+      "word": "Sunset",
+      "startSeconds": 0.0,
+      "endSeconds": 0.66
+    },
+    {
+      "word": "starts",
+      "startSeconds": 0.66,
+      "endSeconds": 1.0
+    },
+    {
+      "word": "at",
+      "startSeconds": 1.0,
+      "endSeconds": 1.26
+    },
+    {
+      "word": "seven",
+      "startSeconds": 1.26,
+      "endSeconds": 1.54
+    }
+  ],
+  "size": 48078,
+  "sha256": "6cb0cb5aeebad68fdc510fecda51acd65405292ae4aa7958f70e690272bfc6ad",
+  "durationSeconds": 3.0
+}

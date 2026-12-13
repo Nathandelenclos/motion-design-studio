@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "provider": "openai",
+  "requestVersion": "realtime-2026-12-13-v1",
+  "generationKey":
+    "ecb9c47ced55ae9e3459aa48793c236fcb73b54cc5f9bdc82717ba549cd195ad",
+  "callId": "e8961164-6c00-4c43-9ea4-04b072421d74",
+  "request": {
+    "narration": "Rain feeds the river.",
+    "model": "gpt-realtime-2.1-mini",
+    "voiceId": "marin",
+    "language": "auto",
+    "settings": {},
+    "format": "wav",
+    "take": 1
+  },
+  "usage": {
+    "cost": 663,
+    "units": {
+      "inputTokens": 65,
+      "outputTokens": 62
+    }
+  },
+  "wordTimings": [
+    {
+      "word": "Rain",
+      "startSeconds": 0.0,
+      "endSeconds": 0.46
+    },
+    {
+      "word": "feeds",
+      "startSeconds": 0.46,
+      "endSeconds": 0.76
+    },
+    {
+      "word": "the",
+      "startSeconds": 0.76,
+      "endSeconds": 0.96
+    },
+    {
+      "word": "river",
+      "startSeconds": 0.96,
+      "endSeconds": 1.18
+    }
+  ],
+  "size": 48078,
+  "sha256": "9b090384944a3ff78ac3f86e0ab8d82e1f5414aa83cfffa7ce2d387db5004df0",
+  "durationSeconds": 3.0
+}

@@ -2,3 +2,5 @@
 .source/
 next-env.d.ts
 *.tsbuildinfo
+
+/public/gallery-media/

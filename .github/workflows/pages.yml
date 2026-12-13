@@ -2,14 +2,34 @@ name: Documentation
 
 on:
   pull_request:
+    paths:
+      - 'examples/**'
+      - 'src/render/**'
+      - 'src/runtime/**'
+      - 'src/mix/**'
+      - 'src/music/**'
+      - 'src/narration/**'
+      - 'src/sound-effects/**'
+      - 'src/staging/**'
+      - 'src/theme/**'
+      - 'src/script/**'
+      - 'src/catalog/compose.ts'
+      - 'src/cli/run.ts'
+      - 'src/project/application/video-file.ts'
+      - '.github/scripts/render-gallery.mjs'
+      - '.github/workflows/pages.yml'
   push:
     branches: [main]
 
 permissions: {}
 
+concurrency:
+  group: gallery-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  build:
-    name: Build documentation
+  render-examples:
+    name: Render the gallery examples
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -19,6 +39,31 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+      - run: pnpm build
+      - run: node .github/scripts/render-gallery.mjs
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gallery-media
+          path: site/public/gallery-media
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    name: Build documentation
+    needs: render-examples
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: gallery-media
+          path: site/public/gallery-media
       - run: pnpm --filter motion-design-studio-site build
         env:
           PAGES_BASE_PATH: /${{ github.event.repository.name }}
@@ -27,6 +72,7 @@ jobs:
         run: node --test site/export.test.mjs
         env:
           PAGES_BASE_PATH: /${{ github.event.repository.name }}
+          GALLERY_MEDIA_REQUIRED: "1"
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         if: github.event_name == 'push'
         with:

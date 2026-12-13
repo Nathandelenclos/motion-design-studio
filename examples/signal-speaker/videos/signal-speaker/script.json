@@ -1,0 +1,12 @@
+{
+  "$schema": "../../.schemas/script.json",
+  "scenes": [
+    {
+      "id": "speaker",
+      "narration": "",
+      "intent": "Move the camera toward a speaker as it plays a startup chime.",
+      "targetDurationSeconds": 4,
+      "visualNotes": "Move the camera toward a speaker as it plays a startup chime."
+    }
+  ]
+}

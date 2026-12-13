@@ -1,0 +1,12 @@
+{
+  "$schema": "../../.schemas/script.json",
+  "scenes": [
+    {
+      "id": "sunset",
+      "narration": "Sunset starts at seven.",
+      "intent": "Animate the sun behind layered hills in a vertical event teaser.",
+      "targetDurationSeconds": 3,
+      "visualNotes": "Animate the sun behind layered hills in a vertical event teaser."
+    }
+  ]
+}

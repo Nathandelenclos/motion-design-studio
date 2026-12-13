@@ -1,0 +1,5 @@
+{
+  "$schema": "./.schemas/motion.json",
+  "name": "Sunset at seven",
+  "formatVersion": 1
+}
