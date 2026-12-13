@@ -3,6 +3,8 @@ import { maxProjectSlugLength, projectSlugPattern } from "../../shared/index.js"
 import { CommandError } from "../../catalog/command.js";
 import { NarrationError } from "../application/narration-error.js";
 import { NarrationRequestError } from "../application/ports/speech-synthesizer.js";
+import { ScriptError } from "../../script/index.js";
+import type { AlignNarrationUseCase } from "../application/use-cases/align-narration.js";
 import type { GenerateNarrationUseCase } from "../application/use-cases/generate-narration.js";
 
 const usdMicros = z.int().nonnegative();
@@ -45,7 +47,7 @@ function parseInput(input: unknown) {
 }
 
 function mapNarrationError(error: unknown): never {
-	if (error instanceof NarrationError)
+	if (error instanceof NarrationError || error instanceof ScriptError)
 		throw new CommandError(error.code, error.message);
 	if (error instanceof NarrationRequestError)
 		throw new CommandError("invalid-input", error.message);
@@ -120,6 +122,86 @@ export function voiceCommand(
 					.execute(parsed, scope)
 					.catch(mapNarrationError),
 			);
+		},
+	};
+}
+
+const alignmentInput = inputSchema.omit({ elevenlabsVoice: true }).extend({
+	openai: z.boolean().optional(),
+	rebill: z.boolean().optional(),
+});
+const alignmentOutput = z.strictObject({
+	estimate: usdMicros,
+	result: z.strictObject({
+		clips: z.array(z.strictObject({
+			sceneId: z.string(), path: z.string(), usedFallback: z.boolean(),
+			wordTimings: z.array(z.strictObject({
+				word: z.string().min(1), startSeconds: z.number().nonnegative(), endSeconds: z.number().positive(),
+			})),
+		})),
+	}).optional(),
+});
+type AlignmentScope = Parameters<AlignNarrationUseCase["execute"]>[1];
+
+export function voiceAlignCommand(open: (scope: AlignmentScope, openai: boolean) => AlignNarrationUseCase) {
+	function readInput(value: unknown) {
+		const parsed = alignmentInput.safeParse(value);
+		if (!parsed.success) throw new CommandError("invalid-input", "Provide a video slug and valid alignment options.");
+		const { openai, ...input } = parsed.data;
+		if (input.rebill && !openai) throw new CommandError("invalid-input", "--rebill requires --openai.");
+		return { openai: openai ?? false, input };
+	}
+
+	return {
+		name: "voice-align" as const,
+		description: "Align narration word timings",
+		effects: ["write-project-files", "runs-code", "paid-call"] as const,
+		inputSchema: alignmentInput,
+		outputSchema: alignmentOutput,
+		cli: {
+			positional: "videoSlug",
+			usage: "voice-align <video-slug> [--scene <scene-id>] [--openai] [--rebill] [--estimate-only] [--max-cost <usd-micros>] [--json]",
+			flags: {
+				scene: { type: "string", description: "Align one scene" },
+				openai: { type: "boolean", description: "Use paid OpenAI transcription" },
+				rebill: { type: "boolean", description: "Allow another charge after interactive confirmation" },
+				"estimate-only": { type: "boolean", description: "Quote alignment without calling a provider" },
+				"max-cost": { type: "string", description: "Maximum cost in millionths of a US dollar" },
+			},
+			json: true,
+		} as const,
+		async prepare(value: unknown, scope: AlignmentScope) {
+			const { openai, input } = readInput(value);
+			const { estimate } = await open(scope, openai).prepare(input, scope).catch(mapNarrationError);
+			return { estimate, overwrites: [] };
+		},
+		async run(value: unknown, scope: AlignmentScope) {
+			const { openai, input } = readInput(value);
+			return alignmentOutput.parse(await open(scope, openai).execute(input, scope).catch(mapNarrationError));
+		},
+	};
+}
+
+export function voiceAlignInstallCommand(install: (scope: Pick<AlignmentScope, "configuration" | "signal">) => Promise<void>) {
+	const input = z.strictObject({});
+	return {
+		name: "voice-align-install" as const,
+		description: "Install Whisper and its model for offline narration alignment",
+		effects: ["runs-code"] as const,
+		cliOnly: true,
+		inputSchema: input,
+		outputSchema: z.strictObject({ installed: z.literal(true) }),
+		cli: { usage: "voice-align-install", flags: {}, json: false } as const,
+		async run(value: unknown, scope: Pick<AlignmentScope, "configuration" | "signal">) {
+			if (!input.safeParse(value).success) throw new CommandError("invalid-input", "Whisper installation accepts no arguments.");
+			try {
+				await install(scope);
+				return { installed: true as const };
+			} catch (error) {
+				if (scope.signal?.aborted) throw new CommandError("cancelled", "Whisper installation was cancelled.");
+				if (error instanceof NarrationError) return mapNarrationError(error);
+				throw new CommandError("check-failed", "Could not install Whisper and verify its pinned model. Check the system prerequisites and user configuration directory.");
+			}
 		},
 	};
 }

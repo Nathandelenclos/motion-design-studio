@@ -6,7 +6,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import {
-  currentNarration,
+  AlignNarrationUseCase,
+  type WordAligner,
+  voiceAlignCommand,
+  voiceAlignInstallCommand,
   GenerateNarrationUseCase,
   narrationTextChanged,
   type SpeechSynthesizer,
@@ -16,6 +19,9 @@ import { OpenAiSpeechSynthesizer } from "../narration/infrastructure/openai-spee
 import { ElevenLabsSpeechSynthesizer } from "../narration/infrastructure/elevenlabs-speech-synthesizer.js";
 import { elevenLabsSoundEffectTransport, elevenLabsTransport } from "../providers/infrastructure/guarded-elevenlabs-transport.js";
 import { openAiRealtimeTransport } from "../providers/infrastructure/guarded-openai-realtime.js";
+import { OpenAiWordAligner } from "../narration/infrastructure/openai-word-aligner.js";
+import { installLocalWhisper, localWhisperTranscription, WhisperCppWordAligner } from "../narration/infrastructure/whisper-cpp-word-aligner.js";
+import { openAiTranscriptionTransport } from "../providers/infrastructure/guarded-openai-transcription.js";
 import { NodeNarrationClips } from "../narration/infrastructure/node-narration-clips.js";
 import { bundledSkillsDirectory } from "../package-assets.js";
 import {
@@ -88,6 +94,8 @@ export function composeSpending(
   return createSpending(store, store, hasCompletedOutput);
 }
 
+const defaultConfiguration = () => join(homedir(), ".motion-design-studio");
+
 const openSpending = (scope: { project: string; configuration?: string }) =>
   composeSpending(scope.project, scope.configuration);
 
@@ -101,7 +109,7 @@ const scriptWrite = scriptWriteCommand(writeDocument);
 const videoFiles = new NodeVideoFiles();
 const renderArtifacts = new NodeRenderArtifacts();
 
-function narrationFiles(project: string, configuration = join(homedir(), ".motion-design-studio")) {
+function narrationFiles(project: string, configuration = defaultConfiguration()) {
   let store: FileSpendingStore | undefined;
   const projectStore = () => (store ??= new FileSpendingStore(project, configuration));
   const clips = new NodeNarrationClips(project, (operation) =>
@@ -110,32 +118,51 @@ function narrationFiles(project: string, configuration = join(homedir(), ".motio
   return { clips, projectStore };
 }
 
+function narrationSpending(
+  { clips, projectStore }: ReturnType<typeof narrationFiles>,
+) {
+  const lookup: PaidOutputLookup = async ({ provider, command, port, video, generationKey, callId }) => {
+    if (command === "voice-align" && port === "word-aligner" && provider === "openai" && video) {
+      const receipt = clips.findAlignment(video, generationKey, callId);
+      return receipt?.usage
+        ? { actualCost: receipt.usage.cost, usage: readUsage(receipt.usage.units) }
+        : false;
+    }
+    if (command !== "voice" || port !== "speech-synthesizer" || !video) return false;
+    const clip = clips.findCompleted(video, generationKey, callId);
+    return clip?.provider === provider
+      ? { actualCost: clip.usage.cost, usage: readUsage(clip.usage.units) }
+      : false;
+  };
+  return () => createSpending(projectStore(), projectStore(), lookup);
+}
+
 export function composeVoice(
   synthesizer?: SpeechSynthesizer,
   openElevenLabs: (voiceId: string) => SpeechSynthesizer =
     (voiceId) => new ElevenLabsSpeechSynthesizer(voiceId, elevenLabsTransport),
 ) {
   return voiceCommand(({ project, configuration }, elevenlabsVoice) => {
-    const { clips, projectStore } = narrationFiles(project, configuration);
-    const lookup: PaidOutputLookup = async ({
-      provider,
-      command,
-      port,
-      video,
-      generationKey,
-      callId,
-    }) => {
-      if (command !== "voice" || port !== "speech-synthesizer" || !video) return false;
-      const clip = clips.findCompleted(video, generationKey, callId);
-      return clip?.provider === provider
-        ? { actualCost: clip.usage.cost, usage: readUsage(clip.usage.units) }
-        : false;
-    };
+    const files = narrationFiles(project, configuration);
     return new GenerateNarrationUseCase(
-      checkScript,
-      clips,
+      checkScript, files.clips,
       elevenlabsVoice ? openElevenLabs(elevenlabsVoice) : synthesizer,
-      () => createSpending(projectStore(), projectStore(), lookup),
+      narrationSpending(files),
+    );
+  });
+}
+
+export function composeVoiceAlign(
+  openAligner: (configuration: string, openai: boolean) => WordAligner =
+    (configuration, openai) => openai
+      ? new OpenAiWordAligner(openAiTranscriptionTransport)
+      : new WhisperCppWordAligner(localWhisperTranscription(configuration)),
+) {
+  return voiceAlignCommand(({ project, configuration = defaultConfiguration() }, openai) => {
+    const files = narrationFiles(project, configuration);
+    return new AlignNarrationUseCase(
+      checkScript, files.clips, openAligner(configuration, openai),
+      narrationSpending(files),
     );
   });
 }
@@ -165,11 +192,7 @@ export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"
     checkScript,
     (videoSlug, sceneId, narration) => {
       try {
-        const { clip } = clips.read({
-          videoSlug,
-          sceneId,
-        });
-        return currentNarration(clip, narration);
+        return clips.readPlayback({ videoSlug, sceneId }, narration);
       } catch {
         return undefined;
       }
@@ -235,7 +258,10 @@ export const commands = {
   status: statusCommand(
     new ReadVideoStatusUseCase(
       videoFiles, checkScript.execute.bind(checkScript),
-      (project, scene) => narrationFiles(project).clips.read(scene),
+      (project, scene, narration) => {
+        const { clips } = narrationFiles(project);
+        return { ...clips.read(scene), playback: clips.readPlayback(scene, narration) };
+      },
       prepareVideoCompositions, renderArtifacts, reviewComments, physicsBakes.inspect.bind(physicsBakes),
       async (project) => {
         try {
@@ -253,6 +279,10 @@ export const commands = {
   theme: themeCommand(documents),
   "theme-write": themeWriteCommand(writeDocument),
   voice: composeVoice(new OpenAiSpeechSynthesizer(openAiRealtimeTransport)),
+  "voice-align": composeVoiceAlign(),
+  "voice-align-install": voiceAlignInstallCommand(({ configuration = defaultConfiguration(), signal }) =>
+    installLocalWhisper(configuration, signal)),
+
   sfx: soundEffectPlaceCommand(new PlaceSoundEffectUseCase({
     reader: documents,
     writer: writeDocument,

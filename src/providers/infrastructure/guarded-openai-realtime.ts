@@ -1,5 +1,3 @@
-import process from "node:process";
-
 import {
 	acceptsOpenAiVoice,
 	openAiRealtimeModel,
@@ -7,14 +5,13 @@ import {
 	type RealtimeEvent,
 	realtimeSettings,
 } from "../application/openai-realtime.js";
-import { ProviderKey } from "../domain/provider-key.js";
+import { openAiOrigin, openAiRequestHeaders, probeOpenAiModel, readOpenAiKey } from "./openai-request.js";
+import type { ProviderKey } from "../domain/provider-key.js";
 import type { ProviderFailureKind } from "../domain/provider-result.js";
 import { NodeRealtimeSocket } from "./node-realtime-socket.js";
 
-const endpoint = `wss://api.openai.com/v1/realtime?model=${openAiRealtimeModel}`;
-const modelEndpoint = `https://api.openai.com/v1/models/${openAiRealtimeModel}`;
+const endpoint = `${openAiOrigin.replace("https:", "wss:")}/v1/realtime?model=${openAiRealtimeModel}`;
 const maxMessageChars = 13_120_000;
-const maxProbeBytes = 8192;
 
 type Socket = Pick<
 	WebSocket,
@@ -50,41 +47,6 @@ function confirms(expected: unknown, actual: unknown): boolean {
 	);
 }
 
-async function probeFailure(
-	fetchModel: typeof fetch,
-	headers: Record<string, string>,
-	signal: AbortSignal,
-): Promise<ProviderFailureKind> {
-	const reply = await fetchModel(modelEndpoint, {
-		method: "GET",
-		headers,
-		redirect: "error",
-		signal,
-	});
-	const reader = reply.body?.getReader();
-	try {
-		if (reply.status === 401) return "key-rejected";
-		if (reply.status === 403 || reply.status === 404) return "refused-request";
-		if (reply.status !== 429 || !reader) return "unreachable";
-		const decoder = new TextDecoder("utf-8", { fatal: true });
-		let bytes = 0;
-		let body = "";
-		for (;;) {
-			const { value, done } = await reader.read();
-			if (done) break;
-			bytes += value.byteLength;
-			if (bytes > maxProbeBytes) return "unreachable";
-			body += decoder.decode(value, { stream: true });
-		}
-		const error = record(record(JSON.parse(body + decoder.decode()))?.error);
-		if (error?.code === "insufficient_quota") return "quota-exhausted";
-		if (error?.code === "rate_limit_exceeded") return "rate-limited";
-		return "unreachable";
-	} finally {
-		void reader?.cancel().catch(() => undefined);
-	}
-}
-
 export function createGuardedOpenAiRealtime(
 	socketConstructor: () => SocketConstructor,
 	fetchModel: typeof fetch,
@@ -110,17 +72,9 @@ export function createGuardedOpenAiRealtime(
 			return { kind: permit.signal.aborted ? "cancelled" : "refused-request" };
 		}
 		if (permit.signal.aborted) return { kind: "cancelled" };
-		let credential: ProviderKey | undefined;
-		try {
-			credential = readKey();
-		} catch {
-			return { kind: "missing-key" };
-		}
-		if (!credential) return { kind: "missing-key" };
-		const headers = {
-			Authorization: `Bearer ${credential.reveal()}`,
-			"X-Client-Request-Id": permit.callId,
-		};
+		const authorization = openAiRequestHeaders(readKey, permit.callId);
+		if (!authorization) return { kind: "missing-key" };
+		const headers: Record<string, string> = authorization;
 		const setup = new AbortController();
 		const expected = realtimeSettings(request);
 		const Socket = socketConstructor();
@@ -175,7 +129,8 @@ export function createGuardedOpenAiRealtime(
 					stop("unreachable");
 				} else if (!probing) {
 					probing = true;
-					void probeFailure(fetchModel, headers, setup.signal).then(stop, () =>
+					void probeOpenAiModel(fetchModel, openAiRealtimeModel, headers, setup.signal).then(
+						(kind) => stop(kind === "available" ? "unreachable" : kind), () =>
 						stop("unreachable"),
 					);
 				}
@@ -277,8 +232,5 @@ export function createGuardedOpenAiRealtime(
 export const openAiRealtimeTransport = createGuardedOpenAiRealtime(
 	() => NodeRealtimeSocket,
 	(...args) => fetch(...args),
-	() => {
-		const value = process.env.OPENAI_API_KEY;
-		return value ? new ProviderKey(value) : undefined;
-	},
+	readOpenAiKey,
 );

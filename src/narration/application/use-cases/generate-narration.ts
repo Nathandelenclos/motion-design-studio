@@ -1,4 +1,4 @@
-import type { Permit, ProviderFailureKind } from "../../../providers/index.js";
+import { type Permit, type ProviderFailureKind, trackPermitConsumption } from "../../../providers/index.js";
 import {
 	type CheckScriptUseCase,
 	type Scene,
@@ -404,24 +404,15 @@ export class GenerateNarrationUseCase {
 		targets: readonly { ref: NarrationScene; revision: string | null }[],
 		completed: Map<string, NarrationClip>,
 	) {
-		let consumed = false;
+		const tracked = trackPermitConsumption(permit);
 		let result: Synthesis;
 		try {
-			result = await synth.synthesize(
-				request,
-				Object.freeze({
-					...permit,
-					async consume() {
-						await permit.consume();
-						consumed = true;
-					},
-				}),
-			);
+			result = await synth.synthesize(request, tracked.permit);
 		} catch {
-			result = { kind: consumed ? "uncertain" : "refused-request" };
+			result = { kind: tracked.consumed ? "uncertain" : "refused-request" };
 		}
 
-		if (!consumed) {
+		if (!tracked.consumed) {
 			await spending.release.execute(permit.callId);
 			throw providerError(
 				result.kind === "succeeded" ? "refused-request" : result.kind,

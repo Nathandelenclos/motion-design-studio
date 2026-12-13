@@ -1,6 +1,6 @@
 export { generationKey } from "./application/generation-key.js";
 export type { SendSoundEffectRequest, SendTimedSpeechRequest } from "./application/elevenlabs-transport.js";
-export type { Permit } from "./application/permit.js";
+export { type Permit, trackPermitConsumption } from "./application/permit.js";
 export type {
 	ProviderFailure,
 	ProviderFailureKind,
@@ -14,3 +14,8 @@ export {
 	type OpenAiRealtimeTransport,
 	type RealtimeEvent,
 } from "./application/openai-realtime.js";
+export {
+	maxOpenAiTranscriptionBytes,
+	openAiTranscriptionModel,
+	type OpenAiTranscriptionTransport,
+} from "./application/openai-transcription.js";

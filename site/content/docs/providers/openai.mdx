@@ -8,3 +8,15 @@ The `voice` command reads `OPENAI_API_KEY` for OpenAI Realtime narration. Keep t
 From the sample project in [Getting started](../../getting-started/), use `node ../dist/main.mjs voice <video-slug> --estimate-only` to quote missing or stale clips without generating audio. Before generating clips, set `budget.usdMicros` in `motion.json` and approve the spend in the terminal. Unattended generation requires a spending grant. Replacing an existing clip requires terminal confirmation.
 
 OpenAI Realtime bills by token usage at rates that depend on the model and modality. Narration uses text input and audio output. See [OpenAI API pricing](https://developers.openai.com/api/docs/pricing) for current rates.
+
+## Word alignment
+
+Use `voice-align` with local Whisper as the default after running
+`voice-align-install`. To use OpenAI, add `--openai`, quote with
+`--estimate-only`, and pass an approved `--max-cost` for the paid run.
+OpenAI retires `whisper-1` on February 26, 2027.
+[OpenAI retirement dates](https://developers.openai.com/api/docs/deprecations)
+
+Commit the resulting `audio/word-alignments/` receipts with the narration
+WAVs. If a previously billed receipt is missing, restore it from Git or
+add `--rebill` to an OpenAI invocation and confirm the new charge in a terminal.

@@ -15,3 +15,5 @@ export {
 	spendingGrantCommand,
 	spendingLogCommand,
 } from "./interface/commands.js";
+
+export { BilledGenerationError } from "./domain/paid-call.js";

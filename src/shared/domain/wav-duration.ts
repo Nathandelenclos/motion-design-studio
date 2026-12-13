@@ -1,4 +1,4 @@
-export function wavDurationSeconds(audio: Uint8Array): number {
+export function readPcmWave(audio: Uint8Array) {
 	const view = new DataView(audio.buffer, audio.byteOffset, audio.byteLength);
 	const invalid = () => new Error("Invalid PCM WAV.");
 	if (
@@ -12,6 +12,9 @@ export function wavDurationSeconds(audio: Uint8Array): number {
 	let sampleRate = 0;
 	let bytesPerFrame = 0;
 	let dataSize = 0;
+	let dataOffset = 0;
+	let channels = 0;
+	let bits = 0;
 	let offset = 12;
 	while (offset + 8 <= view.byteLength) {
 		const kind = view.getUint32(offset);
@@ -23,11 +26,11 @@ export function wavDurationSeconds(audio: Uint8Array): number {
 		if (kind === 0x666d7420) {
 			if (sampleRate || size < 16 || view.getUint16(start, true) !== 1)
 				throw invalid();
-			const channels = view.getUint16(start + 2, true);
+			channels = view.getUint16(start + 2, true);
 			sampleRate = view.getUint32(start + 4, true);
 			const byteRate = view.getUint32(start + 8, true);
 			bytesPerFrame = view.getUint16(start + 12, true);
-			const bits = view.getUint16(start + 14, true);
+			bits = view.getUint16(start + 14, true);
 			if (
 				!sampleRate ||
 				!channels ||
@@ -41,6 +44,7 @@ export function wavDurationSeconds(audio: Uint8Array): number {
 		if (kind === 0x64617461) {
 			if (dataSize || !size) throw invalid();
 			dataSize = size;
+			dataOffset = start;
 		}
 	}
 	if (
@@ -50,5 +54,12 @@ export function wavDurationSeconds(audio: Uint8Array): number {
 		dataSize % bytesPerFrame
 	)
 		throw invalid();
-	return dataSize / bytesPerFrame / sampleRate;
+	return { sampleRate, frames: dataSize / bytesPerFrame, channels, bits, view: new DataView(
+		audio.buffer, audio.byteOffset + dataOffset, dataSize,
+	) };
+}
+
+export function wavDurationSeconds(audio: Uint8Array): number {
+	const { frames, sampleRate } = readPcmWave(audio);
+	return frames / sampleRate;
 }

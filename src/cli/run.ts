@@ -13,6 +13,7 @@ type Output = Pick<Console, "log" | "error">;
 type Invocation = Readonly<{
   project?: string;
   configuration?: string;
+  signal?: AbortSignal;
   stdin?: AsyncIterable<Buffer>;
   terminal?: Readonly<{
     stdinIsTTY?: boolean;
@@ -38,6 +39,8 @@ type HandlerInput = {
     duration?: string;
     take?: string;
     elevenlabsVoice?: string;
+    openai: boolean;
+    rebill: boolean;
     sceneId?: string;
     simulation?: string;
     expectedRevision?: string;
@@ -80,6 +83,7 @@ function spendingScope(invocation: Invocation) {
   return {
     project: invocation.project ?? process.cwd(),
     configuration: invocation.configuration,
+    signal: invocation.signal,
     confirm: confirmInTerminal(invocation),
   };
 }
@@ -320,6 +324,35 @@ const handlers = {
       return [estimate, ...(result.result?.clips.map((clip) => clip.path) ?? [])].join("\n");
     },
   },
+  "voice-align": {
+    invalidInputExitCode: 2,
+    invalidArgumentsMessage: "Invalid voice-align arguments. See voice-align --help.",
+    async run({ input, extra, options, invocation, output, json, values }: HandlerInput) {
+      if (extra.length || new Set(options).size !== options.length ||
+          (values.maxCost !== undefined && !/^[0-9]+$/.test(values.maxCost))) {
+        throw new CommandError("invalid-input", this.invalidArgumentsMessage);
+      }
+      const result = await commands["voice-align"].run({
+        ...input, sceneId: values.sceneId, openai: values.openai, rebill: values.rebill, estimateOnly: values.estimateOnly,
+        maxCost: values.maxCost === undefined ? undefined : Number(values.maxCost),
+      }, spendingScope(invocation));
+      if (json) return JSON.stringify(result);
+      for (const clip of result.result?.clips ?? []) {
+        if (clip.usedFallback) output.error(`Warning: low alignment confidence for ${clip.path}. Word timings are evenly spaced.`);
+      }
+      return [`Estimated cost: ${dollars(result.estimate)}`, ...(result.result?.clips.map(({ path }) => path) ?? [])].join("\n");
+    },
+  },
+  "voice-align-install": {
+    invalidInputExitCode: 2,
+    invalidArgumentsMessage: "Invalid voice-align-install arguments. See voice-align-install --help.",
+    async run({ target, extra, options, invocation }: HandlerInput) {
+      if (target !== undefined || extra.length || options.length)
+        throw new CommandError("invalid-input", this.invalidArgumentsMessage);
+      await commands["voice-align-install"].run({}, invocation);
+      return "Whisper is ready for offline narration alignment.";
+    },
+  },
   "sfx-generate": {
     invalidInputExitCode: 2,
     invalidArgumentsMessage: "Invalid sound effect arguments. See sfx-generate --help.",
@@ -551,6 +584,8 @@ export async function runCli(
         maxCost: typeof values["max-cost"] === "string" ? values["max-cost"] : undefined,
         duration: typeof values.duration === "string" ? values.duration : undefined,
         take: typeof values.take === "string" ? values.take : undefined,
+        openai: values.openai === true,
+        rebill: values.rebill === true,
         elevenlabsVoice: typeof values["elevenlabs-voice"] === "string" ? values["elevenlabs-voice"] : undefined,
         frame: typeof values.frame === "string" ? values.frame : undefined,
         track: typeof values.track === "string" ? values.track : undefined,

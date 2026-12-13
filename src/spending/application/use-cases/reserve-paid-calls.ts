@@ -5,11 +5,11 @@ import {
 	authorizeReservation,
 } from "../../domain/budget.js";
 import {
+	BilledGenerationError,
 	type PaidCall,
 	isBilledGeneration,
 	readClaim,
 	readPaidCall,
-	SpendingError,
 } from "../../domain/paid-call.js";
 import {
 	authorizeGrant,
@@ -39,7 +39,7 @@ export class ReservePaidCallsUseCase {
 			if (requireUnspentGeneration && requests.some((request) =>
 				ledger.some((entry) => isBilledGeneration(entry, request.generationKey)),
 			)) {
-				throw new SpendingError("conflict", "This generation has already been billed. Check the cached output or costs.");
+				throw new BilledGenerationError();
 			}
 			const open = this.#claims.releaseRecorded(ledger);
 			const { estimate, remaining } = authorizeReservation(

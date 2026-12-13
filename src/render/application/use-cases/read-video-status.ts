@@ -1,4 +1,4 @@
-import { hasNarration, type NarrationClips, narrationFreshness } from "../../../narration/index.js";
+import { hasNarration, type NarrationClips, type NarrationAudio, narrationFreshness } from "../../../narration/index.js";
 import { pipelineStep, videoFileSchema } from "../../../project/index.js";
 import type { ReviewComments } from "../../../review/index.js";
 import { type CheckScriptUseCase, ScriptError } from "../../../script/index.js";
@@ -18,8 +18,8 @@ export class ReadVideoStatusUseCase {
   constructor(
     private readonly files: Pick<VideoFiles, "list">,
     private readonly readScript: CheckScriptUseCase["execute"],
-    private readonly readNarration: (project: string, scene: Parameters<NarrationClips["read"]>[0]) =>
-      ReturnType<NarrationClips["read"]>,
+    private readonly readNarration: (project: string, scene: Parameters<NarrationClips["read"]>[0], narration: string) =>
+      ReturnType<NarrationClips["read"]> & { playback?: NarrationAudio },
     private readonly prepare: PrepareVideoCompositionsUseCase["execute"],
     private readonly artifacts: Pick<RenderArtifacts, "find" | "hasFile">,
     private readonly comments: Pick<ReviewComments, "list">,
@@ -60,22 +60,34 @@ export class ReadVideoStatusUseCase {
             sceneFile ? "The scene source exists. Preview it to review the animation." : "The scene source is missing.",
             ["studio"], id),
         );
-        let artifact: ReturnType<NarrationClips["read"]> | undefined;
+        let artifact: ReturnType<ReadVideoStatusUseCase["readNarration"]> | undefined;
         if (hasNarration(narration)) {
           try {
-            artifact = this.readNarration(projectDirectory, { videoSlug, sceneId: id });
+            artifact = this.readNarration(projectDirectory, { videoSlug, sceneId: id }, narration);
           } catch {
             // An unreadable clip cannot establish that narration is current.
           }
         }
-        const status = narrationFreshness(narration, artifact);
-        const next = authoringSlug && status.voice.state !== "fresh"
-          ? ["voice", videoSlug, ...(id.startsWith("-") ? [`--scene=${id}`] : ["--scene", id]), "--estimate-only"]
-          : null;
+        const status = narrationFreshness(narration, artifact?.playback
+          ? { ...artifact, clip: artifact.playback }
+          : artifact);
+        const alignmentCommand = authoringSlug ? ["voice-align", videoSlug, `--scene=${id}`, "--estimate-only"] : null;
+        const next = artifact?.playback?.alignmentStale
+          ? alignmentCommand
+          : authoringSlug && status.voice.state !== "fresh"
+            ? ["voice", videoSlug, ...(id.startsWith("-") ? [`--scene=${id}`] : ["--scene", id]), "--estimate-only"]
+            : null;
         const voiceId = artifact?.clip?.provider === "elevenlabs" ? artifact.clip.request.voiceId : undefined;
         if (next && voiceId && /^[a-zA-Z0-9]{20}$/.test(voiceId)) next.push("--elevenlabs-voice", voiceId);
         for (const step of ["voice", "captions", "timing"] as const) {
-          steps.push(pipelineStep(step, status[step].state, status[step].reason, next, id));
+          const usedFallback = step === "captions" && artifact?.playback?.usedFallback;
+          const missingAlignment = step === "captions" && status.voice.state === "fresh" &&
+            artifact?.playback && !artifact.playback.wordTimings.length && !usedFallback;
+          const alignment = missingAlignment ? alignmentCommand : null;
+          let reason: string = status[step].reason;
+          if (usedFallback) reason = "The transcript could not be matched reliably. Captions use estimated timings.";
+          if (missingAlignment) reason = "The current audio has no verified alignment. Captions use estimated timings.";
+          steps.push(pipelineStep(step, missingAlignment ? "stale" : status[step].state, reason, alignment ?? next, id));
         }
       }
     } else {

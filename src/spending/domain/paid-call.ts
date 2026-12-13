@@ -15,6 +15,7 @@ const ports = [
 ] as const;
 export const commands = [
 	"voice",
+	"voice-align",
 	"music-generate",
 	"sfx-generate",
 	"assistant",
@@ -110,6 +111,12 @@ export class SpendingError extends Error {
 		this.code = code;
 		this.estimate = estimate;
 		this.remaining = remaining;
+	}
+}
+
+export class BilledGenerationError extends SpendingError {
+	constructor() {
+		super("conflict", "This generation has already been billed. Check the cached output or costs.");
 	}
 }
 

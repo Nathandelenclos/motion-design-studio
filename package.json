@@ -30,6 +30,8 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "@remotion/bundler": "4.0.549",
+    "@remotion/captions": "4.0.549",
+    "@remotion/install-whisper-cpp": "4.0.549",
     "@remotion/renderer": "4.0.549"
   },
   "devDependencies": {

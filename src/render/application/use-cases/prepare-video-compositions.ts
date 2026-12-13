@@ -8,7 +8,7 @@ import {
   captionsForScene,
   estimateWordTimings,
   hasNarration,
-  type NarrationClip,
+  type NarrationAudio,
   recordedWordTimings,
   type WordTiming,
 } from "../../../narration/index.js";
@@ -88,7 +88,7 @@ export class PrepareVideoCompositionsUseCase {
       videoSlug: string,
       sceneId: string,
       narration: string,
-    ) => Pick<NarrationClip, "path" | "durationSeconds" | "wordTimings"> | undefined,
+    ) => Pick<NarrationAudio, "path" | "durationSeconds" | "wordTimings" | "usedFallback" | "alignmentStale"> | undefined,
     private readonly analyzeTrack?: (projectRoot: string, track: MusicTrack) => Promise<BeatTiming | undefined>,
   ) {}
 
@@ -179,7 +179,10 @@ export class PrepareVideoCompositionsUseCase {
         let wordTimings = recordedWordTimings(clip?.wordTimings);
         if (!wordTimings) {
           wordTimings = estimateWordTimings(scene.narration, Math.min(seconds, length / fps));
-          warnings.push(`Scene "${scene.id}" has no narration word timestamps. Evenly spaced timings use ${clip ? "the clip duration" : "the script target"}.`);
+          const reason = clip?.alignmentStale
+            ? "has word timings for an earlier script"
+            : clip?.usedFallback ? "has low-confidence narration alignment" : "has no narration word timestamps";
+          warnings.push(`Scene "${scene.id}" ${reason}. Evenly spaced timings use ${clip ? "the clip duration" : "the script target"}.`);
         }
         captions.push(...captionsForScene(scene.narration, wordTimings, {
           startSeconds: from / fps,
