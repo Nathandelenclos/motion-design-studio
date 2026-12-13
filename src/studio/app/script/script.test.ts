@@ -1,11 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { studioClient } from "../client.js";
 import { ScriptPanel } from "./index.js";
-import { type Scene, useScript } from "./use-script.js";
-
-vi.mock("./use-script.js", () => ({ useScript: vi.fn() }));
+import type { Scene } from "./use-script.js";
 
 const scene: Scene = {
   id: "intro",
@@ -22,18 +19,15 @@ describe("Script scene disclosures", () => {
     ["changed on disk", [{ ...scene, intent: "External edit" }], "This scene changed on disk", true],
     ["unchanged", [scene], "This scene changed on disk", false],
   ] as const)("shows a draft when its scene is %s", (_, scenes, alert, open) => {
-    vi.mocked(useScript).mockReturnValue({
-      snapshot: { revision: "saved", scenes: [...scenes] },
-      error: "",
-      refresh: vi.fn(),
-      write: vi.fn(),
-    });
-
     const markup = renderToStaticMarkup(createElement(ScriptPanel, {
       active: true,
-      client: studioClient("fixture"),
+      script: {
+        snapshot: { revision: "saved", scenes: [...scenes] },
+        error: "",
+        refresh: vi.fn(),
+        write: vi.fn(),
+      },
       videoSlug: "example",
-      revision: 1,
       drafts: new Map([[scene.id, { scene, narration: "My draft" }]]),
       changeDraft: vi.fn(),
     }));

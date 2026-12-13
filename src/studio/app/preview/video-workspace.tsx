@@ -6,6 +6,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -21,7 +22,7 @@ import type { Preview, Project, StudioClient, Video } from "../client.js";
 import { CommentsPanel, useCommentHistory } from "../comments/index.js";
 import { StudioErrorBoundary } from "../error-boundary.js";
 import { VideoErrors } from "../project-home/index.js";
-import { type ChangeDraft, ScriptPanel, type ScriptDrafts } from "../script/index.js";
+import { type ChangeDraft, ScriptPanel, type ScriptDrafts, useScript } from "../script/index.js";
 import { Timeline } from "../timeline/index.js";
 import { Inspector, type InspectorHandle } from "./inspector.js";
 import { clampFrame, formatTimecode, frameAtTime, shortcutAction } from "./transport.js";
@@ -182,6 +183,10 @@ function PreviewArea({
   const generation = useRef(0);
   const videoId = video.id;
   const history = useCommentHistory(client, videoId, revision + commentsRevision);
+  const script = useScript(client, videoId, revision, changeDraft);
+  const staleSceneIds = useMemo(() => new Set(
+    script.snapshot?.scenes.filter(({ stale }) => stale).map(({ id }) => id),
+  ), [script.snapshot]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: File revisions and Retry reload the preview.
   useEffect(() => {
@@ -440,6 +445,7 @@ function PreviewArea({
           status={failed ? "Timeline data may be out of date." : loading ? "Updating timeline…" : undefined}
           waveforms={waveforms && waveforms.generation === loaded.generation ? waveforms.peaks : noWaveforms}
           musicDucking={status?.musicDucking ?? 0}
+          staleSceneIds={staleSceneIds}
         />
       ) : (
         <section className="timeline" aria-labelledby="timeline-title">
@@ -457,9 +463,8 @@ function PreviewArea({
             return (
               <StudioErrorBoundary fallback={<p role="alert">Could not display the script panel.</p>}>
                 <ScriptPanel
-                  client={client}
+                  script={script}
                   videoSlug={video.id}
-                  revision={revision}
                   currentScene={currentScene}
                   drafts={drafts}
                   changeDraft={changeDraft}

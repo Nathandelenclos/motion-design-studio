@@ -153,6 +153,15 @@
   box-shadow: inset 0 0 0 1px var(--color-divider);
 }
 
+.timeline-audio[data-stale="true"] {
+  border: 1px dashed var(--timeline-accent);
+  box-shadow: none;
+}
+
+.timeline-audio strong {
+  font-weight: var(--weight-strong);
+}
+
 .timeline-clip-label,
 .timeline-empty {
   display: block;

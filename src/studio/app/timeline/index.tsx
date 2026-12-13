@@ -72,17 +72,25 @@ const AudioTrack = memo(function AudioTrack({
   waveforms,
   duration,
   musicDucking,
+  staleSceneIds,
+  scenes,
 }: {
   track: AudioTrackItem["track"];
   audio: Preview["audio"];
   waveforms: Waveforms;
   duration: number;
   musicDucking: number;
+  staleSceneIds?: ReadonlySet<string>;
+  scenes?: Preview["scenes"];
 }) {
-  const items = audio
+  const placements = audio
     .map((item, index) => ({ ...item, index }))
-    .filter((item) => item.track === track)
-    .sort((left, right) => left.from - right.from);
+    .filter((item) => item.track === track);
+  const placedScenes = new Set(placements.map(({ label }) => label));
+  const staleIntervals = scenes
+    ?.filter(({ id, duration }) => duration > 0 && staleSceneIds?.has(id) && !placedScenes.has(id))
+    .map(({ id, from, duration }) => ({ label: id, from, duration, index: undefined })) ?? [];
+  const items = [...placements, ...staleIntervals].sort((left, right) => left.from - right.from);
   const laneEnds: number[] = [];
   return (
     <TimelineLane lane={track}>
@@ -94,12 +102,15 @@ const AudioTrack = memo(function AudioTrack({
         )}
         {items.map((item) => {
           const row = placeInRow(laneEnds, item.from, item.from + item.duration);
-          const peaks = waveforms[item.index];
-          const label = `${item.label}, ${frameRange(item.from, item.duration)}`;
+          const { index } = item;
+          const stale = staleSceneIds?.has(item.label);
+          const peaks = !stale && index !== undefined ? waveforms[index] : undefined;
+          const label = `${item.label}, ${frameRange(item.from, item.duration)}${stale ? ", Stale" : ""}`;
           return (
             <figure
-              key={item.index}
+              key={index ?? item.label}
               className="timeline-clip timeline-audio"
+              data-stale={stale || undefined}
               aria-label={label}
               style={{
                 insetInlineStart: framePosition(item.from, duration),
@@ -110,6 +121,7 @@ const AudioTrack = memo(function AudioTrack({
               <figcaption className="timeline-clip-label" title={label}>
                 <span className="timeline-clip-label">{item.label}</span>
                 <span className="timeline-clip-label">{frameRange(item.from, item.duration)}</span>
+                {stale && <strong>Stale</strong>}
               </figcaption>
               {peaks ? (
                 <svg
@@ -134,12 +146,12 @@ const AudioTrack = memo(function AudioTrack({
                       .join(" L")} Z`}
                   />
                 </svg>
-              ) : (
+              ) : !stale && (
                 <span className="timeline-clip-label muted" role="status">
                   {peaks === null ? "Waveform unavailable" : "Loading waveform…"}
                 </span>
               )}
-              {item.track === "music" &&
+              {index !== undefined && item.track === "music" &&
                 musicDucking > 0 &&
                 item.ducking.map(({ start, end }) => (
                   <span
@@ -172,6 +184,7 @@ export function Timeline({
   status,
   waveforms,
   musicDucking,
+  staleSceneIds,
 }: {
   preview: Preview;
   frame: number;
@@ -183,6 +196,7 @@ export function Timeline({
   status?: string;
   waveforms: Waveforms;
   musicDucking: number;
+  staleSceneIds?: ReadonlySet<string>;
 }) {
   const [follow, setFollow] = useState(true);
   const scroll = useRef<HTMLElement>(null);
@@ -343,6 +357,8 @@ export function Timeline({
             duration={duration}
             waveforms={waveforms}
             musicDucking={0}
+            staleSceneIds={staleSceneIds}
+            scenes={preview.scenes}
           />
           <AudioTrack
             track="music"

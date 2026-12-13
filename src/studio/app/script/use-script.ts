@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EditScene, ScriptSnapshot, StudioClient } from "../client.js";
 
 export type Scene = ScriptSnapshot["scenes"][number];
@@ -27,7 +27,7 @@ export function useScript(
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const reading = useRef<AbortController>(null);
-  const refresh = () => setAttempt((value) => value + 1);
+  const refresh = useCallback(() => setAttempt((value) => value + 1), []);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: File revisions and manual refresh reload the script.
   useEffect(() => {
@@ -48,7 +48,7 @@ export function useScript(
     return () => controller.abort();
   }, [client, videoSlug, revision, attempt]);
 
-  const write = async (input: EditScene, draft: Draft, approval?: string) => {
+  const write = useCallback(async (input: EditScene, draft: Draft, approval?: string) => {
     const { revision: nextRevision } = await client.command(
       "script-write",
       input,
@@ -70,7 +70,7 @@ export function useScript(
     );
     changeDraft(videoSlug, input.sceneId, undefined, draft);
     refresh();
-  };
+  }, [client, videoSlug, changeDraft, refresh]);
 
-  return { snapshot, error, refresh, write };
+  return useMemo(() => ({ snapshot, error, refresh, write }), [snapshot, error, refresh, write]);
 }

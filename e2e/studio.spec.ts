@@ -1850,7 +1850,17 @@ test("undoes a script edit and preserves an already stale narration clip", async
   });
   try {
     const original = await readFile(project.script, "utf8");
+    const scriptReads: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/api/commands/studio-script")) scriptReads.push(request.url());
+    });
     await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    const narrationLane = page.getByRole("region", { name: "Timeline", exact: true }).getByRole("group", { name: "Narration" });
+    const staleIntro = narrationLane.getByRole("figure", { name: /^intro, Frames .* Stale$/ });
+    const staleOutro = narrationLane.getByRole("figure", { name: /^product-shot, Frames .* Stale$/ });
+    const introWaveform = narrationLane.getByRole("img", { name: "Waveform for intro", exact: true });
+    await expect(staleOutro).toBeVisible();
+    await expect(introWaveform).toBeVisible();
     await page.getByRole("tab", { name: "Script" }).click();
     const scene = page.getByRole("region", { name: "Script", exact: true }).getByRole("listitem").filter({
       has: page.getByRole("heading", { name: "intro", level: 3, exact: true }),
@@ -1863,11 +1873,18 @@ test("undoes a script edit and preserves an already stale narration clip", async
     const staleEnding = ending.getByText("Narration clip: Stale");
     await expect(badge).toHaveCount(0);
     await expect(staleEnding).toBeVisible();
+    expect(scriptReads).toHaveLength(1);
     await narration.fill("Revised");
+    await expect(staleIntro).toHaveCount(0);
+    await expect(introWaveform).toBeVisible();
     await scene.getByRole("button", { name: "Save scene" }).click();
     await page.getByRole("dialog", { name: "Replace script" })
       .getByRole("button", { name: "Replace script" }).click();
     await expect(badge).toBeVisible();
+    await expect(staleIntro).toBeVisible();
+    await expect(staleIntro.getByText("Frames 0–89", { exact: true })).toBeVisible();
+    await expect(introWaveform).toHaveCount(0);
+    await expect(staleOutro).toBeVisible();
 
     await scene.getByRole("button", { name: "Undo last edit" }).click();
     await page.getByRole("dialog", { name: "Undo last edit" })
@@ -1875,7 +1892,15 @@ test("undoes a script edit and preserves an already stale narration clip", async
     await expect(narration).toHaveValue("Original");
     await expect(badge).toHaveCount(0);
     await expect(staleEnding).toBeVisible();
+    await expect(staleIntro).toHaveCount(0);
+    await expect(introWaveform).toBeVisible();
+    await expect(staleOutro).toBeVisible();
     expect(await readFile(project.script, "utf8")).toBe(original);
+    await page.getByRole("tab", { name: "Details" }).click();
+    const external = JSON.parse(original);
+    external.scenes[0].narration = "Edited outside Studio";
+    await writeFile(project.script, JSON.stringify(external));
+    await expect(staleIntro).toBeVisible();
   } finally {
     await project.close();
   }
