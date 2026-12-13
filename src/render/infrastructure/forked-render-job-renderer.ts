@@ -1,6 +1,6 @@
-import { fork } from "node:child_process";
+import { execFile, fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { isProjectSlug } from "../../shared/index.js";
@@ -10,18 +10,27 @@ import { encodeRenderWorkerRequest, readRenderWorkerMessage, type RenderWorkerRe
 
 type RenderInput = Parameters<RenderJobRenderer["render"]>[0];
 type Publish = (input: { projectDirectory: string; target: string; stagedFile: string }) => Promise<string>;
+type GroupPlatform = "darwin" | "linux";
 const stopGraceMs = 5_000;
 const poll = () => new Promise<void>((resolve) => setTimeout(resolve, 50));
 
-/** The entry is fixed by the caller composing the adapter. It must keep descendants in the worker group. */
+/**
+ * The fixed entry must keep descendants in the worker group. The Remotion entry PR must track
+ * Chromium's separate group through cleanup before this adapter is enabled in Studio.
+ */
 export class ForkedRenderJobRenderer implements RenderJobRenderer {
-	constructor(private readonly entry: URL, private readonly publish: Publish) {}
+	private constructor(
+		private readonly system: GroupPlatform,
+		private readonly entry: URL,
+		private readonly publish: Publish,
+	) {}
+
+	static create(entry: URL, publish: Publish): ForkedRenderJobRenderer | undefined {
+		const system = platform();
+		if (system === "darwin" || system === "linux") return new ForkedRenderJobRenderer(system, entry, publish);
+	}
 
 	async render({ projectDirectory, target, signal, reportProgress, beginPublication }: RenderInput): Promise<string> {
-		const system = platform();
-		if (system !== "darwin" && system !== "linux") {
-			throw new RenderJobError("Render worker process groups are unavailable on this platform.");
-		}
 		signal.throwIfAborted();
 		const [videos, videoSlug, out, file, extra] = target.split("/", 5);
 		const format = file?.endsWith(".gif") ? "gif" : "mp4";
@@ -35,7 +44,7 @@ export class ForkedRenderJobRenderer implements RenderJobRenderer {
 		const work = await mkdtemp(join(await realpath(tmpdir()), "mds-render-job-"));
 		try {
 			signal.throwIfAborted();
-			await runWorker(this.entry, work, request, job, signal, reportProgress);
+			await runWorker(this.system, this.entry, work, request, job, signal, reportProgress);
 			const stagedFile = join(work, `render.${format}`);
 			const staged = await lstat(stagedFile);
 			if (!staged.isFile() || staged.size === 0 || staged.nlink !== 1 || await realpath(stagedFile) !== stagedFile) {
@@ -54,6 +63,7 @@ export class ForkedRenderJobRenderer implements RenderJobRenderer {
 }
 
 async function runWorker(
+	system: GroupPlatform,
 	entry: URL,
 	work: string,
 	request: string,
@@ -63,9 +73,15 @@ async function runWorker(
 ) {
 	const child = fork(entry, [], {
 		execPath: process.execPath, execArgv: [], detached: true, cwd: work,
-		env: { PATH: "/usr/bin:/bin", LANG: "C", TMPDIR: work, TMP: work, TEMP: work },
+		// The allowlist also clears all other inherited Node settings, including NODE_PATH.
+		env: {
+			PATH: "/usr/bin:/bin", LANG: "C", TMPDIR: work, TMP: work, TEMP: work,
+			NODE_OPTIONS: undefined, NODE_V8_COVERAGE: undefined,
+		},
 		stdio: ["ignore", "ignore", "ignore", "ipc"],
 	});
+	const pid = child.pid;
+	const identity = pid !== undefined && pid > 1 ? readGroupIdentity(system, pid) : Promise.resolve(undefined);
 	const signals = new Set<NodeJS.Signals>();
 	let stopping: Promise<void> | undefined;
 	let result: RenderWorkerResult | undefined;
@@ -73,10 +89,16 @@ async function runWorker(
 	let exited = false;
 	let canceledBySignal = false;
 	const stop = () => {
-		const pid = child.pid;
-		if (pid !== undefined) stopping ??= stopGroup(pid, (sent) => {
-			if (!exited && signal.aborted) signals.add(sent);
-		});
+		if (pid === undefined || pid <= 1) return;
+		stopping ??= stopGroup(
+			pid,
+			async () => {
+				const original = await identity;
+				return original !== undefined && !exited && await readGroupIdentity(system, pid) === original;
+			},
+			() => exited,
+			(sent) => { if (!exited && signal.aborted) signals.add(sent); },
+		);
 	};
 	const fail = () => {
 		failed = true;
@@ -89,7 +111,10 @@ async function runWorker(
 		if (message.kind === "progress") {
 			if (!result && !signal.aborted) reportProgress(message.progress);
 		} else if (result) fail();
-		else result = message;
+		else {
+			result = message;
+			if (message.kind === "failure") stop();
+		}
 	});
 	child.on("error", fail);
 	child.once("exit", (_code, exitSignal) => {
@@ -100,20 +125,52 @@ async function runWorker(
 	const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
 	signal.addEventListener("abort", stop, { once: true });
 	try {
-		try {
-			child.send(request, (error) => { if (error) fail(); });
-		} catch {
+		if (!await identity) {
 			fail();
+		} else if (!exited && !signal.aborted) {
+			try {
+				child.send(request, (error) => { if (error) fail(); });
+			} catch {
+				fail();
+			}
 		}
 		const code = await closed;
 		stop();
 		await stopping;
+		if (result?.kind === "failure") {
+			const message = result.code === "network-refused" ? "The render was refused by the network policy." : "The render failed.";
+			throw new RenderJobError(message, result.frame);
+		}
 		if (failed || !exited) throw new RenderJobError("The render worker failed.");
-		if (result?.kind === "failure") throw new RenderJobError("The render failed.", result.frame);
 		if (canceledBySignal || (code === 0 && result?.kind === "canceled")) signal.throwIfAborted();
 		if (code !== 0 || result?.kind !== "success") throw new RenderJobError("The render worker did not complete.");
 	} finally {
 		signal.removeEventListener("abort", stop);
+	}
+}
+
+async function readGroupIdentity(system: GroupPlatform, pid: number): Promise<string | undefined> {
+	try {
+		if (system === "linux") {
+			const stat = await readFile(`/proc/${pid}/stat`, "utf8");
+			// The comm field can contain both spaces and closing parentheses.
+			const commEnd = stat.lastIndexOf(") ");
+			const fields = stat.slice(commEnd + 2).trim().split(/\s+/);
+			const start = fields[19];
+			if (commEnd >= 0 && fields[1] === String(process.pid) && fields[2] === String(pid) && start && /^\d+$/.test(start)) {
+				return start;
+			}
+		} else {
+			const output = await new Promise<string>((resolve, reject) => {
+				execFile("/bin/ps", ["-p", String(pid), "-o", "ppid=", "-o", "pgid=", "-o", "lstart="], {
+					env: { LC_ALL: "C", TZ: "UTC" }, timeout: 1_000, maxBuffer: 1024, encoding: "utf8",
+				}, (error, stdout) => error ? reject(error) : resolve(stdout));
+			});
+			const [, parent, group, start] = /^(\d+)\s+(\d+)\s+([^\n]+)$/.exec(output.trim()) ?? [];
+			if (parent === String(process.pid) && group === String(pid)) return start;
+		}
+	} catch {
+		// A missing or unreadable leader cannot authorize a signal.
 	}
 }
 
@@ -126,33 +183,37 @@ function signalGroup(pid: number, signal: NodeJS.Signals | 0) {
 	}
 }
 
-async function stopGroup(pid: number, onSignal: (signal: NodeJS.Signals) => void) {
-	if (signalGroup(pid, 0) === "gone") return;
-	const send = (signal: NodeJS.Signals) => {
-		const state = signalGroup(pid, signal);
-		if (state === "present") onSignal(signal);
-		return state;
-	};
-	if (send("SIGTERM") === "gone") return;
-	let gone = false;
-	const escalation = setTimeout(() => { gone = send("SIGKILL") === "gone"; }, stopGraceMs);
-	try {
-		while (!gone && signalGroup(pid, 0) !== "gone") await poll();
-	} finally {
-		clearTimeout(escalation);
+async function stopGroup(
+	pid: number,
+	stillOwned: () => Promise<boolean>,
+	leaderExited: () => boolean,
+	onSignal: (signal: NodeJS.Signals) => void,
+) {
+	let escalateAt: number | undefined;
+	let killed = false;
+	while (signalGroup(pid, 0) !== "gone") {
+		const signal = escalateAt === undefined ? "SIGTERM" : performance.now() >= escalateAt ? "SIGKILL" : undefined;
+		// Once the leader is reaped, a positive probe can also belong to a reused PGID.
+		if (signal && !killed && !leaderExited() && await stillOwned() && !leaderExited()) {
+			const state = signalGroup(pid, signal);
+			if (state === "gone") return;
+			if (state === "present") {
+				onSignal(signal);
+				if (signal === "SIGTERM") escalateAt = performance.now() + stopGraceMs;
+				else killed = true;
+			}
+		}
+		await poll();
 	}
 }
 
 async function removeStaging(work: string) {
-	let failed = false;
 	for (;;) {
 		try {
 			await rm(work, { recursive: true, force: true });
-			break;
+			return;
 		} catch {
-			failed = true;
 			await poll();
 		}
 	}
-	if (failed) throw new RenderJobError("Could not clean up the staged render.");
 }

@@ -2,10 +2,12 @@ import type { RenderJobProgress } from "../domain/render-job.js";
 
 const phases = ["preparation", "bundling", "browser-download", "rendering", "encoding"] as const;
 const maxMessageBytes = 8192;
+const progressIntervalMs = 100;
 type Progress = RenderJobProgress & { phase: (typeof phases)[number] };
 export type RenderWorkerResult =
 	| { kind: "success" | "canceled" }
 	| { kind: "failure"; code: "render-failed" | "network-refused"; frame?: number };
+type WorkerMessage = RenderWorkerResult | { kind: "progress"; progress: Progress };
 
 export type RenderWorkerRequest = {
 	kind: "start";
@@ -16,16 +18,39 @@ export type RenderWorkerRequest = {
 };
 
 export function encodeRenderWorkerRequest(request: RenderWorkerRequest): string {
-	const message = JSON.stringify(request);
-	if (Buffer.byteLength(message) > maxMessageBytes) throw new Error("Render worker input is too large.");
+	return encode(request, "Render worker input is too large.");
+}
+
+export function createRenderWorkerSender(job: string, send: (raw: string) => void) {
+	let nextProgressAt = 0;
+	let finished = false;
+	return (message: WorkerMessage) => {
+		if (finished) return;
+		if (message.kind === "progress") {
+			const now = performance.now();
+			if (now < nextProgressAt) return;
+			const { phase, renderedFrames, totalFrames, percentage } = message.progress;
+			const raw = encode({ job, kind: message.kind, phase, renderedFrames, totalFrames, percentage }, "Render worker output is too large.");
+			nextProgressAt = now + progressIntervalMs;
+			send(raw);
+		} else {
+			const payload = message.kind === "failure"
+				? { job, kind: message.kind, code: message.code, frame: message.frame }
+				: { job, kind: message.kind };
+			const raw = encode(payload, "Render worker output is too large.");
+			finished = true;
+			send(raw);
+		}
+	};
+}
+
+function encode(payload: object, sizeError: string): string {
+	const message = JSON.stringify(payload);
+	if (Buffer.byteLength(message) > maxMessageBytes) throw new Error(sizeError);
 	return message;
 }
 
-export function readRenderWorkerMessage(raw: unknown, job: string):
-	| RenderWorkerResult
-	| { kind: "progress"; progress: Progress }
-	| "stale"
-	| "invalid" {
+export function readRenderWorkerMessage(raw: unknown, job: string): WorkerMessage | "stale" | "invalid" {
 	if (typeof raw !== "string" || raw.length > maxMessageBytes || Buffer.byteLength(raw) > maxMessageBytes) return "invalid";
 	let data: Record<string, unknown>;
 	try {

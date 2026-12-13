@@ -1,6 +1,6 @@
-import { fork, type ChildProcess } from "node:child_process";
+import { execFile, fork, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { lstat, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -17,8 +17,8 @@ const entry = new URL("file:///packaged-render-worker.mjs");
 const pid = 12345;
 const supported = process.platform === "darwin" || process.platform === "linux";
 
-function fakeRenderer() {
-	vi.mocked(platform).mockReturnValueOnce("darwin");
+function fakeRenderer(system: "darwin" | "linux" = "darwin") {
+	vi.mocked(platform).mockReturnValueOnce(system);
 	const started = Promise.withResolvers<{ cwd: string; job: string }>();
 	const controller = new AbortController();
 	const events = new EventEmitter();
@@ -29,6 +29,20 @@ function fakeRenderer() {
 	});
 	const child = Object.assign(events, { pid, send });
 	vi.mocked(fork).mockReturnValueOnce(child as unknown as ChildProcess);
+	let startTime = "1";
+	const replaceOwner = () => { startTime = "2"; };
+	if (system === "linux") {
+		vi.mocked(readFile).mockImplementation(async () =>
+			`${pid} (worker ) with spaces) S ${process.pid} ${pid} ${"0 ".repeat(16)}${startTime} 0`,
+		);
+	} else {
+		vi.mocked(execFile).mockImplementation((file, args, _options, callback) => {
+			expect(file).toBe("/bin/ps");
+			expect(args).toEqual(["-p", String(pid), "-o", "ppid=", "-o", "pgid=", "-o", "lstart="]);
+			callback?.(null, `${process.pid} ${pid} Sun Dec 13 12:00:0${startTime} 2026\n`, "");
+			return child as unknown as ChildProcess;
+		});
+	}
 	let groupAlive = true;
 	const signalGroup = vi.spyOn(process, "kill").mockImplementation((group) => {
 		expect(group).toBe(-pid);
@@ -41,30 +55,30 @@ function fakeRenderer() {
 		projectDirectory: tmpdir(), target, signal: controller.signal,
 		reportProgress: vi.fn(), beginPublication: vi.fn(() => !controller.signal.aborted),
 	};
-	const renderer = new ForkedRenderJobRenderer(entry, publish);
+	const renderer = ForkedRenderJobRenderer.create(entry, publish);
+	if (!renderer) throw new Error("The fake platform must support worker process groups.");
 	const exit = (code: number | null = 0, signal: NodeJS.Signals | null = null) => {
 		child.emit("exit", code, signal);
 		child.emit("close", code, signal);
 	};
 	const message = (data: object) => child.emit("message", JSON.stringify(data));
-	return { renderer, input, controller, child, started: started.promise, publish, message, exit, gone, signalGroup };
+	return { renderer, input, controller, child, started: started.promise, publish, message, exit, gone, signalGroup, replaceOwner };
 }
 
 describe("forked render job renderer", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
+		vi.unstubAllEnvs();
+		vi.mocked(execFile).mockReset();
 		vi.mocked(fork).mockReset();
+		vi.mocked(readFile).mockReset();
 		vi.mocked(platform).mockReset();
 		vi.useRealTimers();
 	});
 
-	it("does not fork when POSIX process groups are unavailable", async () => {
+	it("does not offer an adapter when POSIX process groups are unavailable", () => {
 		vi.mocked(platform).mockReturnValueOnce("win32");
-		const renderer = new ForkedRenderJobRenderer(entry, vi.fn());
-		await expect(renderer.render({
-			projectDirectory: tmpdir(), target, signal: new AbortController().signal,
-			reportProgress() {}, beginPublication: () => true,
-		})).rejects.toThrow("Render worker process groups are unavailable on this platform.");
+		expect(ForkedRenderJobRenderer.create(entry, vi.fn())).toBeUndefined();
 		expect(fork).not.toHaveBeenCalled();
 	});
 
@@ -81,7 +95,10 @@ describe("forked render job renderer", () => {
 		const { cwd, job } = await started;
 		expect(fork).toHaveBeenCalledWith(entry, [], {
 			execPath: process.execPath, execArgv: [], detached: true, cwd,
-			env: { PATH: "/usr/bin:/bin", LANG: "C", TMPDIR: cwd, TMP: cwd, TEMP: cwd },
+			env: {
+				PATH: "/usr/bin:/bin", LANG: "C", TMPDIR: cwd, TMP: cwd, TEMP: cwd,
+				NODE_OPTIONS: undefined, NODE_V8_COVERAGE: undefined,
+			},
 			stdio: ["ignore", "ignore", "ignore", "ipc"],
 		});
 		const progress = { phase: "rendering", renderedFrames: 5, totalFrames: 10, percentage: 50 };
@@ -131,6 +148,67 @@ describe("forked render job renderer", () => {
 		await rejected;
 	});
 
+	it("stops a stuck worker as soon as it reports a network refusal", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const { renderer, input, started, message, signalGroup, gone, exit, publish } = fakeRenderer();
+		const result = renderer.render(input);
+		const rejected = expect(result).rejects.toMatchObject({
+			frame: 17, message: "The render was refused by the network policy.",
+		});
+		const { cwd, job } = await started;
+		message({ kind: "failure", job, code: "network-refused", frame: 17 });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(signalGroup).toHaveBeenCalledWith(-pid, "SIGTERM");
+		expect(rm).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(signalGroup).toHaveBeenCalledWith(-pid, "SIGKILL");
+		gone();
+		exit(null, "SIGKILL");
+		await vi.advanceTimersByTimeAsync(50);
+		await rejected;
+		expect(publish).not.toHaveBeenCalled();
+		await expect(lstat(cwd)).rejects.toMatchObject({ code: "ENOENT" });
+	});
+
+	it.each(["darwin", "linux"] as const)("suspends signals to a replaced group leader on %s", async (system) => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const { renderer, input, controller, started, signalGroup, replaceOwner, exit, gone } = fakeRenderer(system);
+		const result = renderer.render(input);
+		const reason = new Error("Cancellation requested");
+		const rejected = expect(result).rejects.toBe(reason);
+		const { cwd } = await started;
+		controller.abort(reason);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(signalGroup).toHaveBeenCalledWith(-pid, "SIGTERM");
+		replaceOwner();
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(signalGroup).not.toHaveBeenCalledWith(-pid, "SIGKILL");
+		exit(null, "SIGTERM");
+		await vi.advanceTimersByTimeAsync(100);
+		expect(rm).not.toHaveBeenCalled();
+		gone();
+		await vi.advanceTimersByTimeAsync(50);
+		await rejected;
+		await expect(lstat(cwd)).rejects.toMatchObject({ code: "ENOENT" });
+	});
+
+	it("suspends all signals if a group remains after its leader exits", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const { renderer, input, started, message, signalGroup, exit, gone, publish } = fakeRenderer();
+		const result = renderer.render(input);
+		const { cwd, job } = await started;
+		await writeFile(join(cwd, "render.mp4"), "video");
+		message({ kind: "success", job });
+		exit();
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(signalGroup.mock.calls.every(([, signal]) => signal === 0)).toBe(true);
+		expect(rm).not.toHaveBeenCalled();
+		expect(publish).not.toHaveBeenCalled();
+		gone();
+		await vi.advanceTimersByTimeAsync(50);
+		await expect(result).resolves.toBe(target);
+	});
+
 	it("cancels a staged success before publication starts", async () => {
 		const { renderer, input, controller, started, message, gone, exit, publish } = fakeRenderer();
 		const result = renderer.render(input);
@@ -138,6 +216,7 @@ describe("forked render job renderer", () => {
 		await writeFile(join(cwd, "render.mp4"), "video");
 		message({ kind: "success", job });
 		const reason = new Error("Cancellation requested");
+		vi.mocked(rm).mockRejectedValueOnce(new Error("Transient cleanup failure"));
 		input.beginPublication.mockImplementationOnce(() => {
 			controller.abort(reason);
 			return false;
@@ -146,11 +225,13 @@ describe("forked render job renderer", () => {
 		exit();
 		await expect(result).rejects.toBe(reason);
 		expect(publish).not.toHaveBeenCalled();
+		await expect(lstat(cwd)).rejects.toMatchObject({ code: "ENOENT" });
 	});
 
 	it.each([true, false])("preserves the publisher outcome after publication wins (success: %s)", async (success) => {
 		const { renderer, input, controller, started, message, gone, exit, publish } = fakeRenderer();
 		const failure = new Error("publication failed");
+		vi.mocked(rm).mockRejectedValueOnce(new Error("Transient cleanup failure"));
 		publish.mockImplementationOnce(async () => {
 			controller.abort();
 			if (!success) throw failure;
@@ -165,10 +246,11 @@ describe("forked render job renderer", () => {
 		exit();
 		await checked;
 		expect(input.beginPublication).toHaveBeenCalledOnce();
+		await expect(lstat(cwd)).rejects.toMatchObject({ code: "ENOENT" });
 	});
 
 	it("holds the queue past shutdown until exit, group disappearance and staging removal", async () => {
-		vi.useFakeTimers();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
 		const { renderer, started, exit, gone, signalGroup } = fakeRenderer();
 		const queue = new RenderJobQueue(tmpdir(), { renderer, id: () => "studio" }, { queued: 1, recent: 1 });
 		queue.enqueue(target);
@@ -182,6 +264,7 @@ describe("forked render job renderer", () => {
 			await remove(path, options);
 		});
 		const stopped = queue.shutdown();
+		await vi.advanceTimersByTimeAsync(0);
 		expect(signalGroup).toHaveBeenCalledWith(-pid, "SIGTERM");
 		await vi.advanceTimersByTimeAsync(4999);
 		expect(signalGroup).not.toHaveBeenCalledWith(-pid, "SIGKILL");
@@ -204,16 +287,32 @@ describe("forked render job renderer", () => {
 		const directory = await mkdtemp(join(tmpdir(), "mds worker's fixture-"));
 		try {
 			const stub = join(directory, "stub.mjs");
+			const ipc = new URL("./render-worker-ipc.ts", import.meta.url);
+			vi.stubEnv("NODE_OPTIONS", "--require=./must-not-load.cjs");
+			vi.stubEnv("NODE_V8_COVERAGE", join(directory, "must-not-write-coverage"));
+			vi.stubEnv("NODE_PATH", directory);
+			vi.stubEnv("NODE_DEBUG", "child_process");
 			await writeFile(stub, `
+				import assert from "node:assert/strict";
 				import { writeFileSync } from "node:fs";
+				import { createRenderWorkerSender } from ${JSON.stringify(ipc.href)};
+				const environmentKeys = Object.keys(process.env).filter(
+					(key) => process.platform !== "darwin" || key !== "__CF_USER_TEXT_ENCODING",
+				);
+				assert.deepEqual(environmentKeys.sort(), ["LANG", "PATH", "TEMP", "TMP", "TMPDIR"]);
+				assert.deepEqual(process.execArgv, []);
 				process.once("message", (raw) => {
 					const { job } = JSON.parse(raw);
+					const send = createRenderWorkerSender(job, (message) => {
+						process.send(message, () => process.disconnect());
+					});
 					writeFileSync("render.mp4", "stub output");
-					process.send(JSON.stringify({ kind: "success", job }), () => process.disconnect());
+					send({ kind: "success" });
 				});
 			`);
 			const publish = vi.fn(async () => target);
-			const renderer = new ForkedRenderJobRenderer(pathToFileURL(stub), publish);
+			const renderer = ForkedRenderJobRenderer.create(pathToFileURL(stub), publish);
+			if (!renderer) throw new Error("The host must support worker process groups.");
 			await expect(renderer.render({
 				projectDirectory: directory, target, signal: new AbortController().signal,
 				reportProgress() {}, beginPublication: () => true,
