@@ -173,7 +173,9 @@ export function projectTemplate(
         "# Project instructions\n\nLook in `.agents/skills/` for motion-design-studio and Remotion skills.\n",
       "CLAUDE.md":
         "@AGENTS.md\n\nClaude Code reads the shared skills through `.claude/skills/`, which links to `.agents/skills/` in new projects.\n",
-      ".gitignore": "node_modules/\n.mds/*\n!.mds/costs.jsonl\nvideos/*/out/\n.env\n.env.*\n",
+      ".gitignore":
+        "node_modules/\n.mds/*\n!.mds/costs.jsonl\nvideos/*/out/\n.env\n.env.*\n" +
+        "/.agents/skills/remotion-*/\n/.claude/skills/remotion-*/\n",
       "package.json": json({
         name: "motion-project",
         private: true,

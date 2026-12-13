@@ -39,6 +39,9 @@ unavailable, `init` prints a warning and writes the project with the bundled ski
 The project directory must be empty unless you pass `--force`. With `--force`, generated files
 are replaced and existing skills are preserved.
 
+The official skills download directly from Remotion for local use. Generated projects ignore
+the downloaded skill directories in Git. Consult the [Remotion terms](https://www.remotion.dev/docs/terms-4-0).
+
 Private development builds omit the unpublished CLI from the generated dependencies.
 Release builds pin the generated project to their own CLI version.
 

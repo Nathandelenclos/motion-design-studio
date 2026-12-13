@@ -75,16 +75,28 @@ function readSkills(tar: Buffer): RemotionSkill[] {
 
     const prefix = tarField(header, 345, 500);
     const name = tarField(header, 0, 100);
-    const [, root, skill, ...segments] = (prefix ? `${prefix}/${name}` : name).split("/");
-    if (root !== "skills" || !skill || segments.length === 0 || header[156] === 53) continue;
-    if (
-      header[156] !== 48 ||
-      ![skill, ...segments].every((part) => /^[a-z0-9_-][a-z0-9_.-]*$/i.test(part))
-    ) {
-      throw new Error("Invalid Remotion skill file.");
+    const type = header[156];
+    if (start === blockSize && type === 103 && !prefix && name === "pax_global_header") {
+      continue;
     }
+    const path = prefix ? `${prefix}/${name}` : name;
+    const directory = type === 53;
+    const [wrapper, root, skill, ...segments] = (directory ? path.replace(/\/$/, "") : path).split("/");
+    if (
+      wrapper !== `skills-${revision}` ||
+      [root, skill, ...segments].some(
+        (part) => part !== undefined && (!/^[a-z0-9_.-]+$/i.test(part) || part.endsWith(".")),
+      ) ||
+      (!directory && type !== 48)
+    ) {
+      throw new Error("Invalid Remotion skills archive path.");
+    }
+    if (directory || root !== "skills") continue;
+    if (!skill || segments.length === 0) throw new Error("Invalid Remotion skill file.");
     const files = skills.get(skill) ?? new Map<string, Buffer>();
-    files.set(segments.join("/"), tar.subarray(start, start + size));
+    const relative = segments.join("/");
+    if (files.has(relative)) throw new Error("Duplicate Remotion skill file.");
+    files.set(relative, tar.subarray(start, start + size));
     skills.set(skill, files);
   }
   if (skills.size === 0 || [...skills.values()].some((files) => !files.has("SKILL.md"))) {
@@ -94,5 +106,5 @@ function readSkills(tar: Buffer): RemotionSkill[] {
 }
 
 function tarField(header: Buffer, start: number, end: number): string {
-  return header.toString("utf8", start, end).split("\0", 1)[0].trim();
+  return header.toString("utf8", start, end).split("\0", 1)[0];
 }

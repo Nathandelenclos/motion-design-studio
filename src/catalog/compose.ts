@@ -16,6 +16,7 @@ import { bundledSkillsDirectory } from "../package-assets.js";
 import {
   appearanceCommand,
   CreateProjectUseCase,
+  type DependencyInstaller,
   initCommand,
   ReadAppearanceUseCase,
   type RemotionSkillsSource,
@@ -157,11 +158,14 @@ export function composeVideoRenderer(runtime?: string) {
   return new RemotionVideoRenderer(stagePhysics, runtime);
 }
 
-export function composeInit(remotionSkills: RemotionSkillsSource = new GitHubRemotionSkills()) {
+export function composeInit(
+  remotionSkills: RemotionSkillsSource = new GitHubRemotionSkills(),
+  installer: DependencyInstaller = new NodeDependencyInstaller(process.env.npm_config_user_agent),
+) {
   return initCommand(
     new CreateProjectUseCase(
       new NodeProjectDirectory(bundledSkillsDirectory),
-      new NodeDependencyInstaller(process.env.npm_config_user_agent),
+      installer,
       remotionSkills,
     ),
   );

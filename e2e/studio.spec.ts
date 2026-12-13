@@ -12,6 +12,7 @@ import { composeVideoRenderer, prepareVideoCompositions } from "../src/catalog/c
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 const cli = fileURLToPath(new URL("../dist/main.mjs", import.meta.url));
+const offlineInit = new URL("../test/fixtures/offline-init.mjs", import.meta.url);
 const server = new URL("../dist/studio-server.mjs", import.meta.url);
 type Session = { origin: string; startFile: string; close(): Promise<void> };
 
@@ -34,7 +35,9 @@ async function fixture(page: Page, empty = false) {
     await rm(root, { force: true, recursive: true });
   };
   try {
-    await promisify(execFile)(process.execPath, [cli, "init", project, "--no-install"]);
+    await promisify(execFile)(process.execPath, [
+      "--import", offlineInit.href, cli, "init", project, "--no-install",
+    ]);
     await symlink(join(projectRoot, "node_modules"), join(project, "node_modules"), "junction");
     const scene = join(project, "videos/example/scenes/intro.tsx");
     const tokens = join(project, "theme/tokens.json");

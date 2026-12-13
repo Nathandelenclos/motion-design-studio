@@ -4,6 +4,7 @@ set -euo pipefail
 archive=$1
 integrity=$2
 locked_modules="$PWD/node_modules"
+offline_init="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/test/fixtures/offline-init.mjs"
 smoke=$(mktemp -d)
 trap 'rm -rf "$smoke"' EXIT
 
@@ -35,7 +36,7 @@ mkdir -p "$package"
 tar -xzf package.tgz --strip-components=1 -C "$package"
 link_dependencies "$package/package.json"
 cli="$package/dist/main.mjs"
-node "$cli" init fixture --no-install
+node --import "$offline_init" "$cli" init fixture --no-install
 cd fixture
 link_dependencies package.json
 

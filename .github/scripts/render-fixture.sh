@@ -2,13 +2,14 @@
 set -euo pipefail
 
 cli="$PWD/node_modules/.bin/motion-design-studio"
+offline_init="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/test/fixtures/offline-init.mjs"
 ffprobe=$(node --input-type=module -e '
   import { RenderInternals } from "@remotion/renderer";
   console.log(RenderInternals.getExecutablePath({
     type: "ffprobe", indent: false, logLevel: "error", binariesDirectory: null,
   }));
 ')
-"$cli" init fixture --no-install
+NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=\"$offline_init\"" "$cli" init fixture --no-install
 cd fixture
 
 node --input-type=module <<'JS'

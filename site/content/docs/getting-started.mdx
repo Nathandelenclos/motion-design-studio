@@ -26,6 +26,10 @@ node ../dist/main.mjs script example
 
 Use an empty directory for `init`. It installs the dependencies needed by the example scenes.
 
+`--no-install` skips installing npm dependencies. `init` downloads the official Remotion
+skills for local use and prints a warning if they are unavailable. Generated projects ignore
+the downloaded skill directories in Git. Consult the [Remotion terms](https://www.remotion.dev/docs/terms-4-0).
+
 ## Render an MP4
 
 From `my-videos`, run:

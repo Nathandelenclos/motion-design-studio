@@ -11,6 +11,8 @@ type CreateProjectInput = {
   install: boolean;
 };
 
+type CreateProjectResult = ProjectWriteResult & { dependencyInstallError?: string };
+
 export class CreateProjectUseCase {
   constructor(
     private readonly directory: ProjectDirectory,
@@ -23,7 +25,7 @@ export class CreateProjectUseCase {
     name,
     force,
     install,
-  }: CreateProjectInput): Promise<ProjectWriteResult> {
+  }: CreateProjectInput): Promise<CreateProjectResult> {
     const manifest = createProjectManifest(name);
     const result = await this.directory.write(
       directory,
@@ -34,7 +36,15 @@ export class CreateProjectUseCase {
       force,
     );
     if (install) {
-      await this.installer.install(directory);
+      try {
+        await this.installer.install(directory);
+      } catch (error) {
+        return {
+          ...result,
+          dependencyInstallError:
+            error instanceof Error ? error.message : "Could not install project dependencies.",
+        };
+      }
     }
     return result;
   }

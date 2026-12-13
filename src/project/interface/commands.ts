@@ -19,6 +19,7 @@ const outputSchema = z.strictObject({
   preservedSkills: z.array(z.string()).optional(),
   skippedClaudeSkills: z.boolean().optional(),
   remotionSkillsUnavailable: z.boolean().optional(),
+  dependencyInstallError: z.string().optional(),
 });
 
 export function initCommand(createProject: CreateProjectUseCase) {

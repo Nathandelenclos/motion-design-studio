@@ -44,7 +44,42 @@ describe("init command", () => {
     expect(output.log).toHaveBeenCalledWith(
       expect.stringContaining("Warning: Could not install the official Remotion skills."),
     );
+    expect(output.log).toHaveBeenCalledWith(
+      expect.stringContaining("https://www.remotion.dev/docs/terms-4-0"),
+    );
     expect(await read(".agents/skills/storyboard/SKILL.md")).toContain("Storyboard");
+  });
+
+  it.each([
+    { skillsAvailable: false, installerSucceeds: true },
+    { skillsAvailable: false, installerSucceeds: false },
+    { skillsAvailable: true, installerSucceeds: true },
+    { skillsAvailable: true, installerSucceeds: false },
+  ])("reports skill availability ($skillsAvailable) when npm succeeds ($installerSucceeds)", async ({
+    skillsAvailable,
+    installerSucceeds,
+  }) => {
+    const install = vi.fn(async () => {
+      if (!installerSucceeds) throw new Error("npm install failed");
+    });
+    const skills = [{ name: "remotion-markup", files: new Map([["SKILL.md", Buffer.from("markup")]]) }];
+    vi.spyOn(commands.init, "run").mockImplementation(
+      composeInit({ load: async () => (skillsAvailable ? skills : undefined) }, { install }).run,
+    );
+
+    expect(await runCli(["init", project], output)).toBe(installerSucceeds ? 0 : 1);
+    expect(install).toHaveBeenCalledWith(project);
+    expect(await read("motion.json")).toContain("My Project");
+    const warning = expect.stringContaining("https://www.remotion.dev/docs/terms-4-0");
+    if (skillsAvailable) {
+      expect(await read(".agents/skills/remotion-markup/SKILL.md")).toBe("markup");
+      expect(output.log).not.toHaveBeenCalledWith(warning);
+    } else {
+      expect(output.log).toHaveBeenCalledWith(warning);
+    }
+    if (!installerSucceeds) {
+      expect(output.error).toHaveBeenCalledWith(expect.stringContaining("npm install failed"));
+    }
   });
 
   it("installs the official skills and their references alongside bundled skills", async () => {
@@ -68,6 +103,8 @@ describe("init command", () => {
     expect(await read(".claude/skills/remotion-markup/references/animation.md")).toBe(
       "Animation guidance",
     );
+    expect(await read(".gitignore")).toContain("/.agents/skills/remotion-*/");
+    expect(await read(".gitignore")).toContain("/.claude/skills/remotion-*/");
   });
 
   it("keeps a colliding skill directory intact when forced", async () => {
@@ -373,6 +410,9 @@ describe("init command", () => {
 
     expect(await runCli(["init", project, "--no-install"], output)).toBe(1);
     expect(output.error).toHaveBeenCalledWith(expect.stringContaining("--force"));
+    expect(output.log).toHaveBeenCalledWith(
+      expect.stringContaining("https://www.remotion.dev/docs/terms-4-0"),
+    );
     expect(await readdir(project)).toEqual(["motion.json"]);
     expect(await read("motion.json")).toBe("old manifest");
   });
