@@ -249,13 +249,20 @@ const handlers = {
         );
       }
       try {
-        const { preservedMusicLibrary, preservedSkills = [], skippedClaudeSkills } =
-          await commands.init.run({
-            ...input,
-            force: values.force,
-            install: values.install,
-          });
+        const {
+          preservedMusicLibrary,
+          preservedSkills = [],
+          skippedClaudeSkills,
+          remotionSkillsUnavailable,
+        } = await commands.init.run({
+          ...input,
+          force: values.force,
+          install: values.install,
+        });
         const lines = [`Created project in ${JSON.stringify(target)}`];
+        if (remotionSkillsUnavailable) {
+          lines.push("Warning: Could not install the official Remotion skills.");
+        }
         if (preservedMusicLibrary) lines.push(`Kept ${preservedMusicLibrary}.`);
         for (const path of preservedSkills) lines.push(`Kept ${path}.`);
         if (skippedClaudeSkills) {

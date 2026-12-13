@@ -15,6 +15,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { commands, composeInit } from "../catalog/compose.js";
 import { runCli } from "./run.js";
 
 const output = { log: vi.fn(), error: vi.fn() };
@@ -28,12 +29,73 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await rm(temporary, { recursive: true, force: true });
 });
 
 const read = (file: string) => readFile(join(project, file), "utf8");
 
 describe("init command", () => {
+  it("warns when the official skills cannot be fetched offline", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+
+    expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(output.log).toHaveBeenCalledWith(
+      expect.stringContaining("Warning: Could not install the official Remotion skills."),
+    );
+    expect(await read(".agents/skills/storyboard/SKILL.md")).toContain("Storyboard");
+  });
+
+  it("installs the official skills and their references alongside bundled skills", async () => {
+    vi.spyOn(commands.init, "run").mockImplementation(
+      composeInit({
+        load: async () => [
+          {
+            name: "remotion-markup",
+            files: new Map([
+              ["SKILL.md", Buffer.from("Remotion markup")],
+              ["references/animation.md", Buffer.from("Animation guidance")],
+            ]),
+          },
+        ],
+      }).run,
+    );
+
+    expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
+    expect(await read(".agents/skills/storyboard/SKILL.md")).toContain("remotion-markup");
+    expect(await read(".agents/skills/remotion-markup/SKILL.md")).toBe("Remotion markup");
+    expect(await read(".claude/skills/remotion-markup/references/animation.md")).toBe(
+      "Animation guidance",
+    );
+  });
+
+  it("keeps a colliding skill directory intact when forced", async () => {
+    vi.spyOn(commands.init, "run").mockImplementation(
+      composeInit({
+        load: async () => [
+          { name: "storyboard", files: new Map([["SKILL.md", Buffer.from("upstream collision")]]) },
+          {
+            name: "remotion-markup",
+            files: new Map([
+              ["SKILL.md", Buffer.from("upstream replacement")],
+              ["references/animation.md", Buffer.from("upstream addition")],
+            ]),
+          },
+        ],
+      }).run,
+    );
+    const root = ".agents/skills/remotion-markup";
+    await mkdir(join(project, root), { recursive: true });
+    await writeFile(join(project, root, "SKILL.md"), "custom markup");
+
+    expect(await runCli(["init", project, "--force", "--no-install"], output)).toBe(0);
+    expect(await read(`${root}/SKILL.md`)).toBe("custom markup");
+    expect(await readdir(join(project, root))).toEqual(["SKILL.md"]);
+    expect(await read(".agents/skills/storyboard/SKILL.md")).toContain("Storyboard");
+    expect(output.log).toHaveBeenCalledWith(expect.stringContaining(`Kept ${root}.`));
+  });
+
   it("creates an example project manifest offline", async () => {
     expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
     expect(output.error).not.toHaveBeenCalled();

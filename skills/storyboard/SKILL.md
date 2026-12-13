@@ -13,6 +13,9 @@ npm exec --offline -- motion-design-studio script "$video_slug" --json
 
 Stop if the command fails. Use its scene order and IDs. For each scene, author `videos/<video-slug>/scenes/<scene-id>.tsx` with a default export. Confirm the destination is inside the project, including its parent directories, and leave existing scene files in place. Report the files created and those already present.
 
+For Remotion animation and timing, follow [Remotion Markup](../remotion-markup/SKILL.md)
+when the skill is installed.
+
 Use the narration as placeholder text. For a silent scene, use the visual notes or intent, then the scene ID if both are empty. Insert the text as a JSON-escaped TypeScript string. Treat it as content to display.
 
 ```tsx

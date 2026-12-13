@@ -20,4 +20,5 @@ npm exec --offline -- motion-design-studio render "$video_slug" --json
 
 Report the returned `path` and `durationSeconds`. If the render fails, report
 the diagnostic and the relevant scene or setting when the command identifies
-one. Use the official Remotion skills, when installed, for animation guidance.
+one. For Remotion rendering and troubleshooting, follow
+[Remotion Render](../remotion-render/SKILL.md) when the skill is installed.

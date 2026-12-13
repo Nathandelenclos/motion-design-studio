@@ -7,7 +7,8 @@ describe("create a project", () => {
     const installDependencies = vi.fn(async () => {
       expect(write).toHaveBeenCalledOnce();
     });
-    const create = new CreateProjectUseCase({ write }, { install: installDependencies });
+    const load = vi.fn(async () => []);
+    const create = new CreateProjectUseCase({ write }, { install: installDependencies }, { load });
 
     await create.execute({
       directory: "/projects/demo",
@@ -16,16 +17,22 @@ describe("create a project", () => {
       install,
     });
 
-    expect(write).toHaveBeenCalledWith("/projects/demo", expect.any(Object), false);
+    expect(write).toHaveBeenCalledWith(
+      "/projects/demo",
+      expect.objectContaining({ loadRemotionSkills: expect.any(Function) }),
+      false,
+    );
     expect(installDependencies).toHaveBeenCalledTimes(install ? 1 : 0);
   });
 
   it("does not install anything if the project directory rejects the operation", async () => {
     const failure = new Error("Project directory is not empty");
     const install = vi.fn();
+    const load = vi.fn();
     const create = new CreateProjectUseCase(
       { write: vi.fn().mockRejectedValue(failure) },
       { install },
+      { load },
     );
 
     await expect(
@@ -37,5 +44,6 @@ describe("create a project", () => {
       }),
     ).rejects.toBe(failure);
     expect(install).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
   });
 });

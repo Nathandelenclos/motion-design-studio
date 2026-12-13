@@ -34,8 +34,10 @@ Build the CLI as described in [Contributing](CONTRIBUTING.md#development). Run
 and agent instructions. The CLI uses the invoking package manager (npm, pnpm, Yarn, or Bun)
 and defaults to npm.
 
-Use `--no-install` to write the files offline. The project directory must be empty unless you pass
-`--force`. With `--force`, files with the same names as the generated files are replaced.
+Use `--no-install` to skip installing npm dependencies. If the official Remotion skills are
+unavailable, `init` prints a warning and writes the project with the bundled skills.
+The project directory must be empty unless you pass `--force`. With `--force`, generated files
+are replaced and existing skills are preserved.
 
 Private development builds omit the unpublished CLI from the generated dependencies.
 Release builds pin the generated project to their own CLI version.

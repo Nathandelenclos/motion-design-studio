@@ -18,9 +18,11 @@ import {
   CreateProjectUseCase,
   initCommand,
   ReadAppearanceUseCase,
+  type RemotionSkillsSource,
   SaveAppearanceUseCase,
 } from "../project/index.js";
 import { FileAppearanceSettings } from "../project/infrastructure/file-appearance-settings.js";
+import { GitHubRemotionSkills } from "../project/infrastructure/github-remotion-skills.js";
 import { NodeStudioProjectFiles } from "../project/infrastructure/node-studio-project-files.js";
 import { NodeDependencyInstaller } from "../project/infrastructure/node-dependency-installer.js";
 import { NodeProjectDirectory } from "../project/infrastructure/node-project-directory.js";
@@ -155,6 +157,16 @@ export function composeVideoRenderer(runtime?: string) {
   return new RemotionVideoRenderer(stagePhysics, runtime);
 }
 
+export function composeInit(remotionSkills: RemotionSkillsSource = new GitHubRemotionSkills()) {
+  return initCommand(
+    new CreateProjectUseCase(
+      new NodeProjectDirectory(bundledSkillsDirectory),
+      new NodeDependencyInstaller(process.env.npm_config_user_agent),
+      remotionSkills,
+    ),
+  );
+}
+
 export const commands = {
   ...review,
   bake: bakeCommand(new BakePhysicsUseCase(physicsBakes, new RapierPhysicsSimulator())),
@@ -166,12 +178,7 @@ export const commands = {
   theme: themeCommand(documents),
   "theme-write": themeWriteCommand(writeDocument),
   voice: composeVoice(new OpenAiSpeechSynthesizer(openAiRealtimeTransport)),
-  init: initCommand(
-    new CreateProjectUseCase(
-      new NodeProjectDirectory(bundledSkillsDirectory),
-      new NodeDependencyInstaller(process.env.npm_config_user_agent),
-    ),
-  ),
+  init: composeInit(),
   costs: costsCommand(openSpending),
   "costs-settle": costsSettleCommand(openSpending),
   "spending-grant": spendingGrantCommand(openSpending),
