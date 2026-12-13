@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Appearance, ConnectionState, Project, StudioClient, Video } from "./client.js";
+import type { Appearance, StudioClient } from "./client.js";
 import { StudioErrorBoundary } from "./error-boundary.js";
 import { type InspectorHandle, VideoWorkspace } from "./preview/index.js";
 import type { ChangeDraft, ScriptDrafts } from "./script/index.js";
@@ -11,26 +11,33 @@ import {
   shellAction,
   ShellEmptyState,
   StudioRail,
-  useStudioShell,
 } from "./shell/index.js";
-import { CommandPaletteButton, StudioUndoControls, UndoFeedback } from "./undo/index.js";
+import {
+  connectionLabels,
+  type Notify,
+  ToastStack,
+  useToasts,
+} from "./shell/feedback.js";
+import { useStudioProject } from "./shell/use-studio-project.js";
+import { CommandPaletteButton, StudioUndoControls } from "./undo/index.js";
 
-function AppearanceMenu({ client }: { client: StudioClient }) {
+function AppearanceMenu({ client, notify }: { client: StudioClient; notify: Notify }) {
   const [appearance, setAppearance] = useState<Appearance>("dark");
   const [saving, setSaving] = useState(false);
-  const [failure, setFailure] = useState("");
   useEffect(() => {
     const controller = new AbortController();
     void client.command("appearance", {}, controller.signal).then(
       ({ appearance }) => {
-        if (!controller.signal.aborted) setAppearance(appearance);
+        if (controller.signal.aborted) return;
+        setAppearance(appearance);
+        notify("appearance");
       },
       () => {
-        if (!controller.signal.aborted) setFailure("Could not load appearance.");
+        if (!controller.signal.aborted) notify("appearance", { role: "alert", message: "Could not load appearance." });
       },
     );
     return () => controller.abort();
-  }, [client]);
+  }, [client, notify]);
   useEffect(() => {
     document.documentElement.dataset.appearance = appearance;
   }, [appearance]);
@@ -45,14 +52,14 @@ function AppearanceMenu({ client }: { client: StudioClient }) {
         onChange={(event) => {
           const value = event.target.value as Appearance;
           setSaving(true);
-          setFailure("");
           void client
             .command("appearance", { appearance: value })
             .then(
               ({ appearance }) => {
                 setAppearance(appearance);
+                notify("appearance");
               },
-              () => setFailure("Could not save appearance. Try again."),
+              () => notify("appearance", { role: "alert", message: "Could not save appearance. Try again." }),
             )
             .finally(() => setSaving(false));
         }}
@@ -61,23 +68,19 @@ function AppearanceMenu({ client }: { client: StudioClient }) {
         <option value="light">Light</option>
         <option value="system">System</option>
       </select>
-      {failure && (
-        <small className="field-error" role="alert">
-          {failure}
-        </small>
-      )}
     </div>
   );
 }
 
 function Shortcuts() {
   const dialog = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
     <>
-      <button type="button" onClick={() => dialog.current?.showModal()}>
+      <button ref={trigger} type="button" onClick={() => dialog.current?.showModal()}>
         Shortcuts
       </button>
-      <dialog ref={dialog} aria-labelledby="shortcut-title">
+      <dialog ref={dialog} aria-labelledby="shortcut-title" onClose={() => trigger.current?.focus()}>
         <h2 id="shortcut-title">Studio shortcuts</h2>
         <dl>
           <dt><kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>K</kbd></dt>
@@ -112,12 +115,7 @@ const noDrafts: ScriptDrafts = new Map();
 
 export function Studio({ client }: { client: StudioClient }) {
   const [route, setRoute] = useState(() => readRoute(location.hash));
-  const { screen, videoId } = route;
-  const [revision, setRevision] = useState(0);
-  const [commentsRevision, setCommentsRevision] = useState(0);
-  const [{ project, openVideos }, setProject] = useState<{ project?: Project; openVideos: Video[] }>({
-    openVideos: [],
-  });
+  const { screen } = route;
   const [draftsByVideo, setDraftsByVideo] = useState<ReadonlyMap<string, ScriptDrafts>>(new Map());
   const changeDraft = useCallback<ChangeDraft>((videoSlug, sceneId, draft, previous) => {
     setDraftsByVideo((state) => {
@@ -132,78 +130,24 @@ export function Studio({ client }: { client: StudioClient }) {
       return next;
     });
   }, []);
-  const [failure, setFailure] = useState("");
-  const [connection, setConnection] = useState<ConnectionState>("connected");
-  const video = openVideos.find(({ id }) => id === videoId);
+  const { notices, notify, dismiss } = useToasts();
+  const {
+    project, video, revision, commentsRevision, connection, projectReadError, retry, refreshDocument,
+    budget, nextStep, lastVideo, agentStatus, setAgentStatus, refreshShell,
+  } = useStudioProject(client, route, notify);
+  const studioOptions = useRef<HTMLElement>(null);
   const inspector = useRef<InspectorHandle>(null);
   const firstVideo = project?.videos[0];
-  const { budget, nextStep, lastVideo, agentStatus, setAgentStatus, refreshShell } = useStudioShell(
-    client, video ? route : undefined, project, commentsRevision,
-  );
-
-  const refreshDocument = useCallback((path: string) => {
-    if (path.endsWith("/comments.json")) setCommentsRevision((value) => value + 1);
-    else {
-      setRevision((value) => value + 1);
-      refreshShell();
-    }
-  }, [refreshShell]);
 
   useEffect(() => {
     const change = () => setRoute(readRoute(location.hash));
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
-  useEffect(() => {
-    const controller = new AbortController();
-    let initialChange = true;
-    void client.watch(
-      controller.signal,
-      (event) => {
-        if (event === "comments") setCommentsRevision((value) => value + 1);
-        else {
-          setRevision((value) => value + 1);
-          if (!initialChange) refreshShell();
-        }
-        initialChange = false;
-      },
-      (state) => {
-        if (state === "reconnecting") initialChange = false;
-        setConnection(state);
-      },
-    );
-    return () => controller.abort();
-  }, [client, refreshShell]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: File events and Retry trigger a fresh project read.
-  useEffect(() => {
-    const controller = new AbortController();
-    void client.command("studio-project", {}, controller.signal).then(
-      (project) => {
-        if (controller.signal.aborted) return;
-        setProject(({ openVideos }) => {
-          const ids = new Set(project.videos.map(({ id }) => id));
-          return {
-            project,
-            openVideos: [
-              ...project.videos,
-              ...openVideos.filter(({ id }) => !ids.has(id)),
-            ],
-          };
-        });
-        setFailure("");
-      },
-      (failure: unknown) => {
-        if (!controller.signal.aborted)
-          setFailure(failure instanceof Error ? failure.message : "Could not read the project.");
-      },
-    );
-    return () => controller.abort();
-  }, [client, revision]);
-
   const action = project && shellAction(screen, video?.id, lastVideo, firstVideo, nextStep);
-  const retry = () => setRevision((value) => value + 1);
+
   return (
-    <StudioUndoControls client={client} onRestored={refreshDocument}>
+    <StudioUndoControls client={client} onRestored={refreshDocument} notify={notify}>
       {/* biome-ignore lint/a11y/useValidAnchor: This skip link navigates within the current route. */}
       <a className="skip" href="#main" onClick={(event) => {
         event.preventDefault();
@@ -225,28 +169,18 @@ export function Studio({ client }: { client: StudioClient }) {
             firstVideo ? "Agent available in Video" : "No video selected"}
         </span>
         <BudgetGauge budget={budget} />
-        {failure && !project ? <button className="primary" type="button" onClick={retry}>Retry</button> :
+        <span className="connection-pill" data-state={connection}>Connection: {connectionLabels[connection]}</span>
+        {projectReadError !== undefined && !project ? <button className="primary" type="button" onClick={retry}>Retry</button> :
           action && <PrimaryAction action={action} onFocus={(target) => inspector.current?.focus(target)} />}
-        <div className="bar-controls">
-          <AppearanceMenu client={client} />
-          <Shortcuts />
-        </div>
+        <details className="studio-options">
+          <summary ref={studioOptions}>Studio options</summary>
+          <div className="bar-controls">
+            <AppearanceMenu client={client} notify={notify} />
+            <Shortcuts />
+          </div>
+        </details>
       </header>
-      <div><UndoFeedback /></div>
       <main id="main" tabIndex={-1} className={video ? "video-page" : "project-page"}>
-        {connection === "reconnecting" && <p role="status">Reconnecting to project changes…</p>}
-        {connection === "expired" && (
-          <p role="alert">Studio session expired. Run pnpm dev again to reopen it.</p>
-        )}
-        {connection === "disconnected" && (
-          <p role="alert">Live updates disconnected. Reload Studio to reconnect.</p>
-        )}
-        {failure && (
-          <section className="panel" aria-label="Project error">
-            <p role="alert">{failure}</p>
-            {project && <button type="button" onClick={retry}>Retry</button>}
-          </section>
-        )}
         {project && video ? (
           <StudioErrorBoundary
             key={video.id}
@@ -280,9 +214,15 @@ export function Studio({ client }: { client: StudioClient }) {
             </StudioErrorBoundary>
           )
         ) : (
-          !failure && <p role="status">Loading project…</p>
+          projectReadError !== undefined ? (
+            <section className="empty" aria-labelledby="project-read-error">
+              <h1 id="project-read-error">Could not load the project</h1>
+              <p>Use Retry in the top bar to load the project again.</p>
+            </section>
+          ) : <p role="status">Loading project…</p>
         )}
       </main>
+      <ToastStack notices={notices} dismiss={dismiss} focusTarget={studioOptions} />
     </StudioUndoControls>
   );
 }

@@ -8,12 +8,12 @@ import {
   useState,
 } from "react";
 import type { StudioClient } from "../client.js";
+import type { Notify } from "../shell/feedback.js";
 import { useUndoRequest } from "./use-undo-request.js";
 
 const Undo = createContext<{
   request(): void;
   paletteButton: ReactNode;
-  feedback: ReactNode;
 } | null>(null);
 
 export function UndoButton() {
@@ -31,17 +31,15 @@ export function CommandPaletteButton() {
   return useContext(Undo)?.paletteButton;
 }
 
-export function UndoFeedback() {
-  return useContext(Undo)?.feedback;
-}
-
 export function StudioUndoControls({
   client,
   onRestored,
+  notify,
   children,
 }: {
   client: StudioClient;
   onRestored(path: string): void;
+  notify: Notify;
   children: ReactNode;
 }) {
   const palette = useCommandPalette();
@@ -49,6 +47,29 @@ export function StudioUndoControls({
   const approvalDialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const { state, submit, dismiss } = useUndoRequest(client, onRestored);
+
+  useEffect(() => {
+    if (state.kind === "status") notify("undo", { role: "status", message: state.message });
+    if (state.kind === "failure") {
+      const affected = state.edit;
+      notify("undo", {
+        role: "alert",
+        message: state.message,
+        action: affected && (
+          <a
+            href={`#video/${encodeURIComponent(affected.path.split("/")[1])}`}
+            onClick={() => {
+              onRestored(affected.path);
+              document.getElementById("main")?.focus();
+              notify("undo");
+            }}
+          >
+            Review latest version
+          </a>
+        ),
+      });
+    }
+  }, [state, notify, onRestored]);
   const challenge = state.kind === "confirm" ? state.challenge : undefined;
 
   const requestUndo = useCallback(() => {
@@ -107,33 +128,9 @@ export function StudioUndoControls({
       Ask the agent or run a command… <kbd>{navigator.platform.startsWith("Mac") ? "⌘K" : "Ctrl K"}</kbd>
     </button>
   );
-  const failure = state.kind === "failure" ? state : undefined;
-  const affected = failure?.edit;
-  const feedback = (
-    <>
-      <div role="status" className="studio-undo-feedback">
-        {state.kind === "status" ? state.message : ""}
-      </div>
-      {failure && (
-        <div className="studio-undo-feedback">
-          <p role="alert" className="field-error">
-            {failure.message}
-          </p>
-          {affected && (
-            <a
-              href={`#video/${encodeURIComponent(affected.path.split("/")[1])}`}
-              onClick={() => onRestored(affected.path)}
-            >
-              Review latest version
-            </a>
-          )}
-        </div>
-      )}
-    </>
-  );
   return (
     <Undo.Provider
-      value={{ request: () => void requestUndo(), paletteButton, feedback }}
+      value={{ request: () => void requestUndo(), paletteButton }}
     >
       {children}
       <dialog

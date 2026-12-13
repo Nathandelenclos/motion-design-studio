@@ -24,7 +24,7 @@ export function useUndoRequest(
     async (confirmed?: UndoChallenge) => {
       if (running.current) return;
       running.current = true;
-      setState({ kind: "status", message: "Checking the last Studio edit…" });
+      setState({ kind: "idle" });
       let edit = confirmed?.edit;
       try {
         edit ??= (await client.command("studio-undo-state", {})) ?? undefined;

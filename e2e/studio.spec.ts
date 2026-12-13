@@ -490,18 +490,31 @@ for (const appearance of ["Dark", "Light"]) {
       await expect(page.getByRole("link", { name: "Skip to main content" })).toBeFocused();
       await page.keyboard.press("Tab");
       await expect(rail.getByRole("link", { name: "Home" })).toBeFocused();
+      await page.getByText("Studio options", { exact: true }).press("Enter");
       await page.getByLabel("Appearance").selectOption({ label: appearance });
       await expect(page.locator("html")).toHaveAttribute("data-appearance", appearance.toLowerCase());
       await expect(page.getByText("videos/invalid/video.json")).toBeVisible();
       await expect(page.getByText("Script ready", { exact: true })).toBeVisible();
+      await page.route("**/api/commands/appearance", (route) => route.fulfill({ status: 503 }));
+      await page.getByLabel("Appearance").selectOption("system");
+      const toasts = page.getByRole("region", { name: "Studio notifications" });
+      await expect(toasts.getByText("Could not save appearance. Try again.")).toBeVisible();
       const home = await new AxeBuilder({ page }).withTags(wcag).analyze();
       expect(home.violations).toEqual([]);
+      await page.unroute("**/api/commands/appearance");
+      await toasts.getByRole("button", { name: "Dismiss appearance notification" }).press("Enter");
+      await expect(page.getByText("Studio options", { exact: true })).toBeFocused();
 
       await page.getByRole("button", { name: "Shortcuts" }).click();
       await expect(page.getByRole("dialog")).toBeVisible();
       expect((await new AxeBuilder({ page }).withTags(wcag).analyze()).violations).toEqual([]);
       await page.keyboard.press("Escape");
       await expect(page.getByRole("button", { name: "Shortcuts" })).toBeFocused();
+      await page.getByRole("button", { name: "Shortcuts" }).press("Enter");
+      await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).press("Enter");
+      await expect(page.getByRole("button", { name: "Shortcuts" })).toBeFocused();
+      await page.getByText("Studio options", { exact: true }).press("Space");
+      await expect(page.getByLabel("Appearance")).toBeHidden();
       await expect(primaries).toHaveCount(1);
       await banner.getByRole("link", { name: "Choose a video" }).click();
       await banner.getByRole("button", { name: "Choose a video" }).click();
@@ -555,6 +568,7 @@ for (const appearance of ["Dark", "Light"]) {
   test(`reviews frame comments in ${appearance} appearance without reloading the preview`, async ({ page }) => {
     const project = await fixture(page);
     try {
+      await page.getByText("Studio options", { exact: true }).press("Enter");
       await page.getByLabel("Appearance").selectOption({ label: appearance });
       await expect(page.locator("html")).toHaveAttribute("data-appearance", appearance.toLowerCase());
       await page.getByRole("link", { name: "Open video Hello, motion" }).click();
@@ -647,9 +661,16 @@ for (const appearance of ["Dark", "Light"]) {
       } });
     }, appearance);
     const project = await fixture(page, true);
-    try {
-      await page.getByLabel("Appearance").selectOption({ label: appearance });
+    const expectAppearanceApplied = async () => {
       await expect(page.locator("html")).toHaveAttribute("data-appearance", appearance.toLowerCase());
+      const canvas = await page.locator("body").evaluate((body) => getComputedStyle(body).backgroundColor);
+      await expect(page.getByRole("button", { name: "Ask the agent or run a command…" }))
+        .toHaveCSS("background-color", canvas);
+    };
+    try {
+      await page.getByText("Studio options", { exact: true }).press("Enter");
+      await page.getByLabel("Appearance").selectOption({ label: appearance });
+      await expectAppearanceApplied();
       await expect(page.getByRole("heading", { name: "No videos yet" })).toBeVisible();
       expect((await new AxeBuilder({ page }).withTags(wcag).analyze()).violations).toEqual([]);
       await expect(page.getByRole("main").getByRole("button", { name: "Copy prompt", exact: true })).toHaveClass(/\bprimary\b/);
@@ -668,8 +689,141 @@ for (const appearance of ["Dark", "Light"]) {
       await expect(page.locator(".primary:visible")).toHaveCount(1);
       await page.route("**/api/commands/studio-project", (route) => route.fulfill({ status: 503 }));
       await page.reload();
-      await expect(page.getByRole("banner").getByRole("button", { name: "Retry", exact: true })).toHaveClass(/\bprimary\b/);
+      const retry = page.getByRole("button", { name: "Retry", exact: true });
+      await expect(retry).toHaveClass(/\bprimary\b/);
+      await expect(retry).toHaveCount(1);
+      await expectAppearanceApplied();
       expect((await new AxeBuilder({ page }).withTags(wcag).analyze()).violations).toEqual([]);
+    } finally {
+      await project.close();
+    }
+  });
+}
+
+for (const terminal of [
+  { status: 401, label: "Expired", message: "Studio session expired. Run pnpm dev again to reopen it." },
+  { status: 403, label: "Disconnected", message: "Live updates disconnected. Reload Studio to reconnect." },
+]) {
+  test(`announces watch transitions and a recoverable project error before ${terminal.label}`, async ({ page }) => {
+    await page.addInitScript(() => {
+      const fetch = window.fetch.bind(window);
+      let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+      let status = 200;
+      window.fetch = (input, init) => {
+        if (input !== "/api/events") return fetch(input, init);
+        performance.mark(`watch-response-${status}`);
+        return Promise.resolve(new Response(
+          status === 200 ? new ReadableStream({ start: (controller) => { stream = controller; } }) : null,
+          { status },
+        ));
+      };
+      window.addEventListener("fixture-watch", (event) => {
+        const detail: number | string = (event as CustomEvent).detail;
+        if (typeof detail === "number") {
+          status = detail;
+          stream?.close();
+          stream = undefined;
+        } else {
+          stream?.enqueue(new TextEncoder().encode(detail));
+        }
+      });
+    });
+    const project = await fixture(page);
+    const emit = (detail: number | string) => page.evaluate((detail) => {
+      window.dispatchEvent(new CustomEvent("fixture-watch", { detail }));
+    }, detail);
+    const responses = (status: number) => page.evaluate((status) =>
+      performance.getEntriesByName(`watch-response-${status}`).length, status);
+    try {
+      const stack = page.getByRole("region", { name: "Studio notifications" });
+      const main = page.getByRole("main");
+      await expect(page.locator(".budget-gauge")).not.toContainText("Loading budget…");
+      await expect(main.getByRole("status", { name: "Pipeline status" })).toHaveText("Loaded status for 1 of 1 videos.");
+      const bounds = await main.boundingBox();
+      const status = page.getByTestId("studio-status-announcements");
+      const alert = page.getByTestId("studio-alert-announcements");
+      await expect(status).toBeEmpty();
+      await expect(alert).toBeEmpty();
+      await status.or(alert).evaluateAll((regions) => {
+        for (const region of regions) {
+          new MutationObserver((records) => {
+            for (const record of records) {
+              for (const node of record.addedNodes) performance.mark(node.textContent ?? "");
+            }
+          }).observe(region, { childList: true });
+        }
+      });
+      const change = "event: change\ndata: {}\n\n";
+      await expect.poll(() => responses(200)).toBe(1);
+      await emit(change + change);
+      await expect(status).toBeEmpty();
+      await emit(503);
+      await expect(status).toHaveText("Reconnecting to project changes…");
+      await expect.poll(() => responses(503)).toBeGreaterThanOrEqual(2);
+      expect(await main.boundingBox()).toEqual(bounds);
+
+      const message = `Could not refresh ${"project/path/".repeat(12)}`;
+      const projectRead = "**/api/commands/studio-project";
+      let readFailure = message;
+      await page.route(projectRead, (route) => route.fulfill({ status: 503, json: { message: readFailure } }));
+      const failBackgroundRead = async () => {
+        const response = page.waitForResponse((response) =>
+          new URL(response.url()).pathname === "/api/commands/studio-project" && response.status() === 503);
+        await emit(change);
+        await (await response).finished();
+      };
+      await emit(200);
+      await expect.poll(() => responses(200)).toBe(2);
+      await emit(change + change);
+      await expect(status).toHaveText("Reconnected to project changes.");
+      await expect(alert).toHaveText(message);
+      expect(await main.boundingBox()).toEqual(bounds);
+      expect(await page.evaluate(() => [
+        performance.getEntriesByName("Reconnecting to project changes…").length,
+        performance.getEntriesByName("Reconnected to project changes.").length,
+      ])).toEqual([1, 1]);
+      await expect(page.getByText("Connection: Connected", { exact: true })).toBeVisible();
+
+      const retry = stack.getByRole("button", { name: "Retry", exact: true });
+      const dismiss = stack.getByRole("button", { name: "Dismiss project notification" });
+      await retry.focus();
+      await page.keyboard.press("Tab");
+      await expect(dismiss).toBeFocused();
+      await failBackgroundRead();
+      await expect(alert).toHaveText(message);
+      await dismiss.press("Enter");
+      await expect(alert).toBeEmpty();
+      await expect(page.getByText("Studio options", { exact: true })).toBeFocused();
+      await failBackgroundRead();
+      await expect(alert).toBeEmpty();
+      readFailure = `Still unavailable. ${message}`;
+      await failBackgroundRead();
+      await expect(alert).toHaveText(readFailure);
+      expect(await page.evaluate((message) => performance.getEntriesByName(message).length, message)).toBe(1);
+      await emit(terminal.status);
+      await expect(alert).toContainText(terminal.message);
+      await expect(status).toBeEmpty();
+      await expect(page.getByText(`Connection: ${terminal.label}`, { exact: true })).toBeVisible();
+
+      for (const zoom of [1, 2]) {
+        await page.setViewportSize({ width: 320 * zoom, height: 900 });
+        await page.locator("html").evaluate((root, zoom) => { root.style.zoom = String(zoom); }, zoom);
+        await retry.focus();
+        await expect(retry).toBeFocused();
+        await expect(retry).toBeInViewport({ ratio: 1 });
+        await expect(retry).toHaveCSS("outline-style", "solid");
+        const box = await stack.boundingBox();
+        expect((box?.x ?? 0) + (box?.width ?? Infinity)).toBeLessThanOrEqual(320 * zoom);
+      }
+      await retry.press("Enter");
+      await expect.poll(() => page.evaluate((message) =>
+        performance.getEntriesByName(message).length, readFailure)).toBe(2);
+      await page.unroute(projectRead);
+      await retry.press("Enter");
+      await expect(alert).toHaveText(terminal.message);
+      expect(await page.evaluate((message) => performance.getEntriesByName(message).length, terminal.message)).toBe(1);
+      await expect(retry).toHaveCount(0);
+      await expect(page.getByText("Studio options", { exact: true })).toBeFocused();
     } finally {
       await project.close();
     }
@@ -864,6 +1018,7 @@ test("keeps scene requests inside the preview origin and ignores foreign message
     }), foreign);
     expect(await frameSourceViolation).toBe("frame-src");
     expect(requests).toBe(0);
+    await page.getByText("Studio options", { exact: true }).press("Enter");
     await expect(appearance).toBeEnabled();
   } finally {
     await project.close();
@@ -1022,6 +1177,7 @@ for (const appearance of ["Dark", "Light"]) {
   test(`reviews and saves the Studio script in ${appearance}`, async ({ page }) => {
     const project = await fixture(page);
     try {
+      await page.getByText("Studio options", { exact: true }).press("Enter");
       await page.getByLabel("Appearance").selectOption({ label: appearance });
       await page.getByRole("link", { name: "Open video Hello, motion" }).click();
       await page.getByRole("tab", { name: "Script" }).click();
@@ -1107,6 +1263,72 @@ test("undoes a Studio comment from the command palette with accessible confirmat
   }
 });
 
+test("keeps a startup project error and Retry after dismissing its toast", async ({ page }) => {
+  const project = await fixture(page);
+  try {
+    const projectRead = "**/api/commands/studio-project";
+    const message = "Project unavailable";
+    await page.route(projectRead, (route) => route.fulfill({ status: 503, json: { message } }));
+    await page.reload();
+
+    const main = page.getByRole("main");
+    const error = main.getByRole("heading", { name: "Could not load the project" });
+    const retry = page.getByRole("banner").getByRole("button", { name: "Retry", exact: true });
+    const stack = page.getByRole("region", { name: "Studio notifications" });
+    await expect(stack.getByText(message, { exact: true })).toBeVisible();
+    await stack.getByRole("button", { name: "Dismiss project notification" }).click();
+    await expect(stack.getByText(message, { exact: true })).toHaveCount(0);
+    await expect(error).toBeVisible();
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await expect(stack.getByText(message, { exact: true })).toBeVisible();
+
+    await page.unroute(projectRead);
+    await retry.click();
+    await expect(main.getByRole("heading", { name: "Videos", exact: true })).toBeVisible();
+    await expect(error).toHaveCount(0);
+  } finally {
+    await project.close();
+  }
+});
+
+test("announces mocked Undo conflict and success without moving focus", async ({ page }) => {
+  await page.clock.install();
+  const project = await fixture(page);
+  try {
+    const path = "videos/example/comments.json";
+    let conflict = true;
+    await page.route("**/api/commands/studio-undo-state", (route) => route.fulfill({ json: { id: 1, path } }));
+    await page.route("**/api/commands/studio-undo", (route) => conflict
+      ? route.fulfill({ status: 409, json: { message: "The document changed on disk." } })
+      : route.fulfill({ json: { path } }));
+    const trigger = page.getByRole("button", { name: "Ask the agent or run a command…" });
+    const status = page.getByTestId("studio-status-announcements");
+    const alert = page.getByTestId("studio-alert-announcements");
+    await trigger.press("ControlOrMeta+z");
+    await expect(alert).toHaveText("The document changed on disk.");
+    await expect(status).toBeEmpty();
+    await expect(trigger).toBeFocused();
+    await page.clock.fastForward(10_000);
+    await expect(alert).toHaveText("The document changed on disk.");
+    conflict = false;
+    await trigger.press("ControlOrMeta+z");
+    const success = `Undid the last edit to ${path}.`;
+    const stack = page.getByRole("region", { name: "Studio notifications" });
+    await expect(status).toHaveText(success);
+    await expect(alert).toBeEmpty();
+    await expect(trigger).toBeFocused();
+    await expect(stack.getByText(success, { exact: true })).toBeVisible();
+    await stack.getByRole("button", { name: "Dismiss undo notification" }).focus();
+    await page.clock.fastForward(10_000);
+    await expect(status).toBeEmpty();
+    await expect(stack.getByText(success, { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Studio options", { exact: true })).toBeFocused();
+  } finally {
+    await project.close();
+  }
+});
+
 test("Studio undo shortcut preserves the script draft and refuses an external revision", async ({ page }) => {
   const project = await fixture(page);
   try {
@@ -1134,6 +1356,9 @@ test("Studio undo shortcut preserves the script draft and refuses an external re
     await undo.getByRole("button", { name: "Confirm undo" }).click();
     await expect(page.getByRole("alert").filter({ hasText: "script.json changed" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Review latest version" })).toBeVisible();
+    await page.getByRole("link", { name: "Review latest version" }).press("Enter");
+    await expect(page.getByRole("link", { name: "Review latest version" })).toHaveCount(0);
+    await expect(page.getByRole("main")).toBeFocused();
     await expect(narration).toHaveValue("Unsaved draft");
     expect(await readFile(project.script, "utf8")).toBe(external);
   } finally {
@@ -1350,7 +1575,8 @@ test("agent panel confirms a fake session, shows its changes and passes axe", as
       const panel = page.getByRole("region", { name: "Agent", exact: true });
       await panel.getByLabel("Agent request").fill("Review this video's edits.");
       await expect(page.getByRole("banner").getByRole("status", { name: "Agent", exact: true })).toHaveText("Ready");
-      await expect(page.getByText("Reconnecting to project changes…")).toBeHidden();
+      await expect(page.getByRole("region", { name: "Studio notifications" })
+        .getByText("Reconnecting to project changes…", { exact: true })).toBeHidden();
       await expect.poll(() => budgetReads).toBe(2);
       await page.getByRole("tab", { name: "Details" }).click();
       await expect(panel).toBeHidden();
