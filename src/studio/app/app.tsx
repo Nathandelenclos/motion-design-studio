@@ -83,7 +83,7 @@ export function Studio({ client }: { client: StudioClient }) {
         <BudgetGauge budget={budget} />
         <span className="connection-pill" data-state={connection}>Connection: {connectionLabels[connection]}</span>
         {projectReadError !== undefined && !project ? <button className="primary" type="button" onClick={retry}>Retry</button> :
-          action && <PrimaryAction action={action} onFocus={(target) => inspector.current?.focus(target)} />}
+          action && <PrimaryAction action={action} onFocusTarget={(target) => inspector.current?.focus(target)} />}
         <details className="studio-options">
           <summary ref={studioOptions}>Studio options</summary>
           <div className="bar-controls">

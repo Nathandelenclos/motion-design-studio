@@ -40,14 +40,14 @@ export function ShellEmptyState() {
   );
 }
 
-export function PrimaryAction({ action, onFocus }: {
+export function PrimaryAction({ action, onFocusTarget }: {
   action: ShellAction;
-  onFocus?(target: string): boolean | undefined;
+  onFocusTarget?(target: string): boolean | undefined;
 }) {
   if ("href" in action) return <a className="primary button" href={action.href}>{action.label}</a>;
   return (
     <button className="primary" type="button" onClick={() => {
-      if (!onFocus?.(action.focus)) document.getElementById(action.focus)?.focus();
+      if (!onFocusTarget?.(action.focus)) document.getElementById(action.focus)?.focus();
     }}>
       {action.label}
     </button>

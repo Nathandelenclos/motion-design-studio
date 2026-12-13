@@ -1,4 +1,4 @@
-import { type FormEvent, memo, useEffect, useRef, useState } from "react";
+import { type FormEvent, memo, type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import {
   type EditScene,
   StudioApprovalRequired,
@@ -32,6 +32,7 @@ function SceneEditor({
   discard,
   refresh,
   active,
+  title,
 }: {
   scene: Scene;
   current: boolean;
@@ -44,10 +45,22 @@ function SceneEditor({
   discard(): void;
   refresh(): void;
   active: boolean;
+  title: RefObject<HTMLHeadingElement | null>;
 }) {
   const [status, setStatus] = useState<SaveState>({ kind: "idle" });
   const pending = status.kind === "confirm" ? status : undefined;
   const saving = status.kind === "saving";
+  const [disclosure, setDisclosure] = useState<{ current: boolean; open?: boolean }>({ current });
+  const [editing, setEditing] = useState(false);
+  if (disclosure.current !== current) setDisclosure({ current });
+  const sceneRef = useCallback((element: HTMLLIElement | null) => {
+    if (!element) return;
+    return () => {
+      if (element.contains(document.activeElement) && !title.current?.closest("[hidden]")) {
+        title.current?.focus();
+      }
+    };
+  }, [title]);
   const dialog = useRef<HTMLDialogElement>(null);
   const save = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -63,6 +76,8 @@ function SceneEditor({
         draft.scene.targetDurationSeconds !== scene.targetDurationSeconds ||
         draft.scene.visualNotes !== scene.visualNotes),
   );
+  const mustStayOpen = missing || outdated || Boolean(pending) || saving;
+  const open = mustStayOpen || (active && editing) || (disclosure.open ?? current);
 
   const update = (field: "narration" | "intent", text: string) => {
     const next = {
@@ -115,92 +130,120 @@ function SceneEditor({
   };
 
   return (
-    <li className="script-scene" aria-current={current ? "true" : undefined}>
-      <h3>{scene.id}</h3>
-      {current && <span className="muted">Under playhead</span>}
-      <div aria-live="polite">
-        {scene.stale && !missing && <p className="script-stale">Narration clip: Stale</p>}
-      </div>
-      {missing && (
-        <p role="alert">This scene was removed. Copy your draft before leaving this video.</p>
-      )}
-      {outdated && !missing && (
-        <p role="alert">
-          This scene changed on disk. Review the saved text before saving your draft.
-        </p>
-      )}
-      <form className="script-form" onSubmit={review}>
-        <label>
-          Narration
-          <textarea
-            aria-label={`Narration for ${scene.id}`}
-            value={narration}
-            readOnly={saving}
-            onChange={(event) => update("narration", event.target.value)}
-          />
-        </label>
-        <label>
-          Intent
-          <textarea
-            aria-label={`Intent for ${scene.id}`}
-            value={intent}
-            readOnly={saving}
-            onChange={(event) => update("intent", event.target.value)}
-          />
-        </label>
-        <button
-          ref={save}
-          type="submit"
-          aria-disabled={!changed || !version || missing || outdated || saving}
+    <li
+      ref={sceneRef}
+      className="script-scene"
+      tabIndex={-1}
+      aria-current={current ? "true" : undefined}
+      onBlur={(event) => {
+        if (!event.relatedTarget && !document.hasFocus()) return;
+        if (!event.currentTarget.contains(event.relatedTarget)) setEditing(false);
+      }}
+    >
+      <details open={open}>
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: A details summary is a native keyboard-operable control. */}
+        <summary
+          onClick={(event) => {
+            event.preventDefault();
+            if (mustStayOpen) return;
+            if (open && editing) {
+              event.currentTarget.focus();
+              setEditing(false);
+            }
+            setDisclosure({ current, open: !open });
+          }}
         >
-          {saving ? "Saving…" : "Save scene"}
-        </button>
+          <h3>{scene.id}</h3>
+          {current && <span className="muted script-scene-status">Under playhead</span>}
+        </summary>
+        {missing && (
+          <p role="alert">This scene was removed. Copy your draft before leaving this video.</p>
+        )}
         {outdated && !missing && (
-          <details>
-            <summary>Review the latest script</summary>
-            <dl>
-              <dt>Saved narration</dt>
-              <dd>{latest.narration}</dd>
-              <dt>Saved intent</dt>
-              <dd>{latest.intent}</dd>
-            </dl>
-            <button
-              type="button"
-              onClick={() => {
-                if (draft) setDraft({ ...draft, scene });
-                setStatus({ kind: "idle" });
-                save.current?.focus();
-              }}
-            >
-              Keep draft against this version
-            </button>
-          </details>
-        )}
-        {draft && (
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => {
-              setStatus({ kind: "idle" });
-              if (!missing) save.current?.focus();
-              discard();
-            }}
-          >
-            Discard draft
-          </button>
-        )}
-        {status.kind === "error" && (
-          <p className="field-error" role="alert">
-            {status.message}
+          <p role="alert">
+            This scene changed on disk. Review the saved text before saving your draft.
           </p>
         )}
-        {status.kind === "saved" && (
-          <>
-            <p role="status">Script saved.</p>
-            <UndoButton />
-          </>
-        )}
-      </form>
+        <form
+          className="script-form"
+          onSubmit={review}
+          onFocus={() => setEditing(true)}
+        >
+          <label>
+            Narration
+            <textarea
+              aria-label={`Narration for ${scene.id}`}
+              value={narration}
+              readOnly={saving}
+              onChange={(event) => update("narration", event.target.value)}
+            />
+          </label>
+          <label>
+            Intent
+            <textarea
+              aria-label={`Intent for ${scene.id}`}
+              value={intent}
+              readOnly={saving}
+              onChange={(event) => update("intent", event.target.value)}
+            />
+          </label>
+          <button
+            ref={save}
+            type="submit"
+            aria-disabled={!changed || !version || missing || outdated || saving}
+          >
+            {saving ? "Saving…" : "Save scene"}
+          </button>
+          {outdated && !missing && (
+            <details>
+              <summary>Review the latest script</summary>
+              <dl>
+                <dt>Saved narration</dt>
+                <dd>{latest.narration}</dd>
+                <dt>Saved intent</dt>
+                <dd>{latest.intent}</dd>
+              </dl>
+              <button
+                type="button"
+                onClick={() => {
+                  if (draft) setDraft({ ...draft, scene });
+                  setStatus({ kind: "idle" });
+                  save.current?.focus();
+                }}
+              >
+                Keep draft against this version
+              </button>
+            </details>
+          )}
+          {draft && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                setStatus({ kind: "idle" });
+                if (!missing) save.current?.focus();
+                discard();
+              }}
+            >
+              Discard draft
+            </button>
+          )}
+          {status.kind === "error" && (
+            <p className="field-error" role="alert">
+              {status.message}
+            </p>
+          )}
+          {status.kind === "saved" && (
+            <>
+              <p role="status">Script saved.</p>
+              <UndoButton />
+            </>
+          )}
+        </form>
+      </details>
+      <div aria-live="polite">
+        {scene.stale && !missing && <span className="script-stale">Narration clip: Stale</span>}
+      </div>
       {active && <dialog
         ref={dialog}
         aria-label="Replace script"
@@ -255,7 +298,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   const removed = [...drafts.values()].filter(({ scene }) => !liveIds.has(scene.id));
   const scenes = [...(snapshot?.scenes ?? []), ...removed.map(({ scene }) => scene)];
   return (
-    <section className="panel workspace-script" aria-labelledby="script-title">
+    <section className="panel" aria-labelledby="script-title">
       <h2 id="script-title" ref={title} tabIndex={-1}>
         Script
       </h2>
@@ -278,7 +321,7 @@ export const ScriptPanel = memo(function ScriptPanel({
               draft={drafts.get(scene.id)}
               setDraft={(draft) => changeDraft(videoSlug, scene.id, draft)}
               discard={() => {
-                if (!liveIds.has(scene.id)) title.current?.focus();
+                if (active && !liveIds.has(scene.id)) title.current?.focus();
                 changeDraft(videoSlug, scene.id, undefined);
               }}
               write={write}
@@ -286,6 +329,7 @@ export const ScriptPanel = memo(function ScriptPanel({
               videoSlug={videoSlug}
               refresh={refresh}
               active={active}
+              title={title}
             />
           ))}
         </ol>

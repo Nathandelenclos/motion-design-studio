@@ -74,21 +74,22 @@ The preview bar wraps in reading order. Its icons shuttle backward, step back, p
 ## Script review
 
 ```text
-+------------------------------------------------------------------------------------+
-| [Project Home] [Back to video]  Launch Teaser  [Render Queue] [Studio options v]   |
-+---------------+----------------------------------+---------------------------------+
-| Scenes        | Script                           | Preview                         |
-| [Intro]       | Product                          | +---------------------+         |
-| [Product]     | Intent                           | |     Video frame     |         |
-|   At playhead | Show the feature in use          | +---------------------+         |
-| [End]         | Narration                        | [Play]  Frame [041]             |
-|               | [Make every cut count.]          |                                 |
-|               | Narration clip: Stale            |                                 |
-|               | [Save script]                    |                                 |
-+---------------+----------------------------------+---------------------------------+
++--------------------------------------+
+| [Agent] [Script] [Comments] [Details] |
+| Script                               |
+| > Intro                              |
+| v Product  Under playhead            |
+|   Narration [Make every cut count.]  |
+|   Intent    [Show the feature.]      |
+|   [Save scene]                       |
+|   Narration clip: Stale              |
+| > End                                |
++--------------------------------------+
 ```
 
-**Save script** is primary while there are changes. After saving, the same region shows confirmation and **Undo**. With no unsaved edits and a stale or missing narration clip, **Generate voice** is primary and opens the confirmation with the estimate. The playhead marker updates while narration edits and keyboard focus stay on the selected scene. With no script, the editor area offers an agent prompt to draft it.
+The playhead opens its scene. Select any scene summary to edit it. A focused editor or a pending approval keeps the scene open as the playhead moves. Collapsing a scene preserves its draft. If a scene with a draft changes on disk or is removed, its editor stays open until the draft conflict is resolved. After saving, the editor shows confirmation and **Undo**.
+
+The top bar carries the primary action for the next pipeline step. It shows **Review script** when the script needs attention and **Ask agent about voice** when narration is next. **Save scene** applies to its scene.
 
 ## Render queue
 

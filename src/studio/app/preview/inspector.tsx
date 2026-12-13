@@ -39,7 +39,7 @@ export function Inspector({
 
   return (
     <aside className="inspector" aria-label="Inspector">
-      <div className="inspector-tabs" role="tablist" aria-label="Inspector">
+      <div className="inspector-tabs" role="tablist" aria-label="Inspector sections">
         {tabs.map((tab, index) => (
           <button
             key={tab}
@@ -52,15 +52,24 @@ export function Inspector({
             onClick={() => select({ tab })}
             onKeyDown={(event) => {
               const last = tabs.length - 1;
-              const indices = new Map([
-                ["ArrowLeft", index === 0 ? last : index - 1],
-                ["ArrowRight", index === last ? 0 : index + 1],
-                ["Home", 0],
-                ["End", last],
-              ]);
-              const next = indices.get(event.key);
-              const destination = next === undefined ? undefined : tabs[next];
-              if (!destination) return;
+              let next: number;
+              switch (event.key) {
+                case "ArrowLeft":
+                  next = index === 0 ? last : index - 1;
+                  break;
+                case "ArrowRight":
+                  next = index === last ? 0 : index + 1;
+                  break;
+                case "Home":
+                  next = 0;
+                  break;
+                case "End":
+                  next = last;
+                  break;
+                default:
+                  return;
+              }
+              const destination = tabs[next];
               event.preventDefault();
               select({ tab: destination });
               document.getElementById(`${panelId(destination)}-tab`)?.focus();
