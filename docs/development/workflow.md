@@ -57,16 +57,50 @@ Write an ADR only for a durable decision that is costly to undo. One decision pe
 
 | Step | Mechanism |
 | --- | --- |
-| Review | `ai-review` job (`anthropics/claude-code-action`): inline comments; the job fails when a blocking finding remains |
-| Fix | `autofix` workflow, triggered by a failed CI run or a blocking review. It reads failures and comments, pushes a fix, replies to and resolves the threads. It pushes through the Claude GitHub App so that CI runs again |
+| Review | Advisory Claude Sonnet 5.5 review with inline comments on the exact CI revision. A valid blocking finding fails the advisory job. |
+| Fix | A failed CI run or valid blocking finding can start autofix on an owner-authorized branch. A dedicated GitHub App publishes a validated patch and triggers CI again. |
 | Merge | Auto-merge once the branch is up to date with `main`, required checks pass and all conversations are resolved ([ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md), [ADR-0005](../adr/0005-require-up-to-date-branches-with-auto-merge.md)) |
-| Escalation | After 3 fix attempts, or when the risk gate triggers: label `needs-human`, a PR comment, and the ticket moves to "Blocked" |
+| Escalation | If three fix attempts are exhausted, the risk gate triggers, or the workflow cannot safely proceed, the PR may receive `needs-human` and a comment. The maintainer handles the ticket on the board. |
 
 Required checks, once the `Workflow` tickets are done, will be `gate`, `pr-title`, `risk-gate`, `gitleaks`, and `osv-scan`.
 
 GitHub blocks `pull_request_target` by default on public repositories since 2 December 2026. Workflows that need it require an Actions event policy for their exact file path.
 
-`ai-review` starts as advisory. It runs on `pull_request_target` for ready, same-repository PRs from humans and reads their diff through the API. Findings cite PR lines in the review run, which GitHub associates with the base commit. The workflow adds no PR comments. It skips diffs above 40 files, 800 changed lines, 1 MiB raw, or 100 KiB of review input. A validated blocking finding fails the report job. The maintainer will decide whether to require `ai-review` after the pilot. `autofix` is pending.
+`ai-review.yml` runs from protected `main` when the CI workflow completes. It checks the CI run and the live PR through GitHub. It skips forks, drafts, bots, reruns, stale revisions, incomplete patches, and diffs above 40 files, 800 changed lines, 1 MiB of file data, or 100 KiB of model input. The workflow reads the diff as data and sends the scanned input to Claude with tools disabled. A separate job validates the finding and its inline position before posting it as a GitHub comment. AI review remains advisory. `risk-gate.yml` is the only workflow allowed to use `pull_request_target`.
+
+The same protected run calls `autofix.yml` on an eligible CI failure or blocking review. Each proposed text replacement must match exactly once in an existing regular source file changed by the PR. The publisher checks the current branch, base, head, risk rules, and patch before asking GitHub to append the commit to that exact head. It rejects test changes and limits edits to permitted source paths. An app commit goes through ordinary CI. The maintainer reads the final revision and starts the merge during the pilot. Automated review comments stay open for a human to resolve.
+
+| Threat | Control |
+| --- | --- |
+| A fork or same-repository PR tries to influence a privileged run | GitHub resolves the source run and PR. The privileged jobs use the protected revision and handle PR content as data. |
+| The diff or a CI log instructs Claude to read credentials or write code | Scan bounded input for secrets and disable model tools. Only the publisher can write, after checking the exact target and the patch. |
+| An update races a validated fix or a worker is redelivered | GitHub checks the expected head when it writes. Per-PR concurrency and protected run history limit repeated model calls. |
+
+CI error excerpts are read from a GitHub log URL for the verified job. The download sends no GitHub token to the storage host. Only bounded diagnostics that pass secret scanning go to Anthropic.
+
+##### Owner setup for the AI pilot
+
+1. In a disposable repository, try the workflow with the same Actions event policy and branch protection. Verify that CI wake-ups identify the exact live PR, a ready event triggers review, missing secrets skip with a notice, model calls have no tools, and usage reservations survive cancellations and deduplicate replays. Test a commit through the app and confirm that it starts CI. Verify that the app cannot write protected branches or tags, that invalid patches produce no commit, and that a fix does not carry forward risk approval. Keep the pilot disabled until these checks pass.
+2. Create `ai-pilot-provider` and `ai-pilot-writer` in GitHub Actions environments. Limit each environment to the branch `main` under **Selected branches and tags**. Include no tag or PR ref. Protect `main` and turn off environment protection bypass. Store `CLAUDE_CODE_OAUTH_TOKEN` in the provider environment. Turn Claude usage credits and auto-reload off for the subscription used by this pilot, and keep the billing cap for out-of-plan calls at zero. Rotate the token when needed and revoke it if exposed.
+3. Create a dedicated, private GitHub App for the publisher. Grant Contents read/write and the implicit Metadata read permission. Install it exclusively on this repository. Give it no rule bypass. Apply a branch ruleset restricting creation, update, and deletion outside `autofix/*` and a tag ruleset restricting those operations on all tags. Give the maintainer a bypass for those two rulesets only where needed for repository work. Keep the existing rules for `main` active. Verify both rulesets in the disposable repository. Add the app's client ID as `CLAUDE_AUTOFIX_APP_ID` and its private key as `CLAUDE_AUTOFIX_APP_PRIVATE_KEY` in the writer environment. Revoke a suspected key immediately. Precreate the repository's `needs-human` label.
+4. Define the repository Actions variable `MDS_AI_PILOT` only after creating the provider environment. Its value is a JSON object with an ISO UTC `start` and a `prs` array of at most ten entries. Verify that each entry's GitHub author has write access before including the numeric `author` ID. For review alone, include the PR `number` and `author`. To authorize autofix, also add the exact branch of the form `autofix/fix-name` and its 40-character `head` commit ID. Review the initial head and leave auto-merge disabled on that PR. Confirm the new head yourself after an author push or rebase before updating the grant.
+
+   ```json
+   {
+     "start": "2026-12-13T00:00:00Z",
+     "prs": [
+       { "number": 123, "author": 456 },
+       {
+         "number": 124,
+         "author": 456,
+         "branch": "autofix/fix-theme",
+         "head": "0123456789abcdef0123456789abcdef01234567"
+       }
+     ]
+   }
+   ```
+
+5. After verifying advisory review and creating the writer environment, set `MDS_AUTOFIX_ENABLED` to `true`. Remove that variable to stop autofix or remove `MDS_AI_PILOT` to stop both for subsequent runs. Allow at most four review sessions and three fix sessions per PR during the 14-day window. Each session has a one-turn and five-minute limit. Keep the same start time and PR cohort and retain Actions run and job history throughout the window. An exhausted subscription stops provider calls without a billable fallback. If an app commit cannot be verified in the workflow record, inspect the branch before authorizing any further write.
 
 #### Risk gate
 
@@ -150,7 +184,7 @@ Record each observed result on MDS-4. Keep production rules and agent auto-merge
 
 #### Pull requests from forks
 
-External contributions get an AI review with restricted tools. They are never auto-fixed nor auto-merged: the maintainer merges them. `claude-code-action` skips fork PRs and restricts authors without write access by default; keep it that way.
+External contributions use the normal secret-free CI. The maintainer reviews and merges them manually.
 
 #### Dependency updates
 
