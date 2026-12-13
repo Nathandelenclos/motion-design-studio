@@ -149,9 +149,12 @@ describe("project MCP server", () => {
     await writeFile(allowed, JSON.stringify(["costs"]));
     await connect(allowed);
     expect((await client.listTools()).tools.map(({ name }) => name)).toEqual(["costs"]);
-    expect(await client.callTool({ name: "script", arguments: { videoSlug: "demo" } })).toMatchObject({
-      isError: true,
+    expect(await client.callTool({ name: "costs" })).toMatchObject({
+      structuredContent: { total: 0 },
     });
+    const denied = await client.callTool({ name: "script", arguments: { videoSlug: "demo" } });
+    expect(denied).toMatchObject({ isError: true });
+    expect(JSON.stringify(denied)).not.toContain(script.scenes[0].narration);
   });
 
   it("refuses an allowlist that tries to grant render", async () => {

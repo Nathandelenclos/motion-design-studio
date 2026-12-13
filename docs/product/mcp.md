@@ -1,8 +1,9 @@
 # Connect an MCP client
 
 The local MCP server reads one motion-design-studio project over stdio. It exposes `script` and
-`costs` by default. Rendering stays unavailable until project code runs with network egress
-blocked (MDS-53). Project creation, spending grants and settlement stay in the CLI.
+`costs` by default. Use the CLI to read theme documents. Rendering stays unavailable until project
+code runs with network egress blocked (MDS-53). Project creation, spending grants and settlement
+stay in the CLI.
 
 When `script` is called with `withRevision`, the result contains validated JSON and the
 revision of the source file on disk.
