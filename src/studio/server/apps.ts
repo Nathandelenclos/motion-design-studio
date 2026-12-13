@@ -145,6 +145,7 @@ export function createStudioApp({
         if (!confirms) return Response.json(await command.run(input.data));
         return Response.json(await command.run(input.data, {
           approvedRevision: pending?.revision,
+          expiresAt: pending?.expires,
           confirm: async (message, details) => {
             summary = message;
             preview = details;

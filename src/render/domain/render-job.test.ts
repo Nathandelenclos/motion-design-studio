@@ -1,10 +1,35 @@
 import { describe, expect, it } from "vitest";
-import { type RenderJobProgress, RenderQueue } from "./render-job.js";
+import { checkRenderApproval, type RenderJobProgress, RenderQueue } from "./render-job.js";
 
 function expected(path: string) {
   const media = { path, revision: null, parents: [] };
   return { videoSlug: "intro", media, receipt: { ...media, path: `${path}.json` } };
 }
+
+describe("render publication approval", () => {
+  const absent = expected("videos/intro/out/video.mp4");
+  const digest = (value: string) => value;
+
+  it("allows an unapproved first publication", () => {
+    expect(checkRenderApproval(absent, undefined, digest)).toEqual({ ok: true });
+  });
+
+  it.each(["media", "receipt"] as const)("binds approval to both targets when %s exists", (existing) => {
+    const snapshot = { ...absent, [existing]: { ...absent[existing], revision: "existing", parents: ["original"] } };
+    const targets = [snapshot.media, snapshot.receipt];
+    const currentRevision = JSON.stringify(targets.map(({ path, revision, parents }) => [path, revision, parents]));
+    expect(checkRenderApproval(snapshot, undefined, digest)).toEqual({
+      ok: false,
+      reason: "confirmation-required",
+      currentRevision,
+      targets: targets.map(({ path, revision }) => ({ path, revision })),
+    });
+    expect(checkRenderApproval(snapshot, currentRevision, digest)).toEqual({ ok: true });
+    expect(checkRenderApproval(absent, currentRevision, digest)).toEqual({ ok: false, reason: "stale-approval" });
+    const moved = { ...snapshot, [existing]: { ...snapshot[existing], parents: ["replacement"] } };
+    expect(checkRenderApproval(moved, currentRevision, digest)).toEqual({ ok: false, reason: "stale-approval" });
+  });
+});
 
 describe("render queue state", () => {
   it("keeps a terminal result when a late outcome arrives", () => {

@@ -166,6 +166,39 @@ describe("Studio render start approval", () => {
     expect((await app.post(approval)).status).toBe(409);
   });
 
+  it("refuses an approval that expires during render target preparation", async () => {
+    await write(media);
+    const issued = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(issued);
+    const prepare = app.queue.prepare.bind(app.queue);
+    try {
+      const { approval } = await challenge();
+      clock.mockReturnValue(issued + 119_999);
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      vi.spyOn(app.queue, "prepare").mockImplementationOnce(async (videoSlug) => {
+        started.resolve();
+        await resume.promise;
+        return prepare(videoSlug);
+      });
+
+      const pendingResponse = app.post(approval);
+      await started.promise;
+      clock.mockReturnValue(issued + 120_000);
+      resume.resolve();
+      const response = await pendingResponse;
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "conflict", message: "Approval expired or changed. Submit again." });
+      expect(app.queue.snapshot()).toEqual({ rendering: null, queued: [], recent: [] });
+      expect(renderer.render).not.toHaveBeenCalled();
+      expect(await readFile(join(project, media))).toEqual(original);
+      expect((await app.post(approval)).status).toBe(409);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("admits a first export with neither target present", async () => {
     expect((await app.post()).status).toBe(200);
     await settled("complete");

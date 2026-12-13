@@ -79,6 +79,7 @@ export class RenderJobQueue {
   async #render({ id, target, expected }: RenderReservation, signal: AbortSignal): Promise<boolean> {
     let outcome: RenderOutcome;
     let publication: Promise<RenderPublicationResult | undefined> | undefined;
+    let workerCleaned = false;
     try {
       signal.throwIfAborted();
       await this.ports.publication.verify(this.projectDirectory, expected);
@@ -100,6 +101,7 @@ export class RenderJobQueue {
           return result;
         },
       });
+      workerCleaned = true;
       outcome = { state: "failed" };
     } catch (error) {
       outcome = signal.aborted && error === signal.reason
@@ -109,7 +111,7 @@ export class RenderJobQueue {
 
     const result = publication && await publication;
     if (result) {
-      outcome = result.status === "cleanup-uncertain" ? { state: result.status, output: result.output }
+      outcome = result.status === "cleanup-uncertain" || !workerCleaned ? { state: "cleanup-uncertain", output: result.output }
         : { state: "complete", path: result.output };
     }
     const next = this.#queue.finish(id, outcome);

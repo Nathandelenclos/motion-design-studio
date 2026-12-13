@@ -4,6 +4,7 @@ export type DispatchErrorCode = CommandError["code"] | "budget-exceeded" | "unkn
 
 export type StudioApproval = {
   approvedRevision?: string;
+  expiresAt?: number;
   confirm?: (message: string, preview?: unknown) => Promise<boolean>;
 };
 

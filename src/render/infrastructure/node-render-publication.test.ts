@@ -102,6 +102,13 @@ describe("guarded render publication", () => {
     await expectNoStaging();
   });
 
+  it("returns a safe error when verification encounters invalid video settings", async () => {
+    const expected = await publisher.prepare(root, "demo");
+    await write(settings, "invalid settings");
+
+    await expect(publisher.verify(root, expected)).rejects.toThrow("The render targets could not be verified. Start a new render.");
+  });
+
   it.each([media, receipt])("preserves a file created at the expected-absent %s during staging", async (target) => {
     const expected = await publisher.prepare(root, "demo");
     const { mkdtemp } = await vi.importActual<typeof fs>("node:fs/promises");

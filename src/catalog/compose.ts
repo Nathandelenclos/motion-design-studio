@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { FitMusicUseCase, musicCommands } from "../music/index.js";
 import { RemotionMusicAudioFiles } from "../music/infrastructure/remotion-music-audio-files.js";
-import { agentCommands, AgentSessionError, RunAgentUseCase, type AgentApproval, type AgentEvent } from "../agent-bridge/index.js";
+import { agentCommands, AgentSessionError, RunAgentUseCase, type AgentEvent } from "../agent-bridge/index.js";
 import { type AgentConfiguration, agentDigest, configuredAgent, readAgentSettings } from "../agent-bridge/infrastructure/configured-agent.js";
 import { readGitWorktree } from "../agent-bridge/infrastructure/git-worktree.js";
 import { readMcpAllowlist, studioAgentReads } from "../mcp/project-scope.js";

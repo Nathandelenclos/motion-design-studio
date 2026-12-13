@@ -189,9 +189,13 @@ export class NodeRenderPublication implements RenderPublication {
   }
 
   async verify(root: string, expected: RenderPublicationExpectation): Promise<void> {
-    await checkFormat(root, expected);
-    await checkTarget(root, expected.receipt, maxDocumentBytes);
-    await checkTarget(root, expected.media, maxRenderMediaBytes);
+    try {
+      await checkFormat(root, expected);
+      await checkTarget(root, expected.receipt, maxDocumentBytes);
+      await checkTarget(root, expected.media, maxRenderMediaBytes);
+    } catch {
+      changed();
+    }
   }
 
   private async commit(root: string, expected: RenderPublicationExpectation, staged: StagedRender): Promise<RenderPublicationResult> {

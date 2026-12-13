@@ -14,6 +14,28 @@ export type RenderPublicationExpectation = Readonly<{
   receipt: RenderTargetExpectation;
 }>;
 
+export function checkRenderApproval(
+  expected: RenderPublicationExpectation,
+  approvedRevision: string | undefined,
+  digest: (value: string) => string,
+) {
+  const targets = [expected.media, expected.receipt];
+  if (approvedRevision === undefined && targets.every(({ revision }) => revision === null)) {
+    return { ok: true } as const;
+  }
+  const currentRevision = digest(JSON.stringify(targets.map(({ path, revision, parents }) => [path, revision, parents])));
+  if (approvedRevision === undefined) {
+    return {
+      ok: false,
+      reason: "confirmation-required",
+      currentRevision,
+      targets: targets.map(({ path, revision }) => ({ path, revision })),
+    } as const;
+  }
+  if (approvedRevision !== currentRevision) return { ok: false, reason: "stale-approval" } as const;
+  return { ok: true } as const;
+}
+
 export type RenderReservation = RenderJob & Readonly<{ expected: RenderPublicationExpectation }>;
 
 export type QueuedRenderJob = RenderJob & Readonly<{ state: "queued" }>;
@@ -122,7 +144,7 @@ export class RenderQueue {
     const active = this.#rendering;
     if (active?.id !== id) return;
     if (outcome.state === "cleanup-uncertain") {
-      // The publisher could not verify cleanup, so this launch keeps the reservation.
+      // Unconfirmed cleanup keeps the reservation for the rest of the launch.
       this.#rendering = { ...active, publication: Object.freeze({ status: "cleanup-uncertain", output: outcome.output }) };
       return;
     }

@@ -99,6 +99,28 @@ describe("render job queue", () => {
     ]));
   });
 
+  it("retains the slot when worker cleanup fails after publication", async () => {
+    vi.useFakeTimers();
+    const { queue, workers } = renderQueue();
+    queue.enqueue(expected(intro));
+    queue.enqueue(expected(demo));
+    await vi.waitFor(() => expect(workers).toHaveLength(1));
+    const worker = workers[0];
+    expect(worker.beginPublication()).toBe(true);
+    await worker.publish(staged);
+
+    worker.cleanup.reject(new Error("worker cleanup failed"));
+
+    await vi.waitFor(() => expect(queue.snapshot().rendering?.publication).toEqual({ status: "cleanup-uncertain", output: intro }));
+    expect(queue.snapshot().queued.map(({ target }) => target)).toEqual([demo]);
+    expect(queue.snapshot().recent).toEqual([]);
+    expect(queue.enqueue(expected(intro))).toEqual({ ok: false, reason: "duplicate-target" });
+    expect(workers).toHaveLength(1);
+    const shutdown = queue.shutdown();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(shutdown).resolves.toBe("cleanup-pending");
+  });
+
   it("rejects repeat starts while the same target is rendering or queued", () => {
     const { queue } = renderQueue();
     const first = queue.enqueue(expected(intro));
