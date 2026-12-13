@@ -57,8 +57,8 @@ scene source with their file and line.
 
 Each successful check writes a midpoint PNG per scene and a `contact-sheet.png` under a new
 folder in `videos/example/out/`. Open the contact sheet and inspect every scene before calling
-the video done. The report includes integrated loudness in LUFS when the mix has a measurable
-level. Use `--json` to get the artifact paths and frame numbers as structured output.
+the video done. The report includes integrated loudness in LUFS and true peak in dBTP for the
+continuous mix. Use `--json` to get the measurements, artifact paths, and frame numbers as structured output.
 
 ## Render a video
 

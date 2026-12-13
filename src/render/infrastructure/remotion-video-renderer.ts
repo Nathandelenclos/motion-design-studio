@@ -20,10 +20,10 @@ import {
 	type VideoChecker,
 	type VideoRenderer,
 } from "../application/ports/video-renderer.js";
-import { measureLoudness, writeContactSheet } from "./check-artifacts.js";
+import { checkAudioBatchSeconds, checkAudioSampleRate, measureLoudness, writeContactSheet } from "./check-artifacts.js";
 import { checkSceneSource } from "./check-scene-source.js";
-import { createRemotionEntry } from "./remotion-entry.js";
 import { publishFile } from "./publish-file.js";
+import { createRemotionEntry, remotionSceneFiles } from "./remotion-entry.js";
 import { toSubRip } from "./subrip.js";
 import { renderAssetPaths, renderOutputName, renderReceiptDirectory, renderReceiptPath } from "../domain/render-fingerprint.js";
 
@@ -113,78 +113,43 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 		}
 	}
 
-	async check(input: Parameters<VideoChecker["check"]>[0]) {
-		const { video, midpoints, reportProgress } = input;
-		return this.withVideoBundle(input, async ({ work, out, serveUrl, browserOptions }) => {
-			const { ensureBrowser, openBrowser, renderMedia, renderStill, selectComposition } = await import("@remotion/renderer");
-			const directory = `check-${randomUUID()}`;
-			const artifacts = join(work, "artifacts");
-			const projectPath = `videos/${video.id}/out/${directory}`;
-			const contactSheet = "contact-sheet.png";
-			const stills = midpoints.map(({ sceneId, frame }, index) => ({
-				sceneId,
-				frame,
-				file: `scene-${index + 1}.png`,
-			}));
-			await mkdir(artifacts);
-			let loudnessLufs: number | null;
-			try {
-				const status = await ensureBrowser(browserOptions);
-				if (!("path" in status)) throw new Error("No render browser available.");
-				const browser = await openBrowser("chrome", { browserExecutable: status.path, logLevel: "error" });
-				try {
-					const options = { serveUrl, puppeteerInstance: browser, ...browserOptions };
-					const composition = await selectComposition({ id: video.id, ...options });
-					for (const { frame, file } of stills) {
-						await renderStill({ composition, frame, output: join(artifacts, file), imageFormat: "png", ...options });
-					}
-					const audio = join(work, "mix.wav");
-					await renderMedia({
-						composition,
-						codec: "wav",
-						enforceAudioTrack: true,
-						outputLocation: audio,
-						concurrency: 1,
-						onProgress: ({ progress }) => reportProgress?.("render", Math.min(progress, 0.99)),
-						...options,
-					});
-					loudnessLufs = await measureLoudness(audio);
-				} finally {
-					await browser.close({ silent: true });
-				}
-				await writeContactSheet(stills.map(({ file }) => join(artifacts, file)), join(artifacts, contactSheet), work, video.format);
-			} catch {
-				throw new RenderError("check-failed", "Could not render the check artifacts.");
-			}
-			await assertLocalDirectory(out);
-			await rename(artifacts, join(out, directory));
-			reportProgress?.("render", 1);
-			return {
-				stills: stills.map(({ sceneId, frame, file }) => ({ sceneId, frame, path: `${projectPath}/${file}` })),
-				contactSheet: `${projectPath}/${contactSheet}`,
-				loudnessLufs,
-			};
-		}, checkSceneSource);
-	}
-
-	private async withVideoBundle<Result>(
-		{ projectDirectory, video, reportProgress }: Parameters<VideoRenderer["render"]>[0],
-		run: (bundle: VideoBundle) => Promise<Result>,
-		checkScene?: Parameters<typeof createRemotionEntry>[3],
-	) {
+	async check({
+		projectDirectory,
+		video,
+		midpoints,
+		reportProgress,
+	}: Parameters<VideoChecker["check"]>[0]) {
 		const root = await realpath(projectDirectory);
 		const videoDirectory = join(root, "videos", video.id);
 		const out = join(videoDirectory, "out");
 		await assertLocalDirectory(videoDirectory);
-		await mkdir(out).catch((error: NodeJS.ErrnoException) => {
-			if (error.code !== "EEXIST") throw error;
+		const outEntry = await lstat(out).catch((error: NodeJS.ErrnoException) => {
+			if (error.code !== "ENOENT") throw error;
+			return undefined;
 		});
-		await assertLocalDirectory(out);
+		if (outEntry) await assertLocalDirectory(out);
+		for await (const { path, absolutePath } of remotionSceneFiles(
+			root,
+			video,
+		)) {
+			await checkSceneSource(absolutePath, path);
+		}
 
-		const work = await mkdtemp(join(out, ".render-"));
+		const work = await mkdtemp(join(videoDirectory, ".check-"));
 		try {
-			const serveUrl = await this.prepareBundle(root, video, work, reportProgress, undefined, checkScene);
-			reportProgress?.("render", 0);
+			const serveUrl = await this.prepareBundle(
+				root,
+				video,
+				work,
+				reportProgress,
+			);
+			const {
+				ensureBrowser,
+				openBrowser,
+				renderMedia,
+				renderStill,
+				selectComposition,
+			} = await import("@remotion/renderer");
 			const browserOptions = {
 				logLevel: "error",
 				onBrowserDownload() {
@@ -192,7 +157,121 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 					return { version: null, onProgress: () => {} };
 				},
 			} as const;
-			return await run({ work, out, serveUrl, browserOptions });
+
+			const directory = `check-${randomUUID()}`;
+			const artifacts = join(work, "artifacts");
+			const projectPath = `videos/${video.id}/out/${directory}`;
+			const contactSheet = "contact-sheet.png";
+			const stills = midpoints.map(({ sceneId, frame }, index) => ({
+				sceneId,
+				frame,
+				path: `${projectPath}/scene-${index + 1}.png`,
+			}));
+			await mkdir(artifacts);
+			reportProgress?.("render", 0);
+
+			let measurements: Awaited<ReturnType<typeof measureLoudness>>;
+			try {
+				const status = await ensureBrowser(browserOptions);
+				if (!("path" in status))
+					throw new Error("No render browser available.");
+				const browser = await openBrowser("chrome", {
+					browserExecutable: status.path,
+					logLevel: "error",
+				});
+				try {
+					const options = {
+						serveUrl,
+						puppeteerInstance: browser,
+						...browserOptions,
+					};
+					const composition = await selectComposition({
+						id: video.id,
+						...options,
+					});
+
+					async function* stillFiles() {
+						for (const [index, { frame }] of midpoints.entries()) {
+							const output = join(artifacts, `scene-${index + 1}.png`);
+							await renderStill({
+								composition,
+								frame,
+								output,
+								imageFormat: "png",
+								...options,
+							});
+							yield output;
+						}
+					}
+
+					async function* audioChunks() {
+						const audio = join(work, "mix.wav");
+						const batchSize = composition.fps * checkAudioBatchSeconds;
+						for (
+							let first = 0;
+							first < composition.durationInFrames;
+							first += batchSize
+						) {
+							const end = Math.min(
+								first + batchSize,
+								composition.durationInFrames,
+							);
+							try {
+								await renderMedia({
+									...options,
+									composition,
+									codec: "wav",
+									enforceAudioTrack: true,
+									outputLocation: audio,
+									sampleRate: checkAudioSampleRate,
+									frameRange: [first, end - 1],
+									concurrency: 1,
+									onProgress: ({ progress }) =>
+										reportProgress?.(
+											"render",
+											Math.min(
+												0.99,
+												(first + progress * (end - first)) /
+													composition.durationInFrames,
+											),
+										),
+								});
+								yield audio;
+							} finally {
+								await rm(audio, { force: true });
+							}
+						}
+					}
+
+					await writeContactSheet(
+						stillFiles(),
+						midpoints.length,
+						join(artifacts, contactSheet),
+						work,
+						video.format,
+					);
+					measurements = await measureLoudness(audioChunks());
+				} finally {
+					await browser.close({ silent: true });
+				}
+			} catch {
+				throw new RenderError(
+					"check-failed",
+					"Could not render the check artifacts.",
+				);
+			}
+
+			await mkdir(out).catch((error: NodeJS.ErrnoException) => {
+				if (error.code !== "EEXIST") throw error;
+			});
+			await assertLocalDirectory(out);
+			await rename(artifacts, join(out, directory));
+			reportProgress?.("render", 1);
+			return {
+				stills,
+				contactSheet: `${projectPath}/${contactSheet}`,
+				...measurements,
+			};
 		} finally {
 			await rm(work, { recursive: true, force: true });
 		}
@@ -204,7 +283,6 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 		work: string,
 		reportProgress?: Parameters<VideoRenderer["render"]>[0]["reportProgress"],
 		reportFiles?: (files: Iterable<string>) => void,
-		checkScene?: Parameters<typeof createRemotionEntry>[3],
 	) {
 		const root = await realpath(projectDirectory);
 		const publicDir = join(work, "public");
@@ -215,7 +293,7 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 
 		const entryPoint = join(work, "entry.jsx");
 		const physicsBakes = await this.stagePhysics(root, video, publicDir);
-		await writeFile(entryPoint, await createRemotionEntry(root, video, physicsBakes, checkScene));
+		await writeFile(entryPoint, await createRemotionEntry(root, video, physicsBakes));
 		const { bundle } = await import("@remotion/bundler");
 		reportProgress?.("bundle", 0);
 		let compilationError: string | undefined;
@@ -269,13 +347,6 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 
 	}
 }
-
-type VideoBundle = {
-	work: string;
-	out: string;
-	serveUrl: string;
-	browserOptions: Pick<RenderMediaOptions, "logLevel" | "onBrowserDownload">;
-};
 
 function describeCompilationError(
 	root: string,

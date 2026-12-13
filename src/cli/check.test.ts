@@ -10,12 +10,13 @@ import {
 	selectComposition,
 } from "@remotion/renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { commands } from "../catalog/compose.js";
+import { commands, composeInit } from "../catalog/compose.js";
 import { runCli } from "./run.js";
 
-const { close, contactSheet } = vi.hoisted(() => ({
+const { close, contactSheet, measure } = vi.hoisted(() => ({
 	close: vi.fn(),
 	contactSheet: vi.fn(),
+	measure: vi.fn(),
 }));
 vi.mock("@remotion/bundler", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@remotion/bundler")>()),
@@ -29,8 +30,10 @@ vi.mock("@remotion/renderer", () => ({
 	selectComposition: vi.fn(),
 }));
 vi.mock("../render/infrastructure/check-artifacts.js", () => ({
+	checkAudioBatchSeconds: 10,
+	checkAudioSampleRate: 48_000,
 	writeContactSheet: contactSheet,
-	measureLoudness: async () => -18.2,
+	measureLoudness: measure,
 }));
 
 const output = { log: vi.fn(), error: vi.fn() };
@@ -41,8 +44,7 @@ beforeEach(async () => {
 	vi.resetAllMocks();
 	project = await mkdtemp(join(tmpdir(), "mds-check-"));
 	const initialized = join(project, "project");
-	expect(await runCli(["init", initialized, "--no-install"], output)).toBe(0);
-	output.log.mockClear();
+	await composeInit({ load: async () => [] }).run({ directory: initialized, install: false });
 	const file = join(initialized, videoPath, "script.json");
 	const script = JSON.parse(await readFile(file, "utf8"));
 	script.scenes[0].targetDurationSeconds = 1;
@@ -79,13 +81,16 @@ beforeEach(async () => {
 		await writeFile(String(output), String(frame));
 		return { buffer: null, contentType: "image/png" };
 	});
-	contactSheet.mockImplementation(async (paths: string[], output: string) => {
-		await writeFile(
-			output,
-			(await Promise.all(paths.map((path) => readFile(path, "utf8")))).join(
-				",",
-			),
-		);
+	contactSheet.mockImplementation(
+		async (paths: AsyncIterable<string>, _count: number, output: string) => {
+			const frames: string[] = [];
+			for await (const path of paths) frames.push(await readFile(path, "utf8"));
+			await writeFile(output, frames.join(","));
+		},
+	);
+	measure.mockImplementation(async (paths: AsyncIterable<string>) => {
+		for await (const path of paths) expect(path).toMatch(/mix\.wav$/);
+		return { loudnessLufs: -18.2, truePeakDbtp: -2.35 };
 	});
 	vi.mocked(renderMedia).mockResolvedValue({
 		buffer: null,
@@ -134,13 +139,68 @@ describe("check command", () => {
 		expect(renderMedia).toHaveBeenCalledWith(
 			expect.objectContaining({ codec: "wav" }),
 		);
-		expect(JSON.parse(output.log.mock.lastCall?.[0]).loudnessLufs).toBe(-18.2);
+		expect(JSON.parse(output.log.mock.lastCall?.[0])).toMatchObject({
+			loudnessLufs: -18.2,
+			truePeakDbtp: -2.35,
+		});
+	});
+
+	it("measures a continuous mix in consecutive bounded frame ranges", async () => {
+		const root = join(project, "project");
+		const composition = await selectComposition({
+			id: "example",
+			serveUrl: "bundle",
+		});
+		vi.mocked(selectComposition).mockResolvedValue({
+			...composition,
+			durationInFrames: 725,
+		});
+		expect(await runCli(["check", "example"], output, root)).toBe(0);
+		expect(
+			vi.mocked(renderMedia).mock.calls.map(([options]) => options.frameRange),
+		).toEqual([
+			[0, 299],
+			[300, 599],
+			[600, 724],
+		]);
+		expect(measure).toHaveBeenCalledTimes(1);
+		expect(output.log.mock.lastCall?.[0]).toContain("-18.2 LUFS, -2.35 dBTP");
+	});
+
+	it("reports the original line of a static color binding", async () => {
+		const root = join(project, "project");
+		const path = `${videoPath}/scenes/intro.tsx`;
+		await writeFile(
+			join(root, path),
+			'const accent = "#fff";\nconst shade = accent;\nexport default () => <div style={{ color: shade }} />;',
+		);
+		expect(await runCli(["check", "example"], output, root)).toBe(1);
+		expect(output.error).toHaveBeenLastCalledWith(
+			`${path}:1 Use a theme token for colors.`,
+		);
+		expect(bundle).not.toHaveBeenCalled();
+	});
+
+	it("leaves out absent when a scene fails source validation", async () => {
+		const root = join(project, "project");
+		const directory = join(root, videoPath);
+		await rm(join(directory, "out"), { recursive: true });
+		await writeFile(
+			join(directory, "scenes/intro.tsx"),
+			'export default () => <div style={{ color: "#fff" }} />;',
+		);
+		const entries = await readdir(directory);
+		expect(await runCli(["check", "example"], output, root)).toBe(1);
+		expect(await readdir(directory)).toEqual(entries);
+		expect(bundle).not.toHaveBeenCalled();
 	});
 
 	it.each([
 		"<div style={{ border: 0, outline: 0, background: 0 }} />",
 		'<div>{["#100", "#2026", "lab(s)"].join(" ")}</div>',
 		'{ const data = { Date: "Monday", colorStops: 3 }; return <div>{data.Date}</div>; }',
+		"{ const Math = { random: () => 1 }, Date = { now: () => 0 }; return <div>{Math.random() + Date.now()}</div>; }",
+		'{ const accent = "#100"; { const accent = "currentColor"; return <div style={{ color: accent }} />; } }',
 	])("accepts scene text and layout %s", async (scene) => {
 		const root = join(project, "project");
 		await writeFile(
@@ -153,6 +213,10 @@ describe("check command", () => {
 	it.each([
 		['<div style={{ color: "#fff" }} />', "Use a theme token for colors."],
 		['<rect fill="rebeccapurple" />', "Use a theme token for colors."],
+		[
+			'<div style={{ backgroundImage: "linear-gradient(#fff, #000)" }} />',
+			"Use a theme token for colors.",
+		],
 		[
 			'<div style={{ border: "1px solid red" }} />',
 			"Use a theme token for colors.",
@@ -178,12 +242,28 @@ describe("check command", () => {
 		["window.Math.random()", "Use seeded randomness instead of Math.random."],
 		["Math[`random`]()", "Use seeded randomness instead of Math.random."],
 		[
+			"{ const M = Math; return M.random(); }",
+			"Use seeded randomness instead of Math.random.",
+		],
+		[
+			"{ const r = Math.random; return r(); }",
+			"Use seeded randomness instead of Math.random.",
+		],
+		[
 			"{ const { random } = Math; return random(); }",
 			"Use seeded randomness instead of Math.random.",
 		],
 		["Date.now()", "Use the frame clock instead of Date."],
 		["new Date()", "Use the frame clock instead of Date."],
 		["globalThis['Date'].now()", "Use the frame clock instead of Date."],
+		[
+			"{ const { Date: Clock } = globalThis; return Clock.now(); }",
+			"Use the frame clock instead of Date.",
+		],
+		[
+			"{ const Clock = globalThis.Date; return Clock.now(); }",
+			"Use the frame clock instead of Date.",
+		],
 	])(
 		"rejects %s with its source location before bundling",
 		async (expression, message) => {
@@ -235,6 +315,8 @@ describe("check command", () => {
 
 	it("publishes no partial artifacts after a rendering failure", async () => {
 		const root = join(project, "project");
+		const out = join(root, videoPath, "out");
+		await rm(out, { recursive: true });
 		vi.mocked(renderStill).mockRejectedValueOnce(
 			new Error("private provider details"),
 		);
@@ -242,7 +324,7 @@ describe("check command", () => {
 		expect(output.error).toHaveBeenCalledWith(
 			"Could not render the check artifacts.",
 		);
-		expect(await readdir(join(root, videoPath, "out"))).toEqual([]);
+		await expect(readdir(out)).rejects.toMatchObject({ code: "ENOENT" });
 		expect(close).toHaveBeenCalledTimes(1);
 	});
 });

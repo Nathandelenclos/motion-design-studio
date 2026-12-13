@@ -143,7 +143,7 @@ describe("project MCP server", () => {
     });
   });
 
-  it.each(["init", "costs-settle", "spending-grant", "bake", "render", "voice", "keys", "script-write", "theme-write"])(
+  it.each(["init", "costs-settle", "spending-grant", "bake", "render", "check", "voice", "keys", "script-write", "theme-write"])(
     "denies a direct call to %s",
     async (name) => {
       await connect();
@@ -190,9 +190,9 @@ describe("project MCP server", () => {
     expect(JSON.stringify(denied)).not.toContain(script.scenes[0].narration);
   });
 
-  it("refuses an allowlist that tries to grant render", async () => {
+  it.each(["render", "check"])("refuses an allowlist that tries to grant %s", async (command) => {
     const allowed = join(fixture, "allowed.json");
-    await writeFile(allowed, JSON.stringify(["render"]));
+    await writeFile(allowed, JSON.stringify([command]));
     await expect(connect(allowed)).rejects.toThrow("unavailable command");
   });
 

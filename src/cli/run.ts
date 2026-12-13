@@ -151,8 +151,9 @@ function checkHandler() {
         },
       });
       if (json) return JSON.stringify(result);
-      const loudness = result.loudnessLufs === null ? "no measurable audio" : `${result.loudnessLufs} LUFS`;
-      return `${result.contactSheet} (${result.stills.length} stills, ${loudness})`;
+      const loudness = result.loudnessLufs === null ? "no measurable loudness" : `${result.loudnessLufs} LUFS`;
+      const peak = result.truePeakDbtp === null ? "no measurable peak" : `${result.truePeakDbtp} dBTP`;
+      return `${result.contactSheet} (${result.stills.length} stills, ${loudness}, ${peak})`;
     },
   };
 }

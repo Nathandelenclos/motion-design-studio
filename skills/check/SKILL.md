@@ -18,4 +18,5 @@ If the command fails, use its diagnostic to fix the scene or script and run
 the check again. On success, open the PNG at `contactSheet` and inspect each
 scene before declaring the video complete. Open a scene's midpoint PNG from
 `stills` when you need more detail. Report the contact-sheet path and any
-remaining issues. `loudnessLufs` is null when the mix has no measurable level.
+remaining issues. `loudnessLufs` gives integrated loudness and `truePeakDbtp`
+gives true peak. Each is null when that measurement has no finite value.

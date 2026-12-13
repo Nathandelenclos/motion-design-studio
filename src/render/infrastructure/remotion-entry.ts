@@ -8,7 +8,6 @@ export async function createRemotionEntry(
 	project: string,
 	video: VideoComposition,
 	physicsBakes: readonly BakedPhysicsAsset[],
-	checkScene?: (absolutePath: string, relativePath: string) => Promise<void>,
 ) {
 	const imports = [
 		'import { Sequence } from "remotion";',
@@ -19,15 +18,8 @@ export async function createRemotionEntry(
 	if (sounds) imports.push(`import sounds from ${JSON.stringify(sounds)};`);
 
 	const sequences: string[] = [];
-	for (const [
-		index,
-		{ id, from, durationInFrames },
-	] of video.scenes.entries()) {
-		if (durationInFrames === 0) continue;
-		const path = `videos/${video.id}/scenes/${id}.tsx`;
-		const scene = await projectFile(project, path);
-		await checkScene?.(scene, path);
-		imports.push(`import Scene${index} from ${JSON.stringify(scene)};`);
+	for await (const { index, absolutePath, from, durationInFrames } of remotionSceneFiles(project, video)) {
+		imports.push(`import Scene${index} from ${JSON.stringify(absolutePath)};`);
 		sequences.push(
 			`<Sequence from={${from}} durationInFrames={${durationInFrames}}><Scene${index} {...props} wordTimings={props.video.scenes[${index}].wordTimings ?? []} /></Sequence>`,
 		);
@@ -39,6 +31,14 @@ function Video(props) {
 }
 registerVideoCompositions([${JSON.stringify(video)}], Video, { tokens${sounds ? ", sounds" : ""}, physicsBakes: ${JSON.stringify(physicsBakes)} });
 `;
+}
+
+export async function* remotionSceneFiles(project: string, video: VideoComposition) {
+	for (const [index, { id, from, durationInFrames }] of video.scenes.entries()) {
+		if (durationInFrames === 0) continue;
+		const path = `videos/${video.id}/scenes/${id}.tsx`;
+		yield { index, path, absolutePath: await projectFile(project, path), from, durationInFrames };
+	}
 }
 
 async function projectFile(project: string, relative: string): Promise<string>;

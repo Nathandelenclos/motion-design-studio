@@ -21,7 +21,7 @@ const colorNames = new Set(
   turquoise violet wheat white whitesmoke yellow yellowgreen`.split(/\s+/),
 );
 const colorProperty =
-	/(?:colou?rs?$|^(?:palette|fill|stroke|background|border(?:top|right|bottom|left)?|outline|(?:box|text)?shadow)$)/i;
+	/(?:colou?rs?$|^(?:palette|fill|stroke|background(?:-?image)?|border(?:-?image|top|right|bottom|left)?|outline|(?:box|text)?shadow)$)/i;
 const colorLiteral =
 	/(?:^|[\s,(])#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})(?=$|[\s,;)]|!important)|\b(?:rgba?|hsla?|hwb|(?:ok)?(?:lab|lch))\(\s*[-+.\d]|\bcolor\(\s*[a-z-]+\s+[-+.\d]/i;
 const globalObjects = new Set(["globalThis", "window", "self"]);
@@ -79,16 +79,6 @@ function propertyName(
 	return syntaxName(property);
 }
 
-function isGlobal(value: unknown, name: string) {
-	if (!isSyntaxNode(value)) return false;
-	return (
-		(value.type === "Identifier" && value.name === name) ||
-		(value.type === "MemberExpression" &&
-			propertyName(value.property, value.computed) === name &&
-			globalObjects.has(syntaxName(value.object) ?? ""))
-	);
-}
-
 function hasHardCodedColor(text: string) {
 	const value = text
 		.toLowerCase()
@@ -124,95 +114,244 @@ export async function checkSceneSource(
 	const sourceMap = new SourceMap(JSON.parse(map));
 	const parser = new webpack.javascript.JavascriptParser("module");
 	parser.hooks.program.tap("MotionDesignStudioCheck", (program) => {
-		visit(program);
+		index(program, { names: new Map() });
+		inspect(program);
 		return true; // Stop after parsing, before webpack expects a module and compilation.
 	});
+
+	const scopes = new WeakMap<SyntaxNode, Scope>();
+	const declared = new WeakMap<SyntaxNode, Binding>();
 	parser.parse(code, { source: code } as Parameters<typeof parser.parse>[1]);
 
-	function visit(
-		value: unknown,
-		parent?: SyntaxNode,
-		colorValue = false,
-	): void {
-		if (Array.isArray(value)) {
-			for (const child of value) visit(child, parent, colorValue);
-			return;
-		}
-		if (!isSyntaxNode(value)) return;
-		let message: string | undefined;
-		if (
-			isGlobal(value, "Date") &&
-			!(parent?.type === "MemberExpression" && parent.property === value) &&
-			!(parent?.type === "Property" && parent.key === value)
-		) {
-			message = "Use the frame clock instead of Date.";
-		}
-		if (
-			value.type === "MemberExpression" &&
-			isGlobal(value.object, "Math") &&
-			propertyName(value.property, value.computed) === "random"
-		) {
-			message = "Use seeded randomness instead of Math.random.";
-		}
-		if (
-			value.type === "VariableDeclarator" &&
-			isGlobal(value.init, "Math") &&
-			isSyntaxNode(value.id) &&
-			value.id.type === "ObjectPattern" &&
-			Array.isArray(value.id.properties) &&
-			value.id.properties.some(
-				(property: unknown) =>
-					isSyntaxNode(property) &&
-					property.type === "Property" &&
-					propertyName(property.key, property.computed) === "random",
-			)
-		) {
-			message = "Use seeded randomness instead of Math.random.";
-		}
+	function originOf(value: SyntaxNode) {
 		const start = value.loc?.start;
 		const origin = start && sourceMap.findEntry(start.line - 1, start.column);
-		if (colorValue) {
-			const text = literalText(value);
-			if (
-				(text !== undefined && hasHardCodedColor(text)) ||
-				(value.type === "Literal" &&
-					typeof value.value === "number" &&
-					origin &&
-					"originalLine" in origin &&
-					/^0x[\da-f]{1,6}\b/i.test(
-						lines[origin.originalLine]?.slice(origin.originalColumn) ?? "",
-					))
-			) {
-				message = "Use a theme token for colors.";
+		return origin && "originalLine" in origin ? origin : undefined;
+	}
+
+	function report(value: SyntaxNode, message: string): never {
+		const origin = originOf(value);
+		const line = origin ? `:${origin.originalLine + 1}` : "";
+		throw new RenderError("check-failed", `${relativePath}${line} ${message}`);
+	}
+
+	function bind(
+		pattern: unknown,
+		scope: Scope,
+		initial?: SyntaxNode,
+		members: readonly string[] = [],
+	) {
+		if (!isSyntaxNode(pattern)) return;
+		if (pattern.type === "Identifier" && typeof pattern.name === "string") {
+			const binding = { initial, members };
+			scope.names.set(pattern.name, binding);
+			declared.set(pattern, binding);
+		} else if (
+			pattern.type === "ObjectPattern" &&
+			Array.isArray(pattern.properties)
+		) {
+			for (const property of pattern.properties) {
+				if (!isSyntaxNode(property)) continue;
+				const key = propertyName(property.key, property.computed);
+				if (property.type === "Property")
+					bind(property.value, scope, key === undefined ? undefined : initial, [
+						...members,
+						key ?? "",
+					]);
+				if (property.type === "RestElement") bind(property.argument, scope);
 			}
+		} else if (
+			pattern.type === "ArrayPattern" &&
+			Array.isArray(pattern.elements)
+		) {
+			for (const [index, element] of pattern.elements.entries())
+				bind(element, scope, initial, [...members, String(index)]);
+		} else if (pattern.type === "AssignmentPattern") {
+			bind(pattern.left, scope);
+		} else if (pattern.type === "RestElement") {
+			bind(pattern.argument, scope);
 		}
-		if (message) {
-			const line =
-				origin && "originalLine" in origin ? `:${origin.originalLine + 1}` : "";
-			throw new RenderError(
-				"check-failed",
-				`${relativePath}${line} ${message}`,
+	}
+
+	function index(
+		value: unknown,
+		parent: Scope,
+		varScope = parent,
+		declarationKind?: unknown,
+	) {
+		if (!isSyntaxNode(value)) return;
+		if (
+			value.type === "FunctionDeclaration" ||
+			value.type === "ClassDeclaration"
+		)
+			bind(value.id, parent);
+		const isFunction =
+			value.type === "FunctionDeclaration" ||
+			value.type === "FunctionExpression" ||
+			value.type === "ArrowFunctionExpression";
+		const scope =
+			isFunction || blockScopes.has(value.type)
+				? { names: new Map<string, Binding>(), parent }
+				: parent;
+		if (isFunction) {
+			varScope = scope;
+			if (value.type === "FunctionExpression") bind(value.id, scope);
+			if (Array.isArray(value.params))
+				for (const param of value.params) bind(param, scope);
+		}
+		if (value.type === "CatchClause") bind(value.param, scope);
+		if (value.type === "ClassExpression") bind(value.id, scope);
+		if (value.type.startsWith("Import") && "local" in value)
+			bind(value.local, scope);
+		if (value.type === "VariableDeclarator") {
+			bind(
+				value.id,
+				declarationKind === "var" ? varScope : scope,
+				declarationKind === "const" && isSyntaxNode(value.init)
+					? value.init
+					: undefined,
 			);
 		}
+		scopes.set(value, scope);
+		for (const [, child] of children(value))
+			index(child, scope, varScope, value.kind);
+	}
 
-		for (const [field, child] of Object.entries(value)) {
-			const key =
-				value.type === "Property" && field === "value"
-					? value.key
-					: value.type === "VariableDeclarator" && field === "init"
-						? value.id
-						: value.type === "AssignmentPattern" && field === "right"
-							? value.left
-							: undefined;
-			const isColor =
-				colorProperty.test(syntaxName(key) ?? "") ||
-				(colorValue &&
-					((value.type === "ConditionalExpression" &&
-						(field === "consequent" || field === "alternate")) ||
-						value.type === "LogicalExpression" ||
-						value.type === "ArrayExpression" ||
-						(value.type === "TemplateLiteral" && field === "quasis")));
-			visit(child, value, isColor);
+	function bindingOf(value: SyntaxNode): Binding | undefined {
+		if (value.type !== "Identifier" || typeof value.name !== "string") return;
+		for (let scope = scopes.get(value); scope; scope = scope.parent) {
+			const binding = scope.names.get(value.name);
+			if (binding) return binding;
 		}
+	}
+
+	function globalValue(
+		value: unknown,
+		seen = new Set<Binding>(),
+	): GlobalValue | undefined {
+		if (!isSyntaxNode(value)) return;
+		if (value.type === "MemberExpression") {
+			return globalMember(
+				globalValue(value.object, seen),
+				propertyName(value.property, value.computed),
+			);
+		}
+		if (value.type !== "Identifier" || typeof value.name !== "string") return;
+		const binding = bindingOf(value);
+		if (binding) {
+			if (!binding.initial || seen.has(binding)) return;
+			seen.add(binding);
+			return binding.members.reduce<GlobalValue | undefined>(
+				globalMember,
+				globalValue(binding.initial, seen),
+			);
+		}
+		if (globalObjects.has(value.name)) return "global";
+		if (value.name === "Math") return "math";
+		if (value.name === "Date") return "date";
+	}
+
+	function colorAt(
+		value: SyntaxNode,
+		seen = new Set<Binding>(),
+	): SyntaxNode | undefined {
+		const binding = bindingOf(value);
+		if (
+			binding?.initial &&
+			binding.members.length === 0 &&
+			!seen.has(binding)
+		) {
+			seen.add(binding);
+			return colorAt(binding.initial, seen);
+		}
+		const literal = literalText(value);
+		if (literal !== undefined && hasHardCodedColor(literal)) return value;
+		if (value.type === "Literal" && typeof value.value === "number") {
+			const origin = originOf(value);
+			if (
+				origin &&
+				/^0x[\da-f]{1,6}\b/i.test(
+					lines[origin.originalLine]?.slice(origin.originalColumn) ?? "",
+				)
+			)
+				return value;
+		}
+		for (const [field, child] of children(value)) {
+			const container =
+				value.type === "ArrayExpression" ||
+				value.type === "LogicalExpression" ||
+				(value.type === "ConditionalExpression" && field !== "test") ||
+				(value.type === "TemplateLiteral" && field === "quasis");
+			if (!container) continue;
+			const color = colorAt(child, seen);
+			if (color) return color;
+		}
+	}
+
+	function inspect(value: unknown, parent?: SyntaxNode, field?: string) {
+		if (!isSyntaxNode(value)) return;
+		const binding = declared.get(value);
+		const isName =
+			parent &&
+			((field === "key" && !parent.computed) ||
+				(parent.type === "MemberExpression" &&
+					field === "property" &&
+					!parent.computed) ||
+				field === "label" ||
+				parent.type.endsWith("Specifier"));
+		if (
+			!isName &&
+			(!binding || binding.members.length > 0) &&
+			parent?.type !== "ObjectPattern"
+		) {
+			const global = globalValue(value);
+			if (global === "date")
+				report(value, "Use the frame clock instead of Date.");
+			if (global === "random")
+				report(value, "Use seeded randomness instead of Math.random.");
+		}
+		const colorName =
+			parent?.type === "Property" && field === "value"
+				? parent.key
+				: parent?.type === "VariableDeclarator" && field === "init"
+					? parent.id
+					: parent?.type === "AssignmentPattern" && field === "right"
+						? parent.left
+						: undefined;
+		if (colorProperty.test(syntaxName(colorName) ?? "")) {
+			const color = colorAt(value);
+			if (color) report(color, "Use a theme token for colors.");
+		}
+		for (const [key, child] of children(value)) inspect(child, value, key);
+	}
+}
+
+type Binding = { initial?: SyntaxNode; members: readonly string[] };
+type Scope = { names: Map<string, Binding>; parent?: Scope };
+type GlobalValue = "global" | "math" | "date" | "random";
+const blockScopes = new Set([
+	"BlockStatement",
+	"CatchClause",
+	"ClassExpression",
+	"ForStatement",
+	"ForInStatement",
+	"ForOfStatement",
+	"SwitchStatement",
+]);
+
+function globalMember(
+	receiver: GlobalValue | undefined,
+	member: string | undefined,
+): GlobalValue | undefined {
+	if (receiver === "math" && member === "random") return "random";
+	if (receiver === "global" && member === "Math") return "math";
+	if (receiver === "global" && member === "Date") return "date";
+}
+
+function* children(node: SyntaxNode): Iterable<[string, SyntaxNode]> {
+	for (const [key, value] of Object.entries(node)) {
+		if (Array.isArray(value)) {
+			for (const child of value) if (isSyntaxNode(child)) yield [key, child];
+		} else if (isSyntaxNode(value)) yield [key, value];
 	}
 }

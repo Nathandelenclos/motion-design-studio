@@ -102,6 +102,7 @@ const checkOutput = z.strictObject({
   stills: z.array(z.strictObject({ sceneId: z.string(), frame: z.int().nonnegative(), path: z.string() })),
   contactSheet: z.string(),
   loudnessLufs: z.number().nullable(),
+  truePeakDbtp: z.number().nullable(),
 });
 
 export function checkCommand(checkVideo: CheckVideoUseCase) {

@@ -39,6 +39,7 @@ export interface VideoChecker {
 		stills: { sceneId: string; frame: number; path: string }[];
 		contactSheet: string;
 		loudnessLufs: number | null;
+		truePeakDbtp: number | null;
 	}>;
 }
 
