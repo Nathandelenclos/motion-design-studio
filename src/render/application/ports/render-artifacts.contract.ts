@@ -87,6 +87,14 @@ export function renderArtifactsContract(artifacts: RenderArtifacts) {
       await expect(artifacts.find(root, "demo", "mp4")).resolves.toEqual({ verified: true, matches: true });
     });
 
+    it("marks an MP4 receipt from before loudness normalization stale", async () => {
+      await record();
+      const saved = JSON.parse(await readFile(join(root, receipt), "utf8"));
+      saved.inputs = await artifacts.fingerprint(root, "demo");
+      await writeFile(join(root, receipt), JSON.stringify(saved));
+      await expect(artifacts.find(root, "demo", "mp4")).resolves.toEqual({ verified: true, matches: false });
+    });
+
     it("preserves a receipt replaced by another writer before recording", async () => {
       await record();
       const replacement = `${await readFile(join(root, receipt), "utf8")}\n`;

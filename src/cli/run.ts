@@ -42,6 +42,7 @@ type HandlerInput = {
     simulation?: string;
     expectedRevision?: string;
     subtitles?: string;
+    loudnessPreset?: string;
   };
   invocation: Invocation;
   json: boolean;
@@ -205,7 +206,7 @@ const handlers = {
         throw new CommandError("invalid-input", this.invalidArgumentsMessage);
       }
       const percentages = { bundle: -1, "browser-download": -1, render: -1 };
-      const result = await commands.render.run({ ...input, subtitles: values.subtitles }, {
+      const result = await commands.render.run({ ...input, subtitles: values.subtitles, loudnessPreset: values.loudnessPreset }, {
         projectDirectory: invocation.project ?? process.cwd(),
         reportProgress(phase, fraction) {
           const percentage = Math.min(100, Math.floor(fraction * 10) * 10);
@@ -524,6 +525,7 @@ export async function runCli(
         take: typeof values.take === "string" ? values.take : undefined,
         elevenlabsVoice: typeof values["elevenlabs-voice"] === "string" ? values["elevenlabs-voice"] : undefined,
         subtitles: typeof values.subtitles === "string" ? values.subtitles : undefined,
+        loudnessPreset: typeof values["loudness-preset"] === "string" ? values["loudness-preset"] : undefined,
         sceneId: typeof values.scene === "string" ? values.scene : undefined,
         simulation: typeof values.simulation === "string" ? values.simulation : undefined,
         expectedRevision: typeof values["expected-revision"] === "string" ? values["expected-revision"] : undefined,

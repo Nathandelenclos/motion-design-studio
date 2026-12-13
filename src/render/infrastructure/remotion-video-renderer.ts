@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import type { BundlerInternals } from "@remotion/bundler";
 import type { RenderInternals, RenderMediaOptions } from "@remotion/renderer";
+import { defaultLoudnessPreset } from "../../mix/index.js";
 import {
 	RenderError,
 	type ReportRenderProgress,
@@ -24,6 +25,7 @@ import {
 } from "../application/ports/video-renderer.js";
 import { checkAudioBatchSeconds, checkAudioSampleRate, measureLoudness, writeContactSheet } from "./check-artifacts.js";
 import { checkSceneSource } from "./check-scene-source.js";
+import { normalizeRenderAudio } from "./normalize-render-audio.js";
 import { publishFile } from "./publish-file.js";
 import { createRemotionEntry, remotionSceneFiles } from "./remotion-entry.js";
 import { openRenderNetwork, renderBundlePort } from "./render-network.js";
@@ -120,6 +122,8 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 			});
 			const extension = video.codec === "gif" ? "gif" : "mp4";
 			const outputLocation = join(work, `video.${extension}`);
+			const mix = extension === "mp4" ? join(work, "mix.wav") : undefined;
+			const exportPath = mix ? join(work, "normalized.mp4") : outputLocation;
 			const gif =
 				video.codec === "gif"
 					? gifTiming(video.durationInFrames, video.fps)
@@ -136,16 +140,24 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 						outputLocation,
 						...browserOptions,
 						...gif?.options,
+						...(mix && { separateAudioTo: mix, audioCodec: "pcm-16" as const }),
 						onDownload: (source) => network.checkMedia(source),
 						onProgress: ({ progress }) =>
 							reportProgress?.("render", Math.min(progress, 0.99)),
 					});
 				},
 			);
+			if (mix) {
+				try {
+					await normalizeRenderAudio(outputLocation, mix, exportPath, video.loudnessPreset ?? defaultLoudnessPreset);
+				} catch {
+					throw new RenderError("check-failed", "Could not normalize the final mix.");
+				}
+			}
 			await assertLocalDirectory(out);
 			const subtitleSource = writeSubtitles ? join(work, "video.srt") : undefined;
 			if (subtitleSource) await writeFile(subtitleSource, toSubRip(video.captions ?? []));
-			const { file, subtitles } = await publishRender(outputLocation, out, video.id, extension, subtitleSource);
+			const { file, subtitles } = await publishRender(exportPath, out, video.id, extension, subtitleSource);
 			reportProgress?.("render", 1);
 			return {
 				path: `videos/${video.id}/out/${file}`,

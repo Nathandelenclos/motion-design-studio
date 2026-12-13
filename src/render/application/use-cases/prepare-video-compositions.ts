@@ -1,4 +1,4 @@
-import { type MusicBed, type NarrationInterval, placeMusicBed } from "../../../mix/index.js";
+import { type LoudnessPreset, type MusicBed, type NarrationInterval, placeMusicBed } from "../../../mix/index.js";
 import { musicLibraryPath, musicLibrarySchema } from "../../../music/index.js";
 import {
   type Caption,
@@ -28,6 +28,7 @@ export type VideoComposition = Readonly<{
   format: Readonly<{ width: number; height: number }>;
   fps: number;
   codec: "h264" | "gif";
+  loudnessPreset?: LoudnessPreset;
   durationInFrames: number;
   scenes: readonly Readonly<{
     id: string;
@@ -270,6 +271,7 @@ export class PrepareVideoCompositionsUseCase {
         format,
         fps,
         codec: render.codec,
+        ...(render.loudnessPreset && { loudnessPreset: render.loudnessPreset }),
         durationInFrames,
         scenes,
         ...(captions.length > 0 && { captions }),

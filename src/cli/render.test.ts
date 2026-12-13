@@ -21,7 +21,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands } from "../catalog/compose.js";
 import { runCli } from "./run.js";
 
+const normalizeRenderAudio = vi.hoisted(() =>
+	vi.fn<(video: string, mix: string, output: string, preset: string) => Promise<void>>(),
+);
 vi.mock("@remotion/bundler", () => ({ bundle: vi.fn() }));
+vi.mock("../render/infrastructure/normalize-render-audio.js", () => ({
+	normalizeRenderAudio,
+}));
 vi.mock("node:fs/promises", async (importOriginal) => {
 	const fs = await importOriginal<typeof import("node:fs/promises")>();
 	return { ...fs, link: vi.fn(fs.link) };
@@ -53,6 +59,9 @@ beforeEach(async () => {
 	delete video.musicBeds;
 	await writeFile(videoPath, JSON.stringify(video));
 	vi.mocked(bundle).mockResolvedValue("bundle");
+	normalizeRenderAudio.mockImplementation(async (source, _mix, output) => {
+		await cp(source, output);
+	});
 	vi.mocked(selectComposition).mockResolvedValue({
 		id: "example",
 		width: 1920,
@@ -107,6 +116,52 @@ async function renderStatus(root = project) {
 }
 
 describe("render command", () => {
+	it("uses YouTube for a video without a saved preset", async () => {
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+		expect(normalizeRenderAudio).toHaveBeenLastCalledWith(
+			expect.any(String), expect.any(String), expect.any(String), "youtube",
+		);
+		expect(await renderStatus()).toMatchObject({ state: "fresh" });
+	});
+
+	it("makes an export stale after changing the video preset", async () => {
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+		const file = join(directory, "video.json");
+		const video = JSON.parse(await readFile(file, "utf8"));
+		video.render.loudnessPreset = "ebu-r128";
+		await writeFile(file, JSON.stringify(video));
+		expect(await renderStatus()).toMatchObject({ state: "stale" });
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+		expect(normalizeRenderAudio).toHaveBeenLastCalledWith(
+			expect.any(String), expect.any(String), expect.any(String), "ebu-r128",
+		);
+		expect(await renderStatus()).toMatchObject({ state: "fresh" });
+	});
+
+	it("uses a command override only for its export", async () => {
+		let entry = "";
+		vi.mocked(bundle).mockImplementationOnce(async (...[options]) => {
+			entry = await readFile(typeof options === "string" ? options : options.entryPoint, "utf8");
+			return "bundle";
+		});
+		expect(await runCli(["render", "example", "--loudness-preset", "podcast"], output, project)).toBe(0);
+		expect(normalizeRenderAudio).toHaveBeenLastCalledWith(
+			expect.any(String), expect.any(String), expect.any(String), "podcast",
+		);
+		expect(entry).not.toContain("loudnessPreset");
+		expect(await renderStatus()).toMatchObject({ state: "stale" });
+	});
+
+	it("rejects unknown presets from either the command or the video settings", async () => {
+		expect(await runCli(["render", "example", "--loudness-preset", "-bogus"], output, project)).toBe(2);
+		const file = join(directory, "video.json");
+		const video = JSON.parse(await readFile(file, "utf8"));
+		video.render.loudnessPreset = "bogus";
+		await writeFile(file, JSON.stringify(video));
+		expect(await runCli(["render", "example"], output, project)).not.toBe(0);
+		expect(bundle).not.toHaveBeenCalled();
+	});
+
 	it("verifies the export fingerprint in a copied project", async () => {
 		expect(await runCli(["render", "example"], output, project)).toBe(0);
 		const checkout = join(temporary, "checkout");

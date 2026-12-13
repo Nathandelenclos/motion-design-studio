@@ -25,6 +25,18 @@ for a separate SRT beside the video, or `--subtitles both` for both outputs.
 npm exec --offline -- motion-design-studio render "$video_slug" --subtitles both --json
 ```
 
+MP4 exports normalize the final mix. Set `render.loudnessPreset` in
+`video.json` to `youtube` (default, −14 LUFS), `ebu-r128` (−23 LUFS), or
+`podcast` (−16 LUFS). Each preset caps true peak at −1 dBTP. If a single
+gain cannot meet both targets, the peak ceiling takes priority. GIFs have
+no audio. The `check` command reports the mix before the export gain.
+
+To override the preset for one export, run:
+
+```sh
+npm exec --offline -- motion-design-studio render "$video_slug" --loudness-preset podcast --json
+```
+
 A narrated scene lasts through the end of its audio clip, rounded up to a
 frame. Word timestamps synchronize cues and animations within that scene.
 Without timestamps, the renderer spaces words evenly across the narration clip
