@@ -1,0 +1,250 @@
+name: Release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == github.sha && 'release-main' || format('release-skip-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+env:
+  GH_REPO: ${{ github.repository }}
+  RELEASE_ARTIFACT: release-${{ github.run_id }}
+
+jobs:
+  prepare:
+    # workflow_run sets GITHUB_SHA to the default branch tip. npm's attestation uses that SHA.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id &&
+      github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      integrity: ${{ steps.pack.outputs.integrity }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned git-cliff
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --max-time 60 -o git-cliff.tar.gz \
+            https://github.com/orhun/git-cliff/releases/download/v2.14.2/git-cliff-2.14.2-x86_64-unknown-linux-gnu.tar.gz
+          echo '24f397c733add5390fdceee3a2088588ab0d5f944ce00d34cb7029b888cf2db4  git-cliff.tar.gz' | sha256sum --check
+          tar -xzf git-cliff.tar.gz
+          printf '%s\n' "$RUNNER_TEMP/git-cliff-2.14.2" >> "$GITHUB_PATH"
+      - name: Test release planning
+        run: bash .github/scripts/plan-release.test.sh
+      - name: Plan release from verified main history
+        id: plan
+        run: |
+          mkdir -p "$RUNNER_TEMP/release"
+          registry="$RUNNER_TEMP/registry.json"
+          status=$(curl --silent --show-error --max-time 30 --max-filesize 10000000 \
+            --header 'Accept: application/vnd.npm.install-v1+json' \
+            --output "$registry" --write-out '%{http_code}' \
+            https://registry.npmjs.org/motion-design-studio)
+          case "$status" in
+            200) ;;
+            404) echo '{"versions":{}}' > "$registry" ;;
+            *) echo "::error::Failed to read npm package metadata (HTTP $status)."; exit 1 ;;
+          esac
+          bash .github/scripts/plan-release.sh "$RUNNER_TEMP/release/notes.md" "$registry"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.plan.outputs.tag != ''
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.plan.outputs.tag != ''
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Pack and record the tarball digest
+        id: pack
+        if: steps.plan.outputs.tag != ''
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          pnpm install --frozen-lockfile
+          bash .github/scripts/pack-release.sh "$RUNNER_TEMP/release" "${TAG#v}" "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: steps.plan.outputs.tag != ''
+        with:
+          name: ${{ env.RELEASE_ARTIFACT }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 7
+
+  smoke:
+    needs: prepare
+    if: needs.prepare.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Download the immutable release artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --name "$RELEASE_ARTIFACT" --dir "$RUNNER_TEMP/release"
+      - name: Run init and render with the locked runtime dependencies
+        env:
+          INTEGRITY: ${{ needs.prepare.outputs.integrity }}
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          bash .github/scripts/smoke-release.sh "$RUNNER_TEMP/release/package.tgz" "$INTEGRITY"
+
+  summarize:
+    needs: prepare
+    if: needs.prepare.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release-notes
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      summary: ${{ steps.notes.outputs.summary }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/release-notes.js
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
+      - name: Read verified release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --name "$RELEASE_ARTIFACT" --dir "$RUNNER_TEMP/release"
+      - name: Summarize the release if configured
+        id: notes
+        env:
+          RELEASE_NOTES_API_KEY: ${{ secrets.RELEASE_NOTES_API_KEY }}
+        run: node .github/scripts/release-notes.js "$RUNNER_TEMP/release/notes.md"
+
+  publish:
+    needs: [prepare, smoke]
+    if: needs.prepare.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: npm-release
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/release-provenance.jq
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
+      - name: Download verified tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --name "$RELEASE_ARTIFACT" --dir "$RUNNER_TEMP/release"
+      - name: Publish with npm OIDC and provenance
+        working-directory: ${{ runner.temp }}/release
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          INTEGRITY: ${{ needs.prepare.outputs.integrity }}
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org
+        run: |
+          digest=$(openssl dgst -sha512 -binary package.tgz | openssl base64 -A)
+          test "sha512-$digest" = "$INTEGRITY"
+          unset NODE_AUTH_TOKEN NPM_TOKEN
+          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/release-user.npmrc"
+          export NPM_CONFIG_GLOBALCONFIG="$RUNNER_TEMP/release-global.npmrc"
+          : > "$NPM_CONFIG_USERCONFIG"
+          : > "$NPM_CONFIG_GLOBALCONFIG"
+
+          already_published() {
+            local package="motion-design-studio@${TAG#v}" sha512 source_commit
+            sha512=$(openssl dgst -sha512 -r package.tgz) || return
+            npm view "$package" dist.integrity --json --prefer-online --fetch-retries=0 2>/dev/null |
+              jq -e --arg integrity "$INTEGRITY" '. == $integrity' >/dev/null || return
+            # npm verifies provenance at publication. Check the registry's statement against this run.
+            source_commit=$(
+              curl -fsS --max-time 15 --max-filesize 1000000 \
+                "https://registry.npmjs.org/-/npm/v1/attestations/$package" |
+                jq -er --arg subject "pkg:npm/$package" --arg digest "${sha512%% *}" \
+                  --arg repo "https://github.com/$GITHUB_REPOSITORY" \
+                  -f "$GITHUB_WORKSPACE/.github/scripts/release-provenance.jq"
+            ) || return
+            [[ "$source_commit" == "$GITHUB_SHA" ]]
+          }
+          if already_published; then
+            echo '::notice::The exact verified tarball already exists on npm with provenance.'
+            exit 0
+          fi
+          if npm publish ./package.tgz --access public --provenance --ignore-scripts; then
+            exit 0
+          fi
+          if already_published; then
+            echo '::notice::npm published the verified tarball despite the failed response.'
+            exit 0
+          fi
+          echo '::error::npm publish failed. Check the trusted publisher for release.yml (npm-release environment, Allow npm publish) and package ownership. See docs/development/releases.md.'
+          exit 1
+
+  release:
+    needs: [prepare, summarize, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Create the tag and release for the verified commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SUMMARY: ${{ needs.summarize.outputs.summary }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name "$RELEASE_ARTIFACT" --dir "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          if [[ -n "$SUMMARY" ]]; then
+            { printf '## Summary\n\n%s\n\n' "$SUMMARY"; cat notes.md; } > release.md
+          else
+            cp notes.md release.md
+          fi
+
+          route="repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG"
+          if ! target=$(gh api "$route" --jq .object.sha); then
+            target=$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --jq .object.sha)
+          fi
+          if [[ "$target" != "$GITHUB_SHA" ]]; then
+            echo '::error::The release tag points to a different commit.'
+            exit 1
+          fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file release.md
+          fi
