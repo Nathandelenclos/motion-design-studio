@@ -18,6 +18,6 @@ export class ProviderKey {
 		return "[redacted]";
 	}
 
-	toJSON = this.toString;
-	[inspect] = this.toString;
+	readonly toJSON = this.toString;
+	readonly [inspect] = this.toString;
 }
