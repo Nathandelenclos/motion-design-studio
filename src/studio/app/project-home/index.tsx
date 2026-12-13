@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { Project, StudioClient, Video, VideoStatus } from "../client.js";
-import { videoHref } from "../shell/model.js";
+import { steps, videoHref } from "../shell/model.js";
 import { useHomeReads } from "./home-reads.js";
+import { videoMetadata } from "./video-metadata.js";
 import "./project-home.css";
 
 const explanations = {
@@ -14,13 +15,6 @@ const explanations = {
   "invalid-video-script": "The video script is missing or invalid.",
 } satisfies Record<Project["errors"][number]["code"], string>;
 
-const nextSteps = {
-  script: "Review script",
-  voice: "Ask agent about voice",
-  music: "Ask agent about music",
-  review: "Review comments",
-  render: "Render video",
-};
 const stages = { script: "Script", voice: "Voice", render: "Render" } as const;
 const stateLabels = { fresh: "ready", stale: "stale", missing: "missing" };
 
@@ -53,37 +47,33 @@ function CopyPrompt({ project, primary, empty }: { project: string; primary: boo
 
 function VideoCard({ video, status, retry }: {
   video: Video;
-  status?: VideoStatus | null;
+  status?: VideoStatus | Error | null;
   retry?: (id: string) => void;
 }) {
-  const { width, height } = video.format;
-  let a = width;
-  let b = height;
-  while (b) [a, b] = [b, a % b];
-  const seconds = Number((video.durationInFrames / video.fps).toFixed(2));
-  const ratio = width / height;
+  const { ratio, detail } = videoMetadata(video);
+  const unavailable = status === null || status instanceof Error;
   return (
     <li className="panel home-card">
       <div className="home-placeholder" aria-hidden="true">
         <div style={{ aspectRatio: ratio, width: `min(100%, ${ratio * 6}rem)` }} />
       </div>
       <h3>{video.title}</h3>
-      <small>{width / a}:{height / a} · {width} × {height} · {video.fps} fps · {seconds} s</small>
-      {status ? (
+      <small>{detail}</small>
+      {status && !unavailable ? (
         <>
           <ul className="home-chips" aria-label="Pipeline stages">
             {(Object.keys(stages) as (keyof typeof stages)[]).map((stage) => (
               <li key={stage} data-state={status[stage]}>{stages[stage]} {stateLabels[status[stage]]}</li>
             ))}
           </ul>
-          <p>{status.nextStep ? `Next: ${nextSteps[status.nextStep]}` : "All five reported stages are ready."}</p>
+          <p>{status.nextStep ? `Next: ${steps[status.nextStep].label}` : "All five reported stages are ready."}</p>
         </>
       ) : (
-        <p role="status">{status === null ? "Pipeline status unavailable." : "Loading pipeline status…"}</p>
+        <p>{unavailable ? "Pipeline status unavailable." : "Loading pipeline status…"}</p>
       )}
       <div className="home-actions">
         <VideoLink video={video} />
-        {status === null && retry && (
+        {unavailable && retry && (
           <button type="button" aria-label={`Retry pipeline status for ${video.title}`} onClick={() => retry(video.id)}>Retry</button>
         )}
       </div>
@@ -103,13 +93,14 @@ export function ProjectHomeScreen({ project, client, commentsRevision }: {
 export function ProjectHome({ project, chooser = false, status, retry }: {
   project: Project;
   chooser?: boolean;
-  status?: ReadonlyMap<string, VideoStatus | null>;
+  status?: ReadonlyMap<string, VideoStatus | Error | null>;
   retry?: (id: string) => void;
 }) {
   const empty = project.videos.length === 0;
   const suggestions = chooser ? [] : project.videos.flatMap((video) => {
-    const step = status?.get(video.id)?.nextStep;
-    return step ? [{ video, label: nextSteps[step] }] : [];
+    const value = status?.get(video.id);
+    const step = value instanceof Error ? null : value?.nextStep;
+    return step ? [{ video, label: steps[step].label }] : [];
   }).slice(0, 3);
 
   return (

@@ -57,10 +57,11 @@ describe("Home reads", () => {
   it("retries the failed read without repeating a successful read", async () => {
     const { calls, publish, queue } = fixture();
     queue.refresh(["a", "b"]);
-    calls[0]?.reject(new Error("offline"));
+    const cause = new Error("offline");
+    calls[0]?.reject(cause);
     calls[1]?.resolve("ready");
     await flush();
-    expect(publish.mock.calls).toEqual([["a", null], ["b", "ready"]]);
+    expect(publish.mock.calls).toEqual([["a", expect.objectContaining({ cause })], ["b", "ready"]]);
     queue.retry("a");
     queue.retry("a");
     expect(calls.map(({ key }) => key)).toEqual(["a", "b", "a"]);

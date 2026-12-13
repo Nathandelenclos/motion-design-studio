@@ -3,7 +3,7 @@ import type { Project, StudioClient, VideoStatus } from "../client.js";
 
 export function homeReads<Value>(
   read: (key: string, signal: AbortSignal) => Promise<Value>,
-  publish: (key: string, value: Value | null) => void,
+  publish: (key: string, value: Value | Error) => void,
 ) {
   const scope = new AbortController();
   const running = new Set<string>();
@@ -19,15 +19,15 @@ export function homeReads<Value>(
       running.add(key);
       void run();
       async function run() {
-        let value: Value | null = null;
+        let value: Value | Error;
         try {
           value = await read(key, scope.signal);
-        } catch {
-          // A failed read leaves the card usable and can be retried.
+        } catch (cause) {
+          value = new Error("Could not read Home data.", { cause });
         }
         running.delete(key);
         if (!scope.signal.aborted && batch === pending) {
-          if (value === null) failed.add(key);
+          if (value instanceof Error) failed.add(key);
           publish(key, value);
         }
         drain();
@@ -42,9 +42,10 @@ export function homeReads<Value>(
       drain();
     },
     retry(key: string) {
-      if (!failed.delete(key)) return;
+      if (!failed.delete(key)) return false;
       pending.add(key);
       drain();
+      return true;
     },
     close() {
       pending.clear();
@@ -54,7 +55,7 @@ export function homeReads<Value>(
 }
 
 export function useHomeReads(client: StudioClient, project: Project, commentsRevision: number) {
-  const [status, setStatus] = useState<ReadonlyMap<string, VideoStatus | null>>();
+  const [status, setStatus] = useState<ReadonlyMap<string, VideoStatus | Error>>();
   const queue = useRef<ReturnType<typeof homeReads<VideoStatus>>>(null);
 
   useEffect(() => {
@@ -67,17 +68,16 @@ export function useHomeReads(client: StudioClient, project: Project, commentsRev
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Client changes replace the queue, and comments affect the review stage.
   useEffect(() => {
-    setStatus(undefined);
     queue.current?.refresh(project.videos.map(({ id }) => id));
   }, [client, project, commentsRevision]);
 
   function retry(id: string) {
+    if (!queue.current?.retry(id)) return;
     setStatus((previous) => {
       const next = new Map(previous);
       next.delete(id);
       return next;
     });
-    queue.current?.retry(id);
   }
 
   return { status, retry };

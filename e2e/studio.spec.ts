@@ -389,6 +389,55 @@ test("keeps all 100 Home cards reachable at 320 CSS pixels", async ({ page }) =>
   }
 });
 
+test("Home reads keep two slots and ignore superseded pipeline responses", async ({ page }) => {
+  const videos = ["example", "second", "third"].map((id) => ({
+    id, title: id, format: { width: 1920, height: 1080 }, fps: 30, durationInFrames: 150, codec: "h264",
+  }));
+  let name = "Initial project";
+  let active = 0;
+  let peak = 0;
+  let refreshed = 0;
+  const oldReads = Promise.withResolvers<void>();
+  const freshReads = Promise.withResolvers<void>();
+  await page.route("**/api/commands/studio-project", (route) =>
+    route.fulfill({ json: { name, videos, errors: [] } }));
+  await page.route("**/api/commands/studio-video-status", async (route) => {
+    const { videoSlug } = route.request().postDataJSON();
+    const refreshing = name === "Refreshed project";
+    active++;
+    peak = Math.max(peak, active);
+    if (refreshing) {
+      refreshed++;
+      await freshReads.promise;
+    } else if (videoSlug !== "example") await oldReads.promise;
+    active--;
+    await route.fulfill({ json: { videoSlug, script: refreshing ? "stale" : "fresh", voice: "fresh",
+      music: "fresh", review: "fresh", render: "missing", nextStep: "render" } });
+  });
+
+  const project = await fixture(page);
+  try {
+    await expect(page.getByText("Script ready", { exact: true })).toHaveCount(1);
+    await expect.poll(() => active).toBe(2);
+
+    name = "Refreshed project";
+    await writeFile(project.scene, intro("Updated cut"));
+    await expect(page.getByRole("heading", { name })).toBeVisible();
+    await expect(page.getByText("Script ready", { exact: true })).toHaveCount(1);
+
+    oldReads.resolve();
+    await expect.poll(() => refreshed).toBe(2);
+    await expect(page.getByText("Script ready", { exact: true })).toHaveCount(1);
+    freshReads.resolve();
+    await expect(page.getByText("Script stale", { exact: true })).toHaveCount(3);
+    expect(peak).toBe(2);
+  } finally {
+    oldReads.resolve();
+    freshReads.resolve();
+    await project.close();
+  }
+});
+
 for (const appearance of ["Dark", "Light"]) {
   test(`audits Studio and its preview in ${appearance} appearance`, async ({ page }) => {
     const project = await fixture(page);

@@ -43,7 +43,8 @@ describe("Project Home", () => {
     }));
     const suggestions = html.slice(html.indexOf("Suggested next steps"), html.indexOf("</section>"));
     expect(suggestions).toMatch(/Review script · script.*Ask agent about music · music.*Review comments · review/);
-    expect(suggestions).not.toContain("Render video");
+    expect(suggestions).not.toContain("Open Render");
+    expect(html).toContain("Next: Open Render");
     expect(html).toContain("All five reported stages are ready.");
   });
 

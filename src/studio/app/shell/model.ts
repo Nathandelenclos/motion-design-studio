@@ -24,7 +24,7 @@ export function currentStep(status: StatusRead | undefined, route: Route | undef
 }
 
 export const videoHref = (id: string) => `#video/${encodeURIComponent(id)}`;
-const steps: Record<NonNullable<NextStep>, ShellAction> = {
+export const steps: Readonly<Record<NonNullable<NextStep>, ShellAction>> = {
   script: { label: "Review script", focus: "script-title" },
   voice: { label: "Ask agent about voice", focus: "agent-request" },
   music: { label: "Ask agent about music", focus: "agent-request" },
