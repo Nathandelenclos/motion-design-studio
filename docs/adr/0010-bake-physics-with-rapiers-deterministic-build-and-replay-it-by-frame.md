@@ -4,7 +4,7 @@ Date: 2026-12-13
 
 ## Status
 
-Proposed
+Accepted (Nathan Delenclos, autonomous V1 session delegated to the coordinator agent, 2026-12-13)
 
 ## Context and problem
 
@@ -153,10 +153,10 @@ How it works:
 
 - **The simulation uses a fixed timestep** of `1 / (fps × steps per frame)`. Frame 0 is the initial state and frame `f` is the state after `f × steps per frame` steps.
 - **Randomness is seeded.** The code that creates bodies gets a seeded generator. It does not call `Math.random()` or read the clock.
-- **The bake step runs in Node**, in the CLI process, behind a command of the catalog. It writes the position and rotation of every body for every frame under `videos/<video-slug>/physics/`, with the replay fingerprint and generation key.
-- **Replay validity and bake generation use separate keys.** The replay fingerprint covers the simulation module, its declared dependencies and inputs, ordered body definitions, seed, frame rate, substeps and frame count. The generation key also includes the exact Rapier build and version. A Rapier upgrade alone leaves a committed bake replayable. Preview reports a missing, invalid or stale bake and render fails preflight with the same reason. Only an explicit bake command regenerates it.
+- **The bake step runs in Node**, in the CLI process, behind a command of the catalog. It writes the position and rotation of every body for every frame under `videos/<video-slug>/physics/`, with the replay fingerprint and bake key.
+- **Replay validity and bake generation use separate keys.** The replay fingerprint covers the source of the simulation module and of its declared dependencies, its declared inputs, the seed, the frame rate, the substeps and the frame count. It is computed from file contents and data, without executing project code. The bake key also includes the exact Rapier build and version. A Rapier upgrade alone leaves a committed bake replayable. Preview reports a missing, invalid or stale bake and render fails preflight with the same reason. Only an explicit bake command regenerates it.
 - **The bake command guards writes.** The command declares `runs-code` and `write-project-files`; prepare identifies overwrite targets without executing project code. Recheck the confirmed revision or `expectedRevision` at the write and replace the file atomically.
-- **A scene replays.** Preview and render stage the same validated, immutable bake bytes as local assets in their bundle output. The preview loads the asset from its own capability-scoped origin under the existing CSP. Each render job pins the bake it validated. Load and decode once before drawing frames, then index by frame number. MDS-36 tests this path in the preview iframe and in render workers. V1 supports integer frames only. Interpolation is deferred.
+- **A scene replays.** Preview and render stage the same validated, immutable bake bytes as local assets in their bundle output. A change to a bake file stages the new bytes into the preview bundle output before the frame reloads. The preview loads the asset from its own capability-scoped origin under the existing CSP. Each render job pins the bake it validated. Load and decode once before drawing frames, then index by frame number. MDS-36 tests this path in the preview iframe and in render workers. V1 supports integer frames only. Interpolation is deferred.
 
 ## Consequences
 

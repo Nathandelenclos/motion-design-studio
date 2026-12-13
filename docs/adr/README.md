@@ -13,7 +13,7 @@ One file per durable decision that is costly to undo: `docs/adr/NNNN-title-in-ke
 | [0007](0007-expose-commands-to-the-studio-through-a-loopback-api-with-a-launch-token.md) | Expose commands to the studio through a loopback API with a per-launch token | Accepted |
 | [0008](0008-call-providers-through-narrow-ports-with-user-held-keys-and-a-guarded-paid-call.md) | Call providers through narrow ports, with user-held keys and a guarded paid call | Accepted |
 | [0009](0009-define-commands-once-in-the-catalog.md) | Define commands once in the catalog | Accepted |
-| [0010](0010-bake-physics-with-rapiers-deterministic-build-and-replay-it-by-frame.md) | Bake physics with Rapier's deterministic build and replay it by frame | Proposed |
+| [0010](0010-bake-physics-with-rapiers-deterministic-build-and-replay-it-by-frame.md) | Bake physics with Rapier's deterministic build and replay it by frame | Accepted |
 
 ## Lifecycle
 
