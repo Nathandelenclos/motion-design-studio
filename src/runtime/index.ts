@@ -26,6 +26,7 @@ export {
   useTheme,
 } from "../theme/interface/remotion/theme-provider.js";
 export type { VideoComposition };
+export { decodePhysicsBake, type PhysicsBake, useBakedTransform } from "../staging/interface/remotion/physics-replay.js";
 export type VideoCompositionProps = { video: VideoComposition };
 
 export function useProductShot() {

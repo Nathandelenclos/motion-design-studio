@@ -45,6 +45,9 @@ import {
   spendingGrantCommand,
 } from "../spending/index.js";
 import { FileSpendingStore } from "../spending/infrastructure/file-spending-store.js";
+import { bakeCommand, BakePhysicsUseCase } from "../staging/index.js";
+import { NodePhysicsBakes } from "../staging/infrastructure/node-physics-bakes.js";
+import { RapierPhysicsSimulator } from "../staging/infrastructure/rapier-physics-simulator.js";
 import { themeCommand, themeWriteCommand } from "../theme/index.js";
 import { WriteProjectDocumentUseCase } from "./application/use-cases/write-project-document.js";
 import { NodeDocumentWriter } from "./infrastructure/node-document-writer.js";
@@ -129,6 +132,7 @@ export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"
 
 export const commands = {
   ...review,
+  bake: bakeCommand(new BakePhysicsUseCase(new NodePhysicsBakes(), new RapierPhysicsSimulator())),
   render: renderCommand(
     new RenderVideoUseCase(prepareVideoCompositions, new RemotionVideoRenderer()),
   ),

@@ -26,3 +26,8 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Rapier
+
+The Node CLI includes `@dimforge/rapier3d-deterministic-compat` from [Dimforge Rapier](https://github.com/dimforge/rapier).
+It is licensed under the Apache License, Version 2.0, included in [LICENSE](LICENSE).
