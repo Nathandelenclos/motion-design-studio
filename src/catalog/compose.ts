@@ -52,6 +52,9 @@ import {
   ReadVideoStatusUseCase,
   renderCommand,
   RenderError,
+  RenderJobQueue,
+  type RenderJobRenderer,
+  type RenderQueueLimits,
   RenderVideoUseCase,
   type StagePhysicsAssets,
   statusCommand,
@@ -231,6 +234,10 @@ const stagePhysics: StagePhysicsAssets = async (...input) => {
 
 export function composeVideoRenderer(runtime?: string) {
   return new RemotionVideoRenderer(stagePhysics, runtime);
+}
+
+export function composeRenderJobQueue(projectDirectory: string, renderer: RenderJobRenderer, limits: RenderQueueLimits) {
+  return new RenderJobQueue(projectDirectory, { renderer, id: randomUUID }, limits);
 }
 
 export function composeInit(

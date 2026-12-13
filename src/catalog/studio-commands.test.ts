@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPreviewMessage, receiveMessage, studioMessage } from "../studio/protocol.js";
-import { commands as cliCommands, composeMcpCatalog, composeSpending, composeStudio, readPaidCall } from "./compose.js";
+import { commands as cliCommands, composeMcpCatalog, composeRenderJobQueue, composeSpending, composeStudio, readPaidCall } from "./compose.js";
 
 const temporary: string[] = [];
 afterEach(async () => {
@@ -46,6 +46,22 @@ describe("Studio project commands", () => {
     const mcpNames = composeMcpCatalog(project).tools.map(({ name }) => name);
     expect(mcpNames).toContain("costs");
     expect(mcpNames).not.toContain("studio-budget");
+  });
+
+  it("composes render queues with distinct launch IDs", async () => {
+    const renderer = { render: vi.fn() };
+    const limits = { queued: 0, recent: 0 };
+    const first = composeRenderJobQueue("/missing/project", renderer, limits);
+    const second = composeRenderJobQueue("/missing/project", renderer, limits);
+    const target = "videos/intro/out/video.mp4";
+
+    const a = first.enqueue(target);
+    const b = second.enqueue(target);
+    await Promise.all([first.shutdown(), second.shutdown()]);
+
+    expect(a).toMatchObject({ ok: true });
+    expect(b).toMatchObject({ ok: true });
+    expect(b).not.toEqual(a);
   });
 
   it("keeps local video checks and renders off the Studio allowlist", () => {
