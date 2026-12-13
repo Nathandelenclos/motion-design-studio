@@ -266,7 +266,7 @@ async function stageAssets(root: string, asset: string, publicDir: string) {
 		async filter(path) {
 			const entry = await lstat(path);
 			const [folder, collection] = relative(root, path).split(sep);
-			const soundEffect = folder === "library" && collection === "sfx";
+			const soundEffect = folder.toLowerCase() === "library" && collection?.toLowerCase() === "sfx";
 			if (entry.isDirectory() || (entry.isFile() && (!soundEffect || entry.nlink === 1))) return true;
 			throw new RenderError(
 				"forbidden",

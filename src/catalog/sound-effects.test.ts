@@ -15,6 +15,7 @@ describe("sound effect commands", () => {
   let configuration: string;
   const prompt = { text: "Mechanical click", durationSeconds: 3 };
   const placement = { path: "library/sfx/click.wav", sceneId: "last", cue: "land", durationInFrames: 15 };
+  const videoDocument = "videos/demo/video.json";
   const confirm = async () => true;
   const generate = vi.fn<SoundEffectGenerator["generate"]>();
   const generation = composeSoundEffectGeneration({
@@ -66,8 +67,11 @@ describe("sound effect commands", () => {
 
   it("requires a revision for unattended placement", async () => {
     await writeFile(join(project, placement.path), createExampleMusic().audio);
+    const document = join(project, videoDocument);
+    const before = await readFile(document, "utf8");
     await expect(commands.sfx.run({ videoSlug: "demo", placement }, { projectRoot: project }))
       .rejects.toMatchObject({ code: "confirmation-required" });
+    expect(await readFile(document, "utf8")).toBe(before);
   });
 
   it("refuses a placement after its video document changes", async () => {
@@ -75,8 +79,12 @@ describe("sound effect commands", () => {
     const request = { videoSlug: "demo", placement };
     const { currentRevision } = await commands.sfx.prepare(request, { projectRoot: project });
     await commands.sfx.run({ ...request, expectedRevision: currentRevision }, { projectRoot: project });
-    await expect(commands.sfx.run({ ...request, expectedRevision: currentRevision }, { projectRoot: project }))
+    const document = join(project, videoDocument);
+    const before = await readFile(document, "utf8");
+    const stale = { ...request, placement: { ...placement, durationInFrames: 5 }, expectedRevision: currentRevision };
+    await expect(commands.sfx.run(stale, { projectRoot: project }))
       .rejects.toMatchObject({ code: "conflict" });
+    expect(await readFile(document, "utf8")).toBe(before);
   });
 
   it.each([["a symlink", symlink], ["a hard link", link]] as const)("refuses %s without writing the placement", async (_name, makeLink) => {

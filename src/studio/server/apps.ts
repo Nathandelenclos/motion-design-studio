@@ -279,7 +279,7 @@ export function createPreviewApp({
     const path = decodePath(c.req.path.split("/").slice(2).join("/"));
     const root = path?.match(/^(assets|library|videos\/[a-zA-Z0-9\u4e00-\u9fff-]+\/audio)\/(.+)$/);
     if (!root) return c.body(null, 404);
-    const strictlyLocal = root[1] === "library" && /^sfx[/\\]/.test(root[2]);
+    const strictlyLocal = root[1] === "library" && /^sfx[/\\]/i.test(root[2]);
     return sendFile(await publicFile(join(project, root[1]), root[2], project, strictlyLocal), c.req.raw, strictlyLocal);
   });
   return app;

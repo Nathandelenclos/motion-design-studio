@@ -397,11 +397,12 @@ describe("Studio loopback access", () => {
     await symlink(outside, join(sounds, "symlink.wav"));
     await link(outside, join(sounds, "hardlink.wav"));
     const app = createPreviewApp({ origin: preview, studioOrigin: studio, capability, project, bundle: () => undefined });
-    const fetch = (name: string) => app.request(`${preview}/${capability}/library/sfx/${name}`, {
+    const fetch = (name: string, collection = "sfx") => app.request(`${preview}/${capability}/library/${collection}/${name}`, {
       headers: { host: "127.0.0.1:3101" },
     });
     expect(await (await fetch("local.wav")).text()).toBe("audio fixture");
     expect((await fetch("symlink.wav")).status).toBe(404);
     expect((await fetch("hardlink.wav")).status).toBe(404);
+    expect((await fetch("hardlink.wav", "SFX")).status).toBe(404);
   });
 });

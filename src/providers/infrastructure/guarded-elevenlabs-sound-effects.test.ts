@@ -53,12 +53,23 @@ it("does not read the credential after cancellation", async () => {
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it("uses the credential only in the first request's header and refuses a spent permit", async () => {
+it("keeps the credential in the authentication header and out of the result", async () => {
   const canary = "synthetic-credential-canary";
   const readKey = vi.fn(() => canary);
   const fetcher = vi.fn<typeof fetch>(async () =>
     new Response(canary, { status: 401 }),
   );
+  const send = createGuardedSoundEffectTransport(fetcher, readKey);
+  await expect(send(permit, generationKey, request)).resolves.toEqual({ kind: "key-rejected" });
+  const [url, options] = fetcher.mock.calls[0];
+  expect(new Headers(options?.headers).get("xi-api-key")).toBe(canary);
+  expect(`${url}${options?.body}`).not.toContain(canary);
+  expect(readKey).toHaveBeenCalledOnce();
+});
+
+it("refuses a spent sound effect permit without a second request or credential read", async () => {
+  const readKey = vi.fn(() => "synthetic-credential");
+  const fetcher = vi.fn<typeof fetch>(async () => new Response(null, { status: 401 }));
   const send = createGuardedSoundEffectTransport(fetcher, readKey);
   const consume = vi.fn<Permit["consume"]>(async () => { throw new Error("Claim already used."); })
     .mockResolvedValueOnce(undefined);
@@ -66,8 +77,5 @@ it("uses the credential only in the first request's header and refuses a spent p
   await expect(send(once, generationKey, request)).resolves.toEqual({ kind: "key-rejected" });
   await expect(send(once, generationKey, request)).resolves.toEqual({ kind: "refused-request" });
   expect(fetcher).toHaveBeenCalledOnce();
-  const [url, options] = fetcher.mock.calls[0];
-  expect(new Headers(options?.headers).get("xi-api-key")).toBe(canary);
-  expect(`${url}${options?.body}`).not.toContain(canary);
   expect(readKey).toHaveBeenCalledOnce();
 });
