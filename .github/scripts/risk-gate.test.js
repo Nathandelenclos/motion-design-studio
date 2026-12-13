@@ -341,7 +341,7 @@ test("only a current label event by the owner can issue an approval", () => {
   assert.equal(makeApproval(event, current, labeled, matches, "4".repeat(40)), null);
 });
 
-const artifact = { name, expired: false, workflow_run: { id: 55 } };
+const artifact = { id: 56, name, expired: false, workflow_run: { id: 55 } };
 const approvalApi = { read: async () => run, pages: async () => [artifact] };
 
 test("accepts a record for the reviewed revision", async () => {
@@ -465,6 +465,8 @@ function gateFixture(file, {
           return repository;
         case "/actions/runs/55":
           return approvalRun;
+        case "/actions/artifacts/56":
+          return approvalArtifact;
         default:
           throw new Error("Missing GitHub API fixture: " + path);
       }
@@ -598,15 +600,14 @@ test("a sweep reports each remaining PR when the shared merge verification deadl
 });
 
 for (const recorded of [true, false]) {
-  test(recorded ? "publishes approved status on the verified merge SHA" : "blocks and removes a stale label", async () => {
+  test(recorded ? "publishes approved status on the verified merge SHA" : "blocks an unrecorded label", async () => {
     const file = changed(".github/workflows/ci.yml");
     const { api, writes } = gateFixture(file, { recorded });
     assert.equal(await runForPr(api, 12, {}, env, "evaluate", false), recorded);
-    assert.deepEqual(writes.slice(0, 2).map(([path, method, data]) => [path, method, data.state]), [
+    assert.deepEqual(writes.map(([path, method, data]) => [path, method, data.state]), [
       ["/statuses/" + merge, "POST", "pending"],
       ["/statuses/" + merge, "POST", recorded ? "success" : "failure"],
     ]);
-    assert.deepEqual(writes[2], recorded ? undefined : ["/issues/12/labels/human-approved", "DELETE", undefined]);
   });
 }
 
@@ -660,6 +661,42 @@ async function approvalFiles(t) {
   return { RUNNER_TEMP: directory, GITHUB_OUTPUT: output, GITHUB_RUN_ATTEMPT: "1" };
 }
 
+test("an earlier evaluation leaves the owner label available to record and publish", async (t) => {
+  const files = await approvalFiles(t);
+  const subject = { ...pr, labels: [label] };
+  const { api, writes } = gateFixture(changed(".github/workflows/ci.yml"), { subject });
+  const request = api.request;
+  api.request = async (path, method, data) => {
+    if (path === "/issues/12/labels/human-approved" && method === "DELETE") subject.labels = [];
+    await request(path, method, data);
+  };
+
+  const earlierEvent = { action: "synchronize", pull_request: { ...pr, labels: [] } };
+  assert.equal(await runForPr(api, 12, earlierEvent, { ...env, ...files }, "evaluate", false), false);
+  assert.equal(writes.findLast(([path]) => path === "/statuses/" + merge)[2].description, "Awaiting owner approval");
+
+  assert.equal(await runForPr(api, 12, event, { ...env, ...files }, "evaluate", false), true);
+  assert.equal(await readFile(files.GITHUB_OUTPUT, "utf8"), "approval_name=" + name + "\n");
+  assert.equal(await readFile(join(files.RUNNER_TEMP, "risk-approval.txt"), "utf8"), name + "\n");
+
+  // The uploaded artifact is readable by ID before the list includes it.
+  assert.equal(await runForPr(api, 12, {}, { ...env, APPROVAL_ARTIFACT_ID: "56" }, "publish", false), true);
+  assert.equal(writes.at(-1)[0], "/statuses/" + merge);
+  assert.equal(writes.at(-1)[2].description, "Owner approval recorded for this revision");
+  assert.deepEqual(subject.labels, [label]);
+});
+
+for (const [description, approvalArtifact] of [
+  ["another run's artifact", { ...artifact, workflow_run: { id: 57 } }],
+  ["an artifact for a different revision", { ...artifact, name: approvalName({ ...current, headSha: base }, labeled, matches) }],
+]) {
+  test("publish rejects " + description, async () => {
+    const { api, writes } = gateFixture(changed(".github/workflows/ci.yml"), { approvalArtifact });
+    assert.equal(await runForPr(api, 12, {}, { ...env, APPROVAL_ARTIFACT_ID: "56" }, "publish", false), false);
+    assert.deepEqual(writes.map(([, , data]) => data.state), ["failure"]);
+  });
+}
+
 for (const [description, file, subject, evidence] of [
   ["a missing patch", changed("src/missing.ts", "", { patch: null }), pr, "src/missing.ts"],
   ["more than 250 commits", changed("docs/readme.md"), { ...pr, commits: 251 }, "commit list"],
@@ -680,7 +717,7 @@ for (const [description, file, subject, evidence] of [
     assert.equal(await readFile(join(files.RUNNER_TEMP, "risk-approval.txt"), "utf8"), approval + "\n");
 
     const published = gateFixture(file, { subject, recorded: true, approvalArtifact: { ...artifact, name: approval } });
-    assert.equal(await runForPr(published.api, 12, {}, env, "publish", false), true);
+    assert.equal(await runForPr(published.api, 12, {}, { ...env, APPROVAL_ARTIFACT_ID: "56" }, "publish", false), true);
     assert.equal(published.writes[0][2].state, "success");
   });
 }
