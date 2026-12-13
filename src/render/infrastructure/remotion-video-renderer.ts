@@ -70,6 +70,8 @@ export class RemotionVideoRenderer implements VideoRenderer {
 				rootDir: root,
 				publicDir,
 				rspack: true,
+				// Each render generates a fresh entry point.
+				enableCaching: false,
 				ignoreRegisterRootWarning: true,
 				onProgress: (progress) => reportProgress?.("bundle", progress / 100),
 				rspackOverride: (config) => {
@@ -164,9 +166,10 @@ function describeCompilationError(
 ) {
 	const file = relative(root, resolve(context, error.moduleName ?? ""));
 	const message = stripVTControlCharacters(error.message);
+	const missingImport = message.includes("Module not found:");
 	const reason = message.includes("Syntax Error:")
 		? "Syntax error in the scene source."
-		: message.includes("Module not found:")
+		: missingImport
 			? "A module import could not be resolved."
 			: "The source could not be compiled.";
 	if (
@@ -177,10 +180,14 @@ function describeCompilationError(
 	) {
 		return `Could not bundle the video scenes. ${reason}`;
 	}
-	const line =
-		error.loc?.match(/^[1-9]\d{0,8}/)?.[0] ??
-		message.match(/^[│ ]*╭─\[(?:[^\n\]]+:)?([1-9]\d{0,8}):\d{1,9}\]/mu)?.[1] ??
-		message.match(/^[│ ]*([1-9]\d{0,8}) *│[^\n]*\n[│ ]*·/mu)?.[1];
+	// The resolver's locations refer to transpiled code.
+	const line = missingImport
+		? undefined
+		: (error.loc?.match(/^[1-9]\d{0,8}/)?.[0] ??
+			message.match(
+				/^[│ ]*╭─\[(?:[^\n\]]+:)?([1-9]\d{0,8}):\d{1,9}\]/mu,
+			)?.[1] ??
+			message.match(/^[│ ]*([1-9]\d{0,8}) *│[^\n]*\n[│ ]*·/mu)?.[1]);
 	const location = file.split(sep).join("/");
 	return `Could not compile ${location}${line ? `:${line}` : ""}. ${reason}`;
 }

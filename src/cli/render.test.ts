@@ -84,6 +84,13 @@ afterEach(async () => {
 });
 
 describe("render command", () => {
+	it("disables the persistent bundle cache for the temporary render entry", async () => {
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+		expect(bundle).toHaveBeenCalledWith(
+			expect.objectContaining({ enableCaching: false }),
+		);
+	});
+
 	it("finds the generated video, shows progress and prints its output path and duration", async () => {
 		expect(await runCli(["render", "example"], output, project)).toBe(0);
 		expect(commands.render.effects).toEqual([
@@ -334,12 +341,16 @@ describe("render command", () => {
 			suffix: "",
 		},
 		{
-			name: "a missing import with a structured location",
-			message:
+			name: "a missing import whose location refers to compiled code",
+			message: [
 				"Module not found: Can't resolve './private-value' in '/project'",
-			loc: "3:1-37",
+				"   ╭─[41:0]",
+				'41 │ import missing from "./private-value";',
+				"   · ──────────────────────────────────────",
+			].join("\n"),
+			loc: "41:1-37",
 			reason: "A module import could not be resolved.",
-			suffix: ":3",
+			suffix: "",
 		},
 		{
 			name: "a syntax error with a location in the code frame header",
