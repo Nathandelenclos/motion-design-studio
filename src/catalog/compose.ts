@@ -16,6 +16,9 @@ import {
   spendingGrantCommand,
 } from "../spending/index.js";
 import { FileSpendingStore } from "../spending/infrastructure/file-spending-store.js";
+import { themeCommand, themeWriteCommand } from "../theme/index.js";
+import { WriteProjectDocumentUseCase } from "./application/use-cases/write-project-document.js";
+import { NodeDocumentWriter } from "./infrastructure/node-document-writer.js";
 
 export function composeSpending(
   project: string,
@@ -29,19 +32,18 @@ export function composeSpending(
 const openSpending = (scope: { project: string; configuration?: string }) =>
   composeSpending(scope.project, scope.configuration);
 
-import { themeWriteCommand } from "../theme/index.js";
-import { NodeDocumentWriter } from "./node-document-writer.js";
-
 const documents = new NodeDocumentWriter();
+const writeDocument = new WriteProjectDocumentUseCase(documents);
 const checkScript = new CheckScriptUseCase(new NodeScriptReader());
 
 export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"] = (input) =>
   new PrepareVideoCompositionsUseCase(new NodeVideoFiles(), checkScript).execute(input);
 
 export const commands = {
-  script: scriptCommand(checkScript),
-  "script-write": scriptWriteCommand(documents),
-  "theme-write": themeWriteCommand(documents),
+  script: scriptCommand(checkScript, documents),
+  "script-write": scriptWriteCommand(writeDocument),
+  theme: themeCommand(documents),
+  "theme-write": themeWriteCommand(writeDocument),
   init: initCommand(
     new CreateProjectUseCase(
       new NodeProjectDirectory(),

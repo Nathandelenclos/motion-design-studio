@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { CommandError } from "../../catalog/command.js";
-import { type DocumentWriter, documentWriteCommand, expectedRevision } from "../../catalog/document-write.js";
+import type { DocumentWriter } from "../../catalog/application/ports/document-writer.js";
+import type { WriteProjectDocumentUseCase } from "../../catalog/application/use-cases/write-project-document.js";
+import {
+  documentSnapshotSchema,
+  documentWriteCommand,
+  expectedRevision,
+  readDocumentSnapshot,
+} from "../../catalog/document-write.js";
 import { ScriptError } from "../application/ports/script-reader.js";
 import { scriptSchema } from "../application/script-document.js";
 import { type CheckScriptUseCase, validateScriptDocument } from "../application/use-cases/check-script.js";
@@ -12,29 +19,35 @@ const inputSchema = z.strictObject({
     .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
 });
 
-export function scriptCommand(checkScript: CheckScriptUseCase) {
+const readInputSchema = inputSchema.extend({ withRevision: z.boolean().optional() });
+
+export function scriptCommand(checkScript: CheckScriptUseCase, reader: Pick<DocumentWriter, "read">) {
   return {
     name: "script" as const,
     description: "Read and validate a video's script",
-    inputSchema,
-    outputSchema: scriptSchema,
+    inputSchema: readInputSchema,
+    outputSchema: z.union([scriptSchema, documentSnapshotSchema]),
     effects: ["read"] as const,
     cli: {
       positional: "videoSlug",
-      usage: "script <video-slug> [--json]",
-      flags: {},
+      usage: "script <video-slug> [--with-revision] [--json]",
+      flags: { "with-revision": { type: "boolean" } } as const,
       json: true,
     },
     async run(input: unknown, context: { projectRoot: string }) {
-      const parsed = inputSchema.safeParse(input);
+      const parsed = readInputSchema.safeParse(input);
       if (!parsed.success) {
         throw new CommandError(
           "invalid-input",
           "Provide a video slug such as example or launch-demo.",
         );
       }
+      const { videoSlug, withRevision } = parsed.data;
+      if (withRevision) {
+        return readDocumentSnapshot(reader, context.projectRoot, `videos/${videoSlug}/script.json`);
+      }
       try {
-        return scriptSchema.parse(await checkScript.execute({ ...context, ...parsed.data }));
+        return scriptSchema.parse(await checkScript.execute({ ...context, videoSlug }));
       } catch (error) {
         if (error instanceof ScriptError) throw new CommandError(error.code, error.message);
         throw new CommandError("internal", "Could not validate the script.");
@@ -49,19 +62,19 @@ export function scriptCommand(checkScript: CheckScriptUseCase) {
 
 const writeInputSchema = inputSchema.extend({ data: scriptSchema, expectedRevision });
 
-export function scriptWriteCommand(writer: DocumentWriter) {
+export function scriptWriteCommand(writeDocument: WriteProjectDocumentUseCase) {
   return documentWriteCommand(
     "script-write",
     "Write a video's validated script",
     writeInputSchema,
     ({ videoSlug, data }) => {
       try {
-        return { path: `videos/${videoSlug}/script.json`, data: validateScriptDocument(data) };
+        return { path: `videos/${videoSlug}/script.json`, createParent: true, data: validateScriptDocument(data) };
       } catch (error) {
         if (error instanceof ScriptError) throw new CommandError("invalid-input", error.message);
         throw error;
       }
     },
-    writer,
+    writeDocument,
   );
 }

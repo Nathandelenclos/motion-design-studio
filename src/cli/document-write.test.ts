@@ -1,4 +1,16 @@
-import { mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -30,54 +42,84 @@ const examples = [
 ] as const;
 
 describe("catalog document writes", () => {
-  it.each(examples)("guards %s for %s", async (name, path, selector) => {
-    const target = join(project, path);
-    const original = await readFile(target, "utf8");
-    const data = JSON.parse(original);
+  describe.each(examples)("%s for %s", (name, path, selector) => {
     const invoke = (input: unknown) =>
       runCli([name, "--input-json", JSON.stringify(input), "--json"], output, project);
+    const current = async () => {
+      const file = join(project, path);
+      const contents = await readFile(file, "utf8");
+      const data = JSON.parse(contents);
+      const revision = createHash("sha256").update(contents).digest("hex");
+      return { file, contents, data, revision };
+    };
 
-    expect(await invoke({ ...selector, data: {} })).toBe(2);
-    expect(failure()).toMatchObject({ code: "invalid-input" });
-    expect(await invoke({ ...selector, data })).toBe(1);
-    expect(failure()).toMatchObject({
-      code: "confirmation-required",
-      details: { currentRevision: expect.stringMatching(/^[a-f0-9]{64}$/) },
+    it("rejects invalid data before considering a write", async () => {
+      const { file, contents } = await current();
+      expect(await invoke({ ...selector, data: {} })).toBe(2);
+      expect(failure()).toMatchObject({ code: "invalid-input" });
+      expect(await readFile(file, "utf8")).toBe(contents);
     });
-    const expectedRevision = failure().details.currentRevision;
-    expect(await readFile(target, "utf8")).toBe(original);
 
-    await writeFile(target, `${original}\n`);
-    expect(await invoke({ ...selector, data, expectedRevision })).toBe(1);
-    expect(failure().code).toBe("conflict");
-    const { currentRevision } = failure().details;
-    expect(currentRevision).not.toBe(expectedRevision);
-    expect(await readFile(target, "utf8")).toBe(`${original}\n`);
+    it("requires a revision for an unattended replacement", async () => {
+      const { file, contents, data, revision } = await current();
+      expect(await invoke({ ...selector, data })).toBe(1);
+      expect(failure()).toMatchObject({
+        code: "confirmation-required",
+        details: { currentRevision: revision },
+      });
+      expect(await readFile(file, "utf8")).toBe(contents);
+    });
 
-    expect(await invoke({ ...selector, data, expectedRevision: currentRevision })).toBe(0);
-    expect(written()).toEqual({ path, revision: expectedRevision });
-    expect(await readFile(target, "utf8")).toBe(original);
-    expect(await readdir(join(target, ".."))).not.toContain(`.mds-${path.split("/").at(-1)}.lock`);
+    it("preserves bytes written after the caller read the document", async () => {
+      const { file, contents, data, revision: expectedRevision } = await current();
+      const edited = `${contents}
+`;
+      await writeFile(file, edited);
+      expect(await invoke({ ...selector, data, expectedRevision })).toBe(1);
+      expect(failure()).toMatchObject({
+        code: "conflict",
+        details: { currentRevision: createHash("sha256").update(edited).digest("hex") },
+      });
+      expect(await readFile(file, "utf8")).toBe(edited);
+    });
+
+    it("publishes a document at the matching revision and removes the lock", async () => {
+      const { file, data, contents } = await current();
+      const edited = `${contents}
+`;
+      await writeFile(file, edited);
+      const expectedRevision = createHash("sha256").update(edited).digest("hex");
+      expect(await invoke({ ...selector, data, expectedRevision })).toBe(0);
+      expect(written()).toEqual({
+        path,
+        revision: createHash("sha256").update(contents).digest("hex"),
+      });
+      expect(await readFile(file, "utf8")).toBe(contents);
+      expect(await readdir(join(file, ".."))).not.toContain(`.mds-${path.split("/").at(-1)}.lock`);
+    });
   });
 
-  it("creates a missing script and refuses a supplied revision for a missing file", async () => {
-    const path = "videos/example/script.json";
-    const target = join(project, path);
+  it("refuses a supplied revision for a missing script without creating a file", async () => {
+    const target = join(project, "videos/example/script.json");
     const data = JSON.parse(await readFile(target, "utf8"));
     await rm(target);
-    const scope = { projectRoot: project };
-    const input = { videoSlug: "example", data };
+    const input = { videoSlug: "example", data, expectedRevision: "0".repeat(64) };
     await expect(
-      commands["script-write"].run({ ...input, expectedRevision: "0".repeat(64) }, scope),
-    ).rejects.toMatchObject({ code: "conflict", details: { currentRevision: null } });
-    expect(await commands["script-write"].run(input, scope)).toMatchObject({ path });
-    expect(JSON.parse(await readFile(target, "utf8"))).toEqual(data);
+      commands["script-write"].run(input, { projectRoot: project }),
+    ).rejects.toMatchObject({
+      code: "conflict",
+      details: { currentRevision: null },
+    });
+    await expect(stat(target)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("reads a redirected JSON request used by the skills", async () => {
     const target = join(project, "theme/sounds.json");
     await rm(target);
-    const input = JSON.stringify({ document: "sounds", data: { sounds: { pop: { prompt: "Pop" } } } });
+    const input = JSON.stringify({
+      document: "sounds",
+      data: { sounds: { pop: { prompt: "Pop" } } },
+    });
     const chunks = [Buffer.from(input.slice(0, 12)), Buffer.from(input.slice(12))];
     const args = ["theme-write", "--input-json", "-", "--json"];
     expect(await runCli(args, output, { project, stdin: Readable.from(chunks) })).toBe(0);
@@ -85,28 +127,140 @@ describe("catalog document writes", () => {
     expect(JSON.parse(await readFile(target, "utf8"))).toEqual(JSON.parse(input).data);
   });
 
-  it("binds interactive confirmation to the observed revision", async () => {
-    const path = "theme/sounds.json";
+  it.each([
+    ["theme/tokens.json", ["theme", "tokens"]],
+    ["theme/sounds.json", ["theme", "sounds"]],
+    ["videos/example/script.json", ["script", "example", "--with-revision"]],
+  ])("returns the revision of the same bytes read from %s", async (path, args) => {
     const target = join(project, path);
-    const data = JSON.parse(await readFile(target, "utf8"));
-    const args = ["theme-write", "--input-json", JSON.stringify({ document: "sounds", data }), "--json"];
-    const confirm = vi.fn(async () => false);
-    const scope = { project, terminal: { stdinIsTTY: true, stdoutIsTTY: true, confirm } };
-    expect(await runCli(args, output, scope)).toBe(1);
-    expect(failure().code).toBe("confirmation-required");
-    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining(path));
-
-    confirm.mockImplementationOnce(async () => {
-      await writeFile(target, "external edit");
-      return true;
+    const contents = `\uFEFF${await readFile(target, "utf8")}
+`;
+    await writeFile(target, contents);
+    expect(await runCli([...args, "--json"], output, project)).toBe(0);
+    expect(written()).toEqual({
+      path,
+      contents: contents.slice(1),
+      revision: createHash("sha256").update(contents).digest("hex"),
     });
-    expect(await runCli(args, output, scope)).toBe(1);
-    expect(failure().code).toBe("conflict");
-    expect(await readFile(target, "utf8")).toBe("external edit");
+  });
 
-    confirm.mockResolvedValueOnce(true);
-    expect(await runCli(args, output, scope)).toBe(0);
-    expect(JSON.parse(await readFile(target, "utf8"))).toEqual(data);
+  it("creates a script directory for a new video without changing an existing script", async () => {
+    const original = join(project, "videos/example/script.json");
+    const contents = await readFile(original, "utf8");
+    const path = "videos/new-film/script.json";
+    expect(await runCli(["script", "new-film", "--with-revision", "--json"], output, project)).toBe(
+      1,
+    );
+    expect(failure().code).toBe("not-found");
+    const input = JSON.stringify({ videoSlug: "new-film", data: JSON.parse(contents) });
+    expect(await runCli(["script-write", "--input-json", input, "--json"], output, project)).toBe(
+      0,
+    );
+    expect(written()).toMatchObject({ path });
+    expect(await readFile(join(project, path), "utf8")).toBe(contents);
+    expect(await readFile(original, "utf8")).toBe(contents);
+  });
+
+  it.each(["../example", "a/b", "..", "a\\b"])("rejects traversal slug %s", async (videoSlug) => {
+    const original = await readFile(join(project, "videos/example/script.json"), "utf8");
+    const input = JSON.stringify({ videoSlug, data: JSON.parse(original) });
+    expect(await runCli(["script-write", "--input-json", input, "--json"], output, project)).toBe(
+      2,
+    );
+    expect(failure().code).toBe("invalid-input");
+    expect(await readdir(join(project, "videos"))).toEqual(["example"]);
+  });
+
+  it.each([
+    ["invalid UTF-8", Buffer.from([0xc3, 0x28])],
+    ["an oversized stream", Buffer.alloc(1024 * 1024 + 1025)],
+  ])("rejects %s on stdin without writing", async (_name, input) => {
+    const args = ["theme-write", "--input-json", "-", "--json"];
+    const target = join(project, "theme/sounds.json");
+    const contents = await readFile(target, "utf8");
+    expect(await runCli(args, output, { project, stdin: Readable.from([input]) })).toBe(2);
+    expect(failure().code).toBe("invalid-input");
+    expect(await readFile(target, "utf8")).toBe(contents);
+  });
+
+  it("preserves existing permissions when replacing a file", async () => {
+    const target = join(project, "theme/sounds.json");
+    await chmod(target, 0o664);
+    const before = await readFile(target);
+    const expectedRevision = createHash("sha256").update(before).digest("hex");
+    const input = {
+      document: "sounds",
+      data: { sounds: { pop: { prompt: "Pop" } } },
+      expectedRevision,
+    };
+    await commands["theme-write"].run(input, { projectRoot: project });
+    expect((await stat(target)).mode & 0o777).toBe(0o664);
+  });
+
+  it("reports the exact orphan lock and leaves it for manual cleanup", async () => {
+    const lockPath = "theme/.mds-sounds.json.lock";
+    const lock = join(project, lockPath);
+    await mkdir(lock);
+    await writeFile(join(lock, "pending"), "interrupted write");
+    const command = commands["theme-write"];
+    const input = { document: "sounds", data: { sounds: {} } };
+    const scope = { projectRoot: project };
+    const { currentRevision } = await command.prepare(input, scope);
+    await expect(
+      command.run({ ...input, expectedRevision: currentRevision }, scope),
+    ).rejects.toMatchObject({
+      code: "conflict",
+      message: expect.stringContaining(`remove ${lockPath}`),
+      details: { currentRevision },
+    });
+    expect(await readFile(join(lock, "pending"), "utf8")).toBe("interrupted write");
+  });
+
+  describe("interactive replacement", () => {
+    const path = "theme/sounds.json";
+    const data = { sounds: { pop: { prompt: "Pop" } } };
+    const args = [
+      "theme-write",
+      "--input-json",
+      JSON.stringify({ document: "sounds", data }),
+      "--json",
+    ];
+    const scope = (confirm: (message: string) => Promise<boolean>) => ({
+      project,
+      terminal: { stdinIsTTY: true, stdoutIsTTY: true, confirm },
+    });
+
+    it("preserves the document when the user declines", async () => {
+      const target = join(project, path);
+      const before = await readFile(target, "utf8");
+      const confirm = vi.fn(async () => false);
+      expect(await runCli(args, output, scope(confirm))).toBe(1);
+      expect(failure().code).toBe("confirmation-required");
+      expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining(path));
+      expect(await readFile(target, "utf8")).toBe(before);
+    });
+
+    it("refuses confirmation when the file changed during the prompt", async () => {
+      const target = join(project, path);
+      const confirm = async () => {
+        await writeFile(target, "external edit");
+        return true;
+      };
+      expect(await runCli(args, output, scope(confirm))).toBe(1);
+      expect(failure().code).toBe("conflict");
+      expect(await readFile(target, "utf8")).toBe("external edit");
+    });
+
+    it("publishes the replacement after approval of the observed revision", async () => {
+      expect(
+        await runCli(
+          args,
+          output,
+          scope(async () => true),
+        ),
+      ).toBe(0);
+      expect(JSON.parse(await readFile(join(project, path), "utf8"))).toEqual(data);
+    });
   });
 
   it("preserves the script when scene IDs are duplicated", async () => {
@@ -116,7 +270,10 @@ describe("catalog document writes", () => {
     data.scenes.push(data.scenes[0]);
     await expect(
       commands["script-write"].run({ videoSlug: "example", data }, { projectRoot: project }),
-    ).rejects.toMatchObject({ code: "invalid-input", message: expect.stringContaining("Scene 2") });
+    ).rejects.toMatchObject({
+      code: "invalid-input",
+      message: `Scene ${data.scenes.length}: id is duplicated.`,
+    });
     expect(await readFile(target, "utf8")).toBe(before);
   });
 
@@ -148,11 +305,14 @@ describe("catalog document writes", () => {
     const preset = { document: "sounds", data: { sounds: {} } };
     const { currentRevision } = await command.prepare(preset, scope);
     const requests = ["click", "chime"].map((prompt) =>
-      command.run({
-        document: "sounds",
-        data: { sounds: { pop: { prompt } } },
-        expectedRevision: currentRevision,
-      }, scope),
+      command.run(
+        {
+          document: "sounds",
+          data: { sounds: { pop: { prompt } } },
+          expectedRevision: currentRevision,
+        },
+        scope,
+      ),
     );
     const settled = await Promise.allSettled(requests);
     const successful = settled.filter((result) => result.status === "fulfilled");

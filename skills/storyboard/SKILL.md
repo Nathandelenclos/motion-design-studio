@@ -5,10 +5,10 @@ description: Turn a validated motion-design-studio script into one themed placeh
 
 # Storyboard a video
 
-From the project root, use the video slug to read and validate the script.
+From the project root with the package installed, use the video slug to read and validate the script.
 
 ```sh
-motion-design-studio script "$video_slug" --json
+npm exec --offline -- motion-design-studio script "$video_slug" --json
 ```
 
 Stop if the command fails. Use its scene order and IDs. For each scene, author `videos/<video-slug>/scenes/<scene-id>.tsx` with a default export. Confirm the destination is inside the project, including its parent directories, and leave existing scene files in place. Report the files created and those already present.

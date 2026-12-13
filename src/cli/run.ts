@@ -2,7 +2,7 @@ import process from "node:process";
 import { createInterface } from "node:readline/promises";
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 import { CommandError } from "../catalog/command.js";
-import { maxDocumentBytes } from "../catalog/document-write.js";
+import { maxDocumentBytes } from "../catalog/application/ports/document-writer.js";
 import { type Confirm, commands, SpendingError } from "../catalog/compose.js";
 import { runHelp } from "./help.js";
 import { formatCosts } from "./spending.js";
@@ -26,7 +26,7 @@ type HandlerInput = {
   extra: string[];
   options: string[];
   inputJson?: string;
-  values: { force: boolean; install: boolean; revoke: boolean };
+  values: { force: boolean; install: boolean; revoke: boolean; withRevision: boolean };
   invocation: Invocation;
   json: boolean;
 };
@@ -111,21 +111,34 @@ const invalidSpendingArguments = (name: string) =>
 const handlers = {
   "script-write": documentWriteHandler(commands["script-write"]),
   "theme-write": documentWriteHandler(commands["theme-write"]),
+  theme: {
+    invalidInputExitCode: 2,
+    invalidArgumentsMessage: "Provide one theme document: tokens or sounds.",
+    async run({ input, extra, options, invocation, json }: HandlerInput) {
+      if (extra.length > 0 || new Set(options).size !== options.length) {
+        throw new CommandError("invalid-input", "Provide one theme document: tokens or sounds.");
+      }
+      const result = await commands.theme.run(input, { projectRoot: invocation.project ?? process.cwd() });
+      return json ? JSON.stringify(result) : `${result.path} at revision ${result.revision}.`;
+    },
+  },
   script: {
     invalidInputExitCode: 2,
     invalidArgumentsMessage:
       "Invalid script command arguments. See script --help.",
-    async run({ input, extra, options, invocation, json }: HandlerInput) {
+    async run({ input, extra, options, invocation, json, values }: HandlerInput) {
       if (extra.length > 0 || new Set(options).size !== options.length) {
         throw new CommandError(
           "invalid-input",
-          "Provide one video slug and at most one --json flag.",
+          "Provide one video slug and use each flag at most once.",
         );
       }
-      const result = await commands.script.run(input, {
+      const result = await commands.script.run({ ...input, withRevision: values.withRevision }, {
         projectRoot: invocation.project ?? process.cwd(),
       });
-      return json ? JSON.stringify(result) : commands.script.summarize(result);
+      if (json) return JSON.stringify(result);
+      if ("revision" in result) return `${result.path} at revision ${result.revision}.`;
+      return commands.script.summarize(result);
     },
   },
   init: {
@@ -283,6 +296,7 @@ export async function runCli(
         force: values.force === true,
         install: values.install !== false,
         revoke: values.revoke === true,
+        withRevision: values["with-revision"] === true,
       },
       invocation: scope,
       json,

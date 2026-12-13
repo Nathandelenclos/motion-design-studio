@@ -1,32 +1,29 @@
 import { z } from "zod";
+import type { DocumentTarget, DocumentWriter } from "./application/ports/document-writer.js";
+import type { WriteProjectDocumentUseCase } from "./application/use-cases/write-project-document.js";
 import { CommandError } from "./command.js";
 
 const revision = z.string().regex(/^[0-9a-f]{64}$/);
 export const expectedRevision = revision.optional();
-export const maxDocumentBytes = 1024 * 1024;
 
 type WriteScope = {
   projectRoot: string;
   confirm?: (message: string) => Promise<boolean>;
 };
 
-export interface DocumentWriter {
-  revision(projectRoot: string, path: string): Promise<string | null>;
-  replace(
-    projectRoot: string,
-    path: string,
-    observedRevision: string | null,
-    contents: string,
-  ): Promise<string>;
-}
-
-export function revisionConflict(path: string, currentRevision: string | null) {
-  return new CommandError("conflict", `${path} changed. Read it again before writing.`, {
-    currentRevision,
-  });
-}
-
 const outputSchema = z.strictObject({ path: z.string(), revision });
+
+export const documentSnapshotSchema = outputSchema.extend({ contents: z.string() });
+
+export async function readDocumentSnapshot(
+  reader: Pick<DocumentWriter, "read">,
+  projectRoot: string,
+  path: string,
+) {
+  const snapshot = await reader.read(projectRoot, path);
+  if (!snapshot) throw new CommandError("not-found", `No document exists at ${path}.`);
+  return documentSnapshotSchema.parse({ path, ...snapshot });
+}
 
 export function documentWriteCommand<
   Name extends string,
@@ -35,23 +32,21 @@ export function documentWriteCommand<
   name: Name,
   description: string,
   inputSchema: z.ZodType<Input>,
-  selectDocument: (input: Input) => { path: string; data: unknown },
-  writer: DocumentWriter,
+  selectDocument: (input: Input) => DocumentTarget & { data: unknown },
+  writeDocument: WriteProjectDocumentUseCase,
 ) {
-  async function prepareWrite(raw: unknown, { projectRoot }: WriteScope) {
+  function prepareWrite(raw: unknown, scope: WriteScope) {
     const input = inputSchema.safeParse(raw);
     if (!input.success) {
       const field = input.error.issues[0]?.path.join(".");
       const name = field?.match(/^[a-zA-Z0-9.$-]+$/) ? ` (${field.slice(0, 100)})` : "";
       throw new CommandError("invalid-input", `Invalid document write input${name}.`);
     }
-    const { path, data } = selectDocument(input.data);
-    const contents = `${JSON.stringify(data, null, 2)}\n`;
-    if (Buffer.byteLength(contents) > maxDocumentBytes) {
-      throw new CommandError("invalid-input", "The document must be at most 1 MiB.");
-    }
-    const currentRevision = await writer.revision(projectRoot, path);
-    return { path, contents, currentRevision, expected: input.data.expectedRevision };
+    return {
+      ...scope,
+      ...selectDocument(input.data),
+      expectedRevision: input.data.expectedRevision,
+    };
   }
 
   return {
@@ -66,28 +61,11 @@ export function documentWriteCommand<
       json: true,
     },
     async prepare(raw: unknown, scope: WriteScope) {
-      const { path, currentRevision } = await prepareWrite(raw, scope);
+      const { path, currentRevision } = await writeDocument.prepare(prepareWrite(raw, scope));
       return { path, currentRevision };
     },
     async run(raw: unknown, scope: WriteScope) {
-      const { path, contents, currentRevision, expected } = await prepareWrite(raw, scope);
-      if (expected !== undefined && expected !== currentRevision) {
-        throw revisionConflict(path, currentRevision);
-      }
-      if (currentRevision !== null) {
-        const accepted = scope.confirm
-          ? await scope.confirm(`Replace ${path} at revision ${currentRevision}?`)
-          : expected !== undefined;
-        if (!accepted) {
-          throw new CommandError("confirmation-required", `Replacement of ${path} needs approval.`, {
-            currentRevision,
-          });
-        }
-      }
-      return outputSchema.parse({
-        path,
-        revision: await writer.replace(scope.projectRoot, path, currentRevision, contents),
-      });
+      return outputSchema.parse(await writeDocument.execute(prepareWrite(raw, scope)));
     },
   };
 }
