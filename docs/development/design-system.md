@@ -31,14 +31,22 @@ Give each screen one accent-filled action for the next available step. Place sec
 
 ### Type and icons
 
+Studio serves the upright variable faces for Geist and Geist Mono locally. They support weights 100 through 900 and use `font-display: swap`. The project Theme controls typography in the scene preview and rendered video. See [ADR-0017](../adr/0017-vendor-geist-and-geist-mono-for-the-studio-ui.md).
+
 | Token | Value |
 | --- | --- |
-| `--font-ui` | `system-ui, sans-serif` |
-| `--font-time` | `ui-monospace, monospace`, with tabular figures for frames, time and costs |
-| `--text-caption` / `--text-body` / `--text-label` / `--text-heading` / `--text-title` | `0.75rem` / `0.875rem` / `1rem` / `1.25rem` / `1.5rem` |
+| `--font-ui` | `Geist, system-ui, sans-serif` for editor text |
+| `--font-time` | `"Geist Mono", ui-monospace, monospace` with tabular figures for frames, time and costs |
+| `--text-caption` | `0.6875rem` (11 px) for captions and timeline ticks |
+| `--text-label` | `0.8125rem` (13 px) for secondary labels and controls |
+| `--text-body` | `0.875rem` (14 px) for body text, default controls and subsection headings |
+| `--text-heading` | `1rem` (16 px) for section headings |
+| `--text-title` | `1.25rem` (20 px) for page titles |
 | `--weight-normal` / `--weight-strong` | `400` / `600` |
 | `--leading-body` / `--leading-heading` | `1.5` / `1.25` |
 | `--icon-size` / `--icon-stroke` | `1rem` / `1.75` units on a 24-unit view box |
+
+Pixel equivalents assume a 16 px root. Use 400 for regular text and 600 for emphasis and headings.
 
 Use local outline icons inheriting the surrounding colour. Use familiar symbols for play, pause, step and search. Put text on commands with consequences, such as **Cancel render**. Include the video title in the accessible name of each repeated **Open video** or **Cancel render** control. An icon-only control needs an accessible name and a visual hint available on hover and focus. Hide icons from assistive technology when the control already has a name.
 

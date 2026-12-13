@@ -20,6 +20,7 @@ One file per durable decision that is costly to undo: `docs/adr/NNNN-title-in-ke
 | [0014](0014-print-the-protected-studio-start-file-link.md) | Print the protected Studio start-file link | Accepted |
 | [0015](0015-restrict-browser-network-access-during-renders.md) | Restrict browser network access during renders | Accepted |
 | [0016](0016-launch-one-configured-agent-from-studio.md) | Launch one configured agent from Studio | Accepted |
+| [0017](0017-vendor-geist-and-geist-mono-for-the-studio-ui.md) | Vendor Geist and Geist Mono for the Studio UI | Accepted |
 
 ## Lifecycle
 

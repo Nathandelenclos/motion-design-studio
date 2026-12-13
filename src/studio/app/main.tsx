@@ -1,3 +1,4 @@
+import "./zod-config.js";
 import { createRoot } from "react-dom/client";
 import { Studio } from "./app.js";
 import { StudioErrorBoundary } from "./error-boundary.js";

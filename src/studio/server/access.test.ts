@@ -1,4 +1,4 @@
-import { link, mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { copyFile, link, mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { type RequestOptions, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,6 +45,38 @@ afterEach(async () => {
 });
 
 describe("Studio loopback access", () => {
+  it("allows same-origin fonts in the Studio document and serves WOFF2 assets", async () => {
+    const appDirectory = await mkdtemp(join(tmpdir(), "mds-studio-fonts-"));
+    directories.push(appDirectory);
+    await writeFile(join(appDirectory, "index.html"), "<!doctype html><title>Studio</title>");
+    await mkdir(join(appDirectory, "assets"));
+    const app = createStudioApp({
+      origin: studio,
+      previewOrigin: preview,
+      token,
+      appDirectory,
+      changes: new EventTarget(),
+      commands: {},
+      authenticated: async () => {},
+    });
+    const headers = { host: new URL(studio).host };
+
+    const document = await app.request(studio, { headers });
+    expect(document.status).toBe(200);
+    expect(document.headers.get("content-security-policy")?.split("; "))
+      .toContain("font-src 'self'");
+    await document.text();
+    for (const font of ["Geist-Variable.woff2", "GeistMono-Variable.woff2"]) {
+      const source = new URL(`../app/fonts/${font}`, import.meta.url);
+      await copyFile(source, join(appDirectory, "assets", font));
+
+      const asset = await app.request(`${studio}/assets/${font}`, { headers });
+      expect(asset.status).toBe(200);
+      expect(asset.headers.get("content-type")).toBe("font/woff2");
+      expect(Buffer.from(await asset.arrayBuffer())).toEqual(await readFile(source));
+    }
+  });
+
   it("waits for an in-flight handler after closing its socket", async () => {
     const listener = await listenOnLoopback();
     const started = Promise.withResolvers<void>();

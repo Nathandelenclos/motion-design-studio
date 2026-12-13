@@ -73,6 +73,7 @@ export function createStudioApp({
         "base-uri 'none'",
         "script-src 'self'",
         "style-src 'self'",
+        "font-src 'self'",
         "connect-src 'self'",
         "img-src 'self' data:",
         `frame-src ${previewOrigin}`,

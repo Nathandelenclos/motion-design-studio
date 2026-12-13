@@ -6,6 +6,8 @@ Use coral for the active view's primary action or the confirmation action in an 
 
 The MDS-66 project bar reads the project's spent amount and budget through `studio-budget` via the authenticated Studio client. For example, `{ "spent": 240000, "budget": 1000000, "currency": "USD" }` displays **$0.24 / $1.00**. When `budget` is `null`, show **No budget set**. A configured zero displays as $0.
 
+Use Geist for the Studio UI, with 20 px page titles, 16 px section headings, 14 px body text and controls, 13 px secondary labels and 11 px captions at the default root size. Use weight 400 for regular text and 600 for emphasis. Use Geist Mono with tabular figures for frame, time and cost readouts. The project Theme controls typography inside the preview.
+
 ## Project home
 
 ```text
