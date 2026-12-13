@@ -3,15 +3,15 @@ import type { DocumentTarget, DocumentWriter } from "./application/ports/documen
 import type { WriteProjectDocumentUseCase } from "./application/use-cases/write-project-document.js";
 import { CommandError } from "./command.js";
 
-const revision = z.string().regex(/^[0-9a-f]{64}$/);
-export const expectedRevision = revision.optional();
+export const documentRevision = z.string().regex(/^[0-9a-f]{64}$/);
+export const expectedRevision = documentRevision.optional();
 
 type WriteScope = {
   projectRoot: string;
   confirm?: (message: string) => Promise<boolean>;
 };
 
-const outputSchema = z.strictObject({ path: z.string(), revision });
+const outputSchema = z.strictObject({ path: z.string(), revision: documentRevision });
 
 export const documentSnapshotSchema = outputSchema.extend({ contents: z.string() });
 

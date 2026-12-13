@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -32,6 +33,7 @@ import {
 import { RspackPreviewBundler } from "../render/infrastructure/rspack-preview-bundler.js";
 import { NodeVideoFiles } from "../render/infrastructure/node-video-files.js";
 import { RemotionVideoRenderer } from "../render/infrastructure/remotion-video-renderer.js";
+import { ReviewComments, reviewCommands } from "../review/index.js";
 import { CheckScriptUseCase, scriptCommand, scriptWriteCommand } from "../script/index.js";
 import { NodeScriptReader } from "../script/infrastructure/node-script-reader.js";
 import {
@@ -64,6 +66,7 @@ const openSpending = (scope: { project: string; configuration?: string }) =>
 
 const documents = new NodeDocumentWriter();
 const writeDocument = new WriteProjectDocumentUseCase(documents);
+const review = reviewCommands(new ReviewComments(documents, writeDocument, randomUUID));
 const checkScript = new CheckScriptUseCase(new NodeScriptReader());
 
 function narrationFiles(project: string, configuration = join(homedir(), ".motion-design-studio")) {
@@ -125,6 +128,7 @@ export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"
 };
 
 export const commands = {
+  ...review,
   render: renderCommand(
     new RenderVideoUseCase(prepareVideoCompositions, new RemotionVideoRenderer()),
   ),
@@ -151,6 +155,32 @@ export {
   SpendingError,
 } from "../spending/index.js";
 
+function bindStudioReview<T, Schema extends import("zod").ZodType>(command: {
+  run(input: unknown, scope: { projectRoot: string } & StudioApproval): Promise<T>;
+  prepare?(input: unknown, scope: { projectRoot: string }): Promise<{
+    path: string;
+    currentRevision: string | null;
+  }>;
+  inputSchema: Schema;
+  effects: readonly ("read" | "write-project-files")[];
+  description: string;
+}, projectRoot: string) {
+  const prepare = command.prepare?.bind(command);
+  return {
+    description: command.description,
+    effects: command.effects,
+    inputSchema: command.inputSchema,
+    run: (input: unknown, approval?: StudioApproval) =>
+      command.run(input, { ...approval, projectRoot }),
+    ...(prepare && { prepare: (input: unknown) => prepare(input, { projectRoot }) }),
+  };
+}
+
+export type StudioApproval = {
+  confirm?: (message: string) => Promise<boolean>;
+  approvedRevision?: string;
+};
+
 export function composeStudio(
   projectDirectory: string,
   configuration: string,
@@ -159,6 +189,9 @@ export function composeStudio(
   const files = new NodeStudioProjectFiles(projectDirectory);
   const appearance = new FileAppearanceSettings(configuration);
   const commands = {
+    comments: bindStudioReview(review.comments, projectDirectory),
+    "comments-add": bindStudioReview(review["comments-add"], projectDirectory),
+    "comments-resolve": bindStudioReview(review["comments-resolve"], projectDirectory),
     ...studioVideoCommands({
       prepare: () => prepareVideoCompositions({ projectDirectory }),
       readManifest: () => files.read("motion.json"),

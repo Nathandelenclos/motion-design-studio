@@ -63,6 +63,7 @@ describe("user-facing skill sources", () => {
           "render",
           "create-video",
           "voice",
+          "apply-comments",
         ]),
       );
       expect(
@@ -115,6 +116,7 @@ describe("user-facing skill sources", () => {
   it.each([
     ["create-theme", "theme-write"],
     ["write-script", "script-write"],
+    ["apply-comments", "comments-resolve"],
   ] as const)("%s provides schema-valid request examples", async (name, command) => {
     const source = await readSkill(name);
     const examples = [...source.matchAll(/^```json\n([\s\S]*?)^```/gm)];

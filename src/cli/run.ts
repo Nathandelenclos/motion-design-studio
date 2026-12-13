@@ -74,7 +74,13 @@ function spendingScope(invocation: Invocation) {
   };
 }
 
-function documentWriteHandler(command: (typeof commands)["theme-write" | "script-write"]) {
+function projectJsonHandler<Result extends { path: string; revision: string | null }>(
+  command: {
+    name: string;
+    run(input: unknown, scope: { projectRoot: string; confirm?: Confirm }): Promise<Result>;
+  },
+  format = (result: Result) => `Wrote ${result.path} at revision ${result.revision}.`,
+) {
   const invalidArgumentsMessage = `Provide one JSON object with ${command.name} --input-json.`;
   return {
     invalidInputExitCode: 2,
@@ -111,7 +117,7 @@ function documentWriteHandler(command: (typeof commands)["theme-write" | "script
         projectRoot: invocation.project ?? process.cwd(),
         confirm: confirmInTerminal(invocation, (message) => prompt(message, process.stderr)),
       });
-      return json ? JSON.stringify(result) : `Wrote ${result.path} at revision ${result.revision}.`;
+      return json ? JSON.stringify(result) : format(result);
     },
   };
 }
@@ -120,8 +126,12 @@ const invalidSpendingArguments = (name: string) =>
   `Invalid arguments. Run motion-design-studio ${name} --help.`;
 
 const handlers = {
-  "script-write": documentWriteHandler(commands["script-write"]),
-  "theme-write": documentWriteHandler(commands["theme-write"]),
+  comments: projectJsonHandler(commands.comments, (result) => JSON.stringify(result, null, 2)),
+  "comments-add": projectJsonHandler(commands["comments-add"]),
+  "comments-resolve": projectJsonHandler(commands["comments-resolve"]),
+
+  "script-write": projectJsonHandler(commands["script-write"]),
+  "theme-write": projectJsonHandler(commands["theme-write"]),
   theme: {
     invalidInputExitCode: 2,
     invalidArgumentsMessage: "Provide one theme document: tokens or sounds.",

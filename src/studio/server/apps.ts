@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import { stat } from "node:fs/promises";
 import { Hono } from "hono";
@@ -6,13 +6,14 @@ import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { CommandError } from "../../catalog/command.js";
+import type { StudioApproval } from "../../catalog/compose.js";
 import { publicFile, sendFile } from "./files.js";
 
 type StudioCommand = {
   inputSchema: z.ZodType;
   description: string;
-  effects: readonly ("read" | "runs-code")[];
-  run(input: unknown): Promise<unknown>;
+  effects: readonly ("read" | "runs-code" | "write-project-files")[];
+  run(input: unknown, approval?: StudioApproval): Promise<unknown>;
 };
 
 function matches(candidate: string | undefined, expected: string) {
@@ -109,13 +110,32 @@ export function createStudioApp({
       })),
     ),
   );
+  const approvals = new Map<string, { request: string; revision: string; expires: number }>();
   for (const [name, command] of Object.entries(commands)) {
     app.post(`/api/commands/${name}`, async (c) => {
       const input = command.inputSchema.safeParse(await c.req.json().catch(() => undefined));
       if (!input.success)
         return c.json({ code: "invalid-input", message: "Invalid command input." }, 400);
+      const request = JSON.stringify([name, input.data]);
+      const approval = c.req.header("X-Studio-Approval");
+      const writesFiles = command.effects.includes("write-project-files");
+      const pending = approval ? approvals.get(approval) : undefined;
+      if (approval) {
+        approvals.delete(approval);
+        if (!writesFiles || pending?.request !== request || pending.expires <= Date.now()) {
+          return c.json({ code: "conflict", message: "Approval expired or changed. Submit again." }, 409);
+        }
+      }
+      let summary: string | undefined;
       try {
-        return Response.json(await command.run(input.data));
+        if (!writesFiles) return Response.json(await command.run(input.data));
+        return Response.json(await command.run(input.data, {
+          approvedRevision: pending?.revision,
+          confirm: async (message) => {
+            summary = message;
+            return pending !== undefined;
+          },
+        }));
       } catch (error) {
         if (error instanceof CommandError) {
           const status = {
@@ -130,6 +150,14 @@ export function createStudioApp({
             cancelled: 409,
             internal: 500,
           } as const;
+          const revision = error.details?.currentRevision;
+          if (error.code === "confirmation-required" && summary && revision) {
+            const approval = randomBytes(32).toString("base64url");
+            const oldest = approvals.keys().next().value;
+            if (approvals.size >= 32 && oldest) approvals.delete(oldest);
+            approvals.set(approval, { request, revision, expires: Date.now() + 120_000 });
+            return c.json({ code: error.code, message: summary, approval }, 409);
+          }
           return c.json({ code: error.code, message: error.message }, status[error.code]);
         }
         return c.json(
