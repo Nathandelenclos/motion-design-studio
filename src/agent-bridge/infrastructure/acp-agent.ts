@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import process from "node:process";
 import { z } from "zod";
 import type { AgentConnection, AgentLaunch, FrameComment } from "../application/agent-session.js";
+import { trackAgentProcesses } from "./agent-process-tree.js";
 import type { secretRedaction } from "./redaction.js";
 
 type Callbacks = Parameters<AgentLaunch["connect"]>[0];
@@ -27,15 +27,18 @@ const envelope = z.object({
 const permission = z.object({
   sessionId: token,
   toolCall: z.object({
-    title: z.string().min(1).max(4096),
-    kind: z.string().max(64).optional(),
-    locations: z.array(z.object({ path: z.string().max(4096) })).max(32).optional(),
+    title: z.string().trim().min(1).max(4096),
+    kind: z.enum(["read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other"]).optional(),
+    locations: z.array(z.object({ path: z.string().min(1).max(4096) })).max(32).optional(),
+    content: z.array(z.object({
+      type: z.string(), path: z.string().min(1).max(4096).optional(),
+    }).refine((item) => item.type !== "diff" || item.path !== undefined)).max(32).optional(),
     rawInput: z.unknown().optional(),
   }),
   options: z.array(z.object({
     optionId: token,
     kind: z.enum(["allow_once", "allow_always", "reject_once", "reject_always"]),
-  })).max(32),
+  })).max(32).refine((options) => new Set(options.map(({ optionId }) => optionId)).size === options.length),
 });
 const update = z.object({
   sessionId: token,
@@ -45,10 +48,61 @@ const update = z.object({
   }),
 });
 
+const rawObject = z.record(z.string(), z.unknown());
+const supplied = (value: unknown) => typeof value === "string" && value.trim().length > 0;
+
+function reviewPermission(tool: z.output<typeof permission>["toolCall"], redact: Options["redaction"]["redact"]) {
+  const paths = [...new Set([
+    ...(tool.locations?.map(({ path }) => path) ?? []),
+    ...(tool.content?.flatMap(({ type, path }) => type === "diff" && path ? [path] : []) ?? []),
+  ])];
+  const { kind, rawInput } = tool;
+  const args = rawObject.safeParse(rawInput).data;
+  switch (kind) {
+    case "read":
+    case "edit":
+    case "delete":
+      if (!paths.length && !supplied(args?.path) && !supplied(args?.file_path)) return;
+      break;
+    case "move":
+      if (paths.length < 2 && !(supplied(args?.source) && supplied(args?.destination))) return;
+      break;
+    case "execute":
+      if (!supplied(rawInput) && !supplied(args?.command)) return;
+      break;
+    case "fetch":
+      if (!supplied(args?.url)) return;
+      break;
+    case "search":
+      if (!supplied(args?.query) && !supplied(args?.pattern)) return;
+      break;
+    default: return;
+  }
+
+  // Match keys and values before JSON escaping can change the credential bytes.
+  let masked = [tool.title, ...paths].some((value) => redact(value) !== value);
+  const details = JSON.stringify(rawInput, (key, value: unknown) => {
+    if (redact(key) !== key || (typeof value === "string" && redact(value) !== value)) {
+      masked = true;
+      return "[redacted]";
+    }
+    return value;
+  });
+  const targets = paths.map((path) => {
+    const encoded = JSON.stringify(path);
+    return encoded === `"${path}"` ? path : encoded;
+  });
+  if (details && rawInput !== null) targets.push(details);
+  const target = targets.join("\n");
+  if (masked || Buffer.byteLength(target) > 2048) return;
+  return { title: tool.title, effect: kind, target, canAllow: true };
+}
+
 export function connectAcp({
   executable, project, env, mcp, redaction, callbacks,
 }: Options): AgentConnection {
   const child = spawn(executable, [], { cwd: project, env, shell: false, detached: true, stdio: "pipe" });
+  const processes = trackAgentProcesses(child);
   const output = redaction.stream(callbacks.output);
   const pending = new Map<number, { resolve(value: unknown): void; reject(): void }>();
   let requestId = 0;
@@ -83,17 +137,18 @@ export function connectAcp({
     let selected: string | undefined;
     if (!stopping && sessionId && parsed.success && parsed.data.sessionId === sessionId) {
       const { toolCall, options } = parsed.data;
-      const allow = options.find(({ kind }) => kind === "allow_once")?.optionId;
+      const offers = options.filter(({ kind }) => kind === "allow_once");
       const deny = options.find(({ kind }) => kind === "reject_once")?.optionId;
-      const targets = toolCall.locations?.map(({ path }) => path).join("\n");
-      const target = targets || JSON.stringify(toolCall.rawInput) || toolCall.title;
-      const approved = await callbacks.permission({
-        title: redaction.redact(toolCall.title),
-        effect: redaction.redact(toolCall.kind ?? "Tool call"),
-        target: redaction.redact(target).slice(0, 2048),
-        canAllow: Boolean(allow),
-      });
-      if (!stopping) selected = approved ? allow : deny;
+      const review = offers.length === 1 ? reviewPermission(toolCall, redaction.redact) : undefined;
+      if (review) {
+        const approved = await callbacks.permission(review);
+        if (!stopping) selected = approved ? offers[0].optionId : deny;
+      } else {
+        callbacks.permissionDenied();
+        selected = deny;
+      }
+    } else if (!stopping) {
+      callbacks.permissionDenied();
     }
     send({ id, result: { outcome: selected ? { outcome: "selected", optionId: selected } : { outcome: "cancelled" } } });
   }
@@ -119,7 +174,7 @@ export function connectAcp({
 
   function count(chunk: Buffer) {
     received += chunk.length;
-    if (received > 1024 * 1024) terminate("Agent reached the 1 MiB output limit.");
+    if (received >= 1024 * 1024) terminate("Agent reached the 1 MiB output limit.");
     return !stopping;
   }
 
@@ -173,12 +228,13 @@ export function connectAcp({
       close ??= (async () => {
         stopping = true;
         clearTimeout(deadline);
-        if (sessionId) send({ method: "session/cancel", params: { sessionId } });
-        for (const call of pending.values()) call.reject();
-        pending.clear();
-        output.flush();
-        child.stdin.end();
-        const cleaned = await terminateProcessGroup(child.pid);
+        const cleaned = await processes.stop(() => {
+          if (sessionId) send({ method: "session/cancel", params: { sessionId } });
+          for (const call of pending.values()) call.reject();
+          pending.clear();
+          output.flush();
+          child.stdin.end();
+        });
         child.stdout.destroy();
         child.stderr.destroy();
         return cleaned;
@@ -186,29 +242,4 @@ export function connectAcp({
       return close;
     },
   };
-}
-
-async function terminateProcessGroup(pid: number | undefined): Promise<boolean> {
-  if (!pid) return true;
-  function signal(group: number, event: NodeJS.Signals | 0) {
-    try {
-      process.kill(-group, event);
-      return "present";
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "ESRCH" ? "gone" : "unknown";
-    }
-  }
-  if (signal(pid, "SIGTERM") === "gone") return true;
-  const forceAt = Date.now() + 5000;
-  while (Date.now() < forceAt) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    if (signal(pid, 0) === "gone") return true;
-  }
-  if (signal(pid, "SIGKILL") === "gone") return true;
-  const confirmBy = Date.now() + 500;
-  while (Date.now() < confirmBy) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    if (signal(pid, 0) === "gone") return true;
-  }
-  return false;
 }

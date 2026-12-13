@@ -36,6 +36,7 @@ export type AgentLaunch = {
   connect(options: {
     output(value: string): void;
     permission(request: Permission): Promise<boolean>;
+    permissionDenied(): void;
     terminated(reason: string): void;
   }, signal: AbortSignal): Promise<AgentConnection>;
 };

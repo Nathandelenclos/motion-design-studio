@@ -80,6 +80,14 @@ describe("project MCP server", () => {
     }
   });
 
+  it("denies discovery and dispatch when the Studio agent read list is empty", async () => {
+    await connect(undefined, []);
+    expect((await client.listTools()).tools).toEqual([]);
+    const result = await client.callTool({ name: "script", arguments: { videoSlug: "demo" } });
+    expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("unknown-command") }] });
+    expect(result).not.toHaveProperty("structuredContent");
+  });
+
   it("reports status through the read catalog", async () => {
     await connect();
     expect(await client.callTool({ name: "status", arguments: { videoSlug: "demo" } })).toMatchObject({

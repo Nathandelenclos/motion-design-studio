@@ -4,7 +4,7 @@ import { type IncomingMessage, request as httpRequest } from "node:http";
 import { text } from "node:stream/consumers";
 import { setTimeout as schedule } from "node:timers";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type AgentEvent, composeStudio } from "../../catalog/compose.js";
@@ -15,6 +15,7 @@ const git = promisify(execFile);
 const token = "local-test-bearer";
 const comment = 'Keep <b>literal</b>\n$(touch should-not-exist) "quotes" `backticks`.';
 const request = "Check the changes";
+const multilineCredential = 'synthetic-"provider"\\path\nsecond-line';
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -39,14 +40,14 @@ async function fixture(mode = "normal", dirty = false) {
   const project = join(root, "project");
   const config = join(root, "config");
   await mkdir(join(project, "videos", "demo"), { recursive: true });
-  await mkdir(config);
+  await mkdir(config, { mode: 0o700 });
   const executable = join(config, "codex-acp");
   await copyFile(new URL("../../../test/fixtures/fake-studio-agent.mjs", import.meta.url), executable);
   await chmod(executable, 0o700);
   const configurationFile = join(config, "agent.json");
   const configData = { adapter: "codex", executable, credentials: ["OPENAI_API_KEY"] };
-  await writeFile(configurationFile, JSON.stringify(configData));
-  vi.stubEnv("OPENAI_API_KEY", "fake-agent-credential");
+  await writeFile(configurationFile, JSON.stringify(configData), { mode: 0o600 });
+  vi.stubEnv("OPENAI_API_KEY", mode === "permission-multiline" ? multilineCredential : "fake-agent-credential");
   vi.stubEnv("ANTHROPIC_API_KEY", "other-provider-fixture");
   await writeFile(join(project, "motion.json"), "{}");
   await writeFile(join(project, "videos/demo/video.json"), "{}");
@@ -192,6 +193,28 @@ describe("Studio agent launch", () => {
     expect(await app.protocol()).toEqual([]);
   });
 
+  it("rejects an explicitly empty MCP policy path without spawning", async () => {
+    const app = await fixture();
+    await writeFile(app.configurationFile, JSON.stringify({ ...app.configData, mcpAllowlist: "" }));
+    const response = await app.post("start", app.input);
+    expect(response.data).toMatchObject({ code: "conflict" });
+    expect(response.data).not.toHaveProperty("approval");
+    expect(await app.protocol()).toEqual([]);
+  });
+
+  it.each([
+    { tools: [], expected: "" }, { tools: ["script"], expected: "script" },
+  ])("passes the exact external MCP policy $tools to the session", async ({ tools, expected }) => {
+    const app = await fixture();
+    const mcpAllowlist = join(dirname(app.configurationFile), "allowed.json");
+    await writeFile(mcpAllowlist, JSON.stringify(tools), { mode: 0o600 });
+    await writeFile(app.configurationFile, JSON.stringify({ ...app.configData, mcpAllowlist }));
+    expect((await app.post("start", app.input, await app.challenge())).status).toBe(200);
+    await app.event("idle");
+    const opened = (await app.protocol()).find(({ method }) => method === "session/new");
+    expect(opened.params.mcpServers[0].args.slice(-2)).toEqual(["--studio-agent-reads", expected]);
+  });
+
   it("requires a fresh approval when the adapter configuration changes", async () => {
     const app = await fixture();
     const previous = await app.challenge();
@@ -233,6 +256,21 @@ describe("Studio agent launch", () => {
     expect(await app.event("output")).toMatchObject({ text: "Permission denied." });
   });
 
+  it.each(["incomplete", "opaque", "long", "ambiguous"])("denies %s permission requests without offering approval", async (kind) => {
+    const app = await fixture(`permission-${kind}`);
+    await app.post("start", app.input, await app.challenge());
+    expect(await app.event("output")).toMatchObject({ text: "Permission denied." });
+    expect(app.events.some(({ type }) => type === "permission")).toBe(false);
+  });
+
+  it("keeps a multiline credential out of permission events, including its escaped representation", async () => {
+    const app = await fixture("permission-multiline");
+    await app.post("start", app.input, await app.challenge());
+    expect(await app.event("output")).toMatchObject({ text: "Permission denied." });
+    expect(JSON.stringify(app.events)).not.toContain("second-line");
+    expect(app.events.some(({ type }) => type === "permission")).toBe(false);
+  });
+
   it("denies an unanswered permission when its decision window expires", async () => {
     const app = await fixture("permission");
     vi.spyOn(globalThis, "setTimeout").mockImplementation((callback, delay, ...args) =>
@@ -242,7 +280,7 @@ describe("Studio agent launch", () => {
     expect(await app.event("output")).toMatchObject({ text: "Permission denied." });
   });
 
-  it("ends the session when combined stdout and stderr exceed 1 MiB", async () => {
+  it("ends the session at exactly 1 MiB of combined stdout and stderr", async () => {
     const app = await fixture("limit");
     await app.post("start", app.input, await app.challenge());
     expect(await app.event("finished")).toMatchObject({
@@ -251,14 +289,49 @@ describe("Studio agent launch", () => {
     expect(app.events.some(({ type }) => type === "output")).toBe(false);
   });
 
-  it("terminates the adapter and its child when the controlling stream disconnects", async () => {
-    const app = await fixture("hold");
+  async function runningChild(project: string) {
+    const file = join(project, "agent-child.pid");
+    const pid = await vi.waitFor(async () => Number(await readFile(file, "utf8")));
+    cleanup.push(async () => {
+      try { process.kill(pid, "SIGKILL"); } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+    });
+    return pid;
+  }
+
+  async function childExited(pid: number) {
+    const { stdout } = await git("/bin/ps", ["-o", "state=", "-p", String(pid)])
+      .catch((error: NodeJS.ErrnoException) => {
+        if (Number(error.code) !== 1) throw error;
+        return { stdout: "" };
+      });
+    expect(stdout.trim()).toMatch(/^(?:Z.*)?$/);
+  }
+
+  it("terminates a detached child without help from the adapter on disconnect", async () => {
+    const app = await fixture("detached");
     await app.post("start", app.input, await app.challenge());
     await app.event("output");
-    const pid = Number(await readFile(join(app.project, "agent-child.pid"), "utf8"));
+    const pid = await runningChild(app.project);
     app.connection.abort();
-    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(/ESRCH/));
+    await vi.waitFor(() => childExited(pid));
   });
+
+  it("force-kills an independently grouped child that ignores TERM before admitting a new launch", async () => {
+    const app = await fixture("ignore-term");
+    const { data: started } = await app.post("start", app.input, await app.challenge());
+    await app.event("output");
+    const pid = await runningChild(app.project);
+    const stop = app.post("stop", { controller: app.input.controller, session: started.session });
+    await vi.waitFor(() => readFile(join(app.project, "agent-child.term"), "utf8"));
+    const refused = await app.post("start", app.input);
+    expect(refused.data.code).toBe("conflict");
+    expect((await stop).status).toBe(200);
+    await childExited(pid);
+    expect(await app.event("finished")).toMatchObject({ cleanupUncertain: false });
+    expect(await app.challenge()).toEqual(expect.any(String));
+  }, 10_000);
 
   it("reports the diff and warns about attributing edits from a dirty worktree", async () => {
     const app = await fixture("normal", true);

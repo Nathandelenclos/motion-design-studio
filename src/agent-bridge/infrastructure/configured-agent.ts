@@ -25,7 +25,7 @@ const settings = z.strictObject({
   adapter: z.enum(["claude-code", "codex"]),
   executable: z.string().min(1).max(4096),
   credentials: z.array(z.string().max(64)).max(3).default([]),
-  mcpAllowlist: z.string().max(4096).optional(),
+  mcpAllowlist: z.string().min(1).max(4096).optional(),
 });
 
 function outside(project: string, path: string) {
@@ -93,7 +93,8 @@ export async function configuredAgent(options: {
   if (!binary.isFile()) throw new Error("Expected an adapter file.");
   await access(executable, constants.X_OK);
   const node = await trustedPath(project, process.execPath);
-  const allowed = config.mcpAllowlist ? await options.readAllowlist(config.mcpAllowlist) : options.tools;
+  const allowed = config.mcpAllowlist === undefined ? options.tools :
+    await options.readAllowlist(config.mcpAllowlist);
   if (allowed.some((tool) => !options.tools.includes(tool))) throw new Error("Unsupported agent MCP command.");
   const env: NodeJS.ProcessEnv = {
     PATH: [dirname(node), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter),

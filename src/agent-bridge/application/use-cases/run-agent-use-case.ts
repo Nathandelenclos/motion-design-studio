@@ -104,6 +104,7 @@ export class RunAgentUseCase {
       session.connecting = snapshot.launch.connect({
         output: (text) => this.send(session, { type: "output", session: session.id, text }),
         permission: (request) => this.permission(session, request),
+        permissionDenied: () => this.ports.audit(session.id, "permission-denied"),
         terminated: (reason) => { void this.finish(session, reason); },
       }, session.abort.signal);
       session.connection = await session.connecting;

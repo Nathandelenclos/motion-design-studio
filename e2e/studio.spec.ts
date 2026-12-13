@@ -870,11 +870,11 @@ test("retains Studio script drafts when the video becomes unavailable or the use
 test("agent panel confirms a fake session, shows its changes and passes axe", async ({ page }) => {
   const project = await fixture(page, false, async (root) => {
     const configuration = join(await realpath(dirname(root)), "config");
-    await mkdir(configuration);
+    await mkdir(configuration, { mode: 0o700 });
     const executable = join(configuration, "codex-acp");
     await copyFile(new URL("../test/fixtures/fake-studio-agent.mjs", import.meta.url), executable);
     await chmod(executable, 0o700);
-    await writeFile(join(configuration, "agent.json"), JSON.stringify({ adapter: "codex", executable }));
+    await writeFile(join(configuration, "agent.json"), JSON.stringify({ adapter: "codex", executable }), { mode: 0o600 });
     await writeFile(join(root, "agent-mode.txt"), "normal");
     await writeFile(join(root, "tracked.txt"), "Original\n");
     const git = (args: string[]) => promisify(execFile)("/usr/bin/git", args, { cwd: root });
