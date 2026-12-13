@@ -1,32 +1,33 @@
-import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { copyFile, lstat, mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { type BigIntStats, constants, createWriteStream } from "node:fs";
+import { lstat, mkdir, mkdtemp, open, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { videoFileSchema } from "../../project/index.js";
 import type { RenderArtifacts } from "../application/ports/render-artifacts.js";
 import { RenderJobError } from "../application/ports/render-job-renderer.js";
 import type {
-  RenderPublication, RenderPublicationExpectation, RenderTargetExpectation, StagedRender,
+  RenderPublication, RenderPublicationExpectation, RenderPublicationResult, RenderTargetExpectation, StagedRender,
 } from "../application/ports/render-publication.js";
 import { compositionIdPattern } from "../application/use-cases/prepare-video-compositions.js";
 import { renderOutputName, renderReceiptPath } from "../domain/render-fingerprint.js";
 import {
-  canRestoreRenderReceipt, localEntry, renderFileRevision, renderReceiptContents,
+  canRestoreRenderReceipt, inspectRenderFile, maxRenderMediaBytes, renderFileStat, renderReceiptContents, sameRenderFile,
 } from "./node-render-artifacts.js";
-import { readDocument } from "./node-video-files.js";
+import { maxDocumentBytes, readDocument } from "./node-video-files.js";
 import { publishFile } from "./publish-file.js";
 
 function changed(): never {
   throw new RenderJobError("The render targets could not be verified. Start a new render.");
 }
 
-async function directoryIdentity(path: string) {
+async function directoryIdentity(path: string, privateDirectory = false) {
   const entry = await lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
     return null;
   });
   if (!entry) return null;
-  if (!entry.isDirectory()) changed();
+  if (!entry.isDirectory() || (privateDirectory && (entry.mode & 0o777n) !== 0o700n)) changed();
   return `${entry.dev}:${entry.ino}:${entry.birthtimeNs}`;
 }
 
@@ -48,16 +49,18 @@ async function checkParents(root: string, { path, parents }: RenderTargetExpecta
   if ((await parentIdentities(root, path)).join("/") !== parents.join("/")) changed();
 }
 
-async function snapshot(root: string, path: string): Promise<RenderTargetExpectation> {
+async function snapshot(root: string, path: string, limit: number) {
   const parents = await parentIdentities(root, path);
-  const target = Object.freeze({ path, parents, revision: await renderFileRevision(join(root, path)) });
+  const file = await inspectRenderFile(join(root, path), limit);
+  const target = Object.freeze({ path, parents, revision: file?.digest ?? null });
   await checkParents(root, target);
-  return target;
+  return { target, file };
 }
 
-async function checkTarget(root: string, target: RenderTargetExpectation) {
-  const current = await snapshot(root, target.path);
+async function checkTarget(root: string, target: RenderTargetExpectation, limit: number) {
+  const { target: current, file } = await snapshot(root, target.path, limit);
   if (current.revision !== target.revision || current.parents.join("/") !== target.parents.join("/")) changed();
+  return file;
 }
 
 async function fixedPaths(root: string, slug: string) {
@@ -83,16 +86,48 @@ async function ensureParent(root: string, target: RenderTargetExpectation) {
 async function stageFor(root: string, target: RenderTargetExpectation) {
   await checkParents(root, target);
   const path = await mkdtemp(join(root, dirname(target.path), ".render-"));
-  const identity = await directoryIdentity(path);
+  const identity = await directoryIdentity(path, true).catch(() => null);
+  const check = async () => {
+    await checkParents(root, target);
+    if (identity === null || identity !== await directoryIdentity(path, true)) changed();
+  };
   return {
     path,
+    check,
     async remove() {
-      await checkParents(root, target);
-      if (identity !== null && identity === await directoryIdentity(path)) {
-        await rm(path, { force: true, recursive: true, maxRetries: 2 });
-      }
+      await check();
+      await rm(path, { force: true, recursive: true, maxRetries: 2 });
     },
   };
+}
+
+type PublicationStage = Awaited<ReturnType<typeof stageFor>>;
+
+async function removeStage(stage?: PublicationStage) {
+  return !stage || await stage.remove().then(() => true, () => false);
+}
+
+async function copyMedia(source: string, expected: BigIntStats, stage: PublicationStage, pending: string) {
+  const file = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const hash = createHash("sha256");
+  try {
+    if (!sameRenderFile(await file.stat({ bigint: true }), expected)) changed();
+    await stage.check();
+    await pipeline(
+      file.createReadStream({ start: 0, end: maxRenderMediaBytes - 1, autoClose: false }),
+      async function* (chunks) {
+        for await (const chunk of chunks) {
+          hash.update(chunk);
+          yield chunk;
+        }
+      },
+      createWriteStream(pending, { flags: "wx" }),
+    );
+    if (!sameRenderFile(await renderFileStat(source), expected)) changed();
+    return hash.digest("hex");
+  } finally {
+    await file.close();
+  }
 }
 
 export class NodeRenderPublication implements RenderPublication {
@@ -101,15 +136,15 @@ export class NodeRenderPublication implements RenderPublication {
   async prepare(root: string, videoSlug: string): Promise<RenderPublicationExpectation> {
     try {
       const paths = await fixedPaths(root, videoSlug);
-      const media = await snapshot(root, paths.media);
-      const receipt = await snapshot(root, paths.receipt);
+      const { target: media } = await snapshot(root, paths.media, maxRenderMediaBytes);
+      const { target: receipt } = await snapshot(root, paths.receipt, maxDocumentBytes);
       return Object.freeze({ videoSlug, media, receipt });
     } catch {
       return changed();
     }
   }
 
-  async publish(root: string, expected: RenderPublicationExpectation, staged: StagedRender) {
+  async publish(root: string, expected: RenderPublicationExpectation, staged: StagedRender): Promise<RenderPublicationResult> {
     try {
       return await this.commit(root, expected, staged);
     } catch {
@@ -117,84 +152,113 @@ export class NodeRenderPublication implements RenderPublication {
     }
   }
 
-  private async commit(root: string, expected: RenderPublicationExpectation, staged: StagedRender) {
+  private async commit(root: string, expected: RenderPublicationExpectation, staged: StagedRender): Promise<RenderPublicationResult> {
     const { videoSlug, receipt } = expected;
     const checkFormat = async () => {
       const current = await fixedPaths(root, videoSlug);
       if (current.media !== expected.media.path || current.receipt !== receipt.path) changed();
     };
     await checkFormat();
-    await checkTarget(root, receipt);
-    await checkTarget(root, expected.media);
-    if (!(await localEntry(staged.path))?.isFile()) changed();
+    await checkTarget(root, receipt, maxDocumentBytes);
+    await checkTarget(root, expected.media, maxRenderMediaBytes);
+    const source = await renderFileStat(staged.path);
+    if (!source || source.size > maxRenderMediaBytes) changed();
 
     const media = await ensureParent(root, expected.media);
     const destination = join(root, media.path);
-    const pending = join(dirname(destination), `.render-${randomUUID()}.tmp`);
-    let mediaStaged = false;
-    let receiptStage: Awaited<ReturnType<typeof stageFor>> | undefined;
+    let mediaStage: PublicationStage | undefined;
+    let receiptStage: PublicationStage | undefined;
     let previous: string | undefined;
+    let verifiedBackup: Awaited<ReturnType<typeof inspectRenderFile>> = null;
+    let published: RenderTargetExpectation | undefined;
     const emptyReceipt = { ...receipt, revision: null };
     try {
-      await checkParents(root, media);
-      await copyFile(staged.path, pending, constants.COPYFILE_EXCL);
-      mediaStaged = true;
-      const digest = await renderFileRevision(pending);
-      if (digest === null) changed();
+      mediaStage = await stageFor(root, media);
+      const pending = join(mediaStage.path, "media");
+      const digest = await copyMedia(staged.path, source, mediaStage, pending);
+      await mediaStage.check();
+      const verifiedMedia = await inspectRenderFile(pending, maxRenderMediaBytes);
+      if (verifiedMedia?.digest !== digest) changed();
       if (receipt.revision !== null) receiptStage = await stageFor(root, receipt);
 
       await checkFormat();
-      await checkTarget(root, receipt);
       if (receiptStage) {
         const backup = join(receiptStage.path, "previous");
-        await checkTarget(root, media);
-        await checkTarget(root, receipt);
+        await checkTarget(root, media, maxRenderMediaBytes);
+        const original = await checkTarget(root, receipt, maxDocumentBytes);
+        if (!original) changed();
+        await receiptStage.check();
         await rename(join(root, receipt.path), backup);
-        if (await renderFileRevision(backup) !== receipt.revision) changed();
         previous = backup;
+        await receiptStage.check();
+        const moved = await inspectRenderFile(backup, maxDocumentBytes);
+        if (moved?.digest !== original.digest || !sameRenderFile(moved.stat, original.stat, true)) changed();
+        verifiedBackup = moved;
         await checkFormat();
       }
-      await checkTarget(root, media);
-      await checkTarget(root, emptyReceipt);
-      await checkParents(root, media);
+      await checkTarget(root, media, maxRenderMediaBytes);
+      await checkTarget(root, emptyReceipt, maxDocumentBytes);
+      if (receiptStage && previous && verifiedBackup) {
+        await receiptStage.check();
+        if (!sameRenderFile(await renderFileStat(previous), verifiedBackup.stat)) changed();
+      }
+      await mediaStage.check();
+      if (!sameRenderFile(await renderFileStat(pending), verifiedMedia.stat)) changed();
       if (media.revision === null) await publishFile(pending, destination, { copyFallback: false });
       else await rename(pending, destination);
-
-      await this.record(root, videoSlug, { ...media, revision: digest }, emptyReceipt, staged).catch(() => undefined);
-      return media.path;
-    } catch (error) {
-      if (previous) await this.restore(root, videoSlug, media, emptyReceipt, previous).catch(() => undefined);
-      throw error;
-    } finally {
-      await receiptStage?.remove().catch(() => undefined);
-      if (mediaStaged) {
-        await checkParents(root, media).then(() => rm(pending, { force: true })).catch(() => undefined);
+      published = { ...media, revision: verifiedMedia.digest };
+    } catch {
+      if (receiptStage && previous && verifiedBackup) {
+        const restored = await this.restore(root, videoSlug, media, emptyReceipt, receiptStage, previous, verifiedBackup)
+          .catch(() => false);
+        if (restored) previous = undefined;
       }
     }
+    // Drop the temporary name before verifying exclusively linked media for the receipt.
+    const mediaClean = await removeStage(mediaStage);
+    const backupClean = (published !== undefined || previous === undefined) && await removeStage(receiptStage);
+    const receiptClean = !published || await this.record(root, videoSlug, published, emptyReceipt, staged).catch(() => true);
+    if (!mediaClean || !backupClean || !receiptClean) return { status: "cleanup-uncertain", output: published?.path ?? null };
+    if (!published) changed();
+    return { status: "published", output: published.path };
   }
 
-  private async restore(root: string, slug: string, media: RenderTargetExpectation, receipt: RenderTargetExpectation, previous: string) {
+  private async restore(
+    root: string, slug: string, media: RenderTargetExpectation, receipt: RenderTargetExpectation,
+    stage: PublicationStage, previous: string, verified: NonNullable<Awaited<ReturnType<typeof inspectRenderFile>>>,
+  ) {
     const inputs = await this.artifacts.fingerprint(root, slug);
-    if (!(await canRestoreRenderReceipt(root, media.path, previous, inputs, media.revision))) return;
-    await checkTarget(root, media);
-    await checkTarget(root, receipt);
+    await stage.check();
+    if (!(await canRestoreRenderReceipt(root, media.path, previous, inputs, media.revision, verified.digest))) return false;
+    await checkTarget(root, media, maxRenderMediaBytes);
+    await checkTarget(root, receipt, maxDocumentBytes);
+    await stage.check();
+    if (!sameRenderFile(await renderFileStat(previous), verified.stat)) return false;
     await publishFile(previous, join(root, receipt.path), { copyFallback: false });
+    return true;
   }
 
   private async record(root: string, slug: string, media: RenderTargetExpectation, receipt: RenderTargetExpectation, staged: StagedRender) {
-    if (staged.fingerprint === null || media.revision === null) return;
+    if (staged.fingerprint === null || media.revision === null) return true;
     const contents = await renderReceiptContents(root, media.path, staged.fingerprint, staged.sources, media.revision);
-    if (!contents || staged.fingerprint !== await this.artifacts.fingerprint(root, slug)) return;
+    if (!contents || staged.fingerprint !== await this.artifacts.fingerprint(root, slug)) return true;
     const target = await ensureParent(root, receipt);
     const stage = await stageFor(root, target);
     try {
       const pending = join(stage.path, "receipt");
+      await stage.check();
       await writeFile(pending, contents, { flag: "wx" });
-      await checkTarget(root, media);
-      await checkTarget(root, target);
+      await stage.check();
+      const verified = await inspectRenderFile(pending, maxDocumentBytes);
+      if (verified?.digest !== createHash("sha256").update(contents).digest("hex")) changed();
+      await checkTarget(root, media, maxRenderMediaBytes);
+      await checkTarget(root, target, maxDocumentBytes);
+      await stage.check();
+      if (!sameRenderFile(await renderFileStat(pending), verified.stat)) changed();
       await publishFile(pending, join(root, target.path), { copyFallback: false });
-    } finally {
-      await stage.remove();
+    } catch {
+      // Receipt failure does not undo committed media.
     }
+    return removeStage(stage);
   }
 }

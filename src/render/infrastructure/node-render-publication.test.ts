@@ -14,9 +14,12 @@ const replacement = Buffer.of(9, 0, 13, 10);
 const concurrent = Buffer.of(3, 10, 0, 13);
 const fsError = Object.assign(new Error("Private filesystem detail"), { code: "EACCES" });
 
-vi.mock(import("node:fs/promises"), async (importOriginal) => {
-  const actual = await importOriginal();
-  return { ...actual, copyFile: vi.fn(actual.copyFile), link: vi.fn(actual.link), rename: vi.fn(actual.rename) };
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof fs>();
+  return {
+    ...actual, link: vi.fn(actual.link), mkdtemp: vi.fn(actual.mkdtemp), rename: vi.fn(actual.rename),
+    rm: vi.fn(actual.rm),
+  };
 });
 
 describe("guarded render publication", () => {
@@ -74,7 +77,7 @@ describe("guarded render publication", () => {
     const expected = await publisher.prepare(root, "demo");
     expect(expected.media.revision !== null).toBe(existing === "media only" || existing === "both");
     expect(expected.receipt.revision !== null).toBe(existing === "receipt only" || existing === "both");
-    await expect(publisher.publish(root, expected, await staged())).resolves.toBe(media);
+    await expect(publisher.publish(root, expected, await staged())).resolves.toEqual({ status: "published", output: media });
 
     expect(await read(media)).toEqual(replacement);
     await expect(artifacts.find(root, "demo", "mp4")).resolves.toEqual({ verified: true, matches: true });
@@ -96,10 +99,11 @@ describe("guarded render publication", () => {
 
   it.each([media, receipt])("preserves a file created at the expected-absent %s during staging", async (target) => {
     const expected = await publisher.prepare(root, "demo");
-    const { copyFile } = await vi.importActual<typeof fs>("node:fs/promises");
-    vi.mocked(fs.copyFile).mockImplementationOnce(async (...args) => {
-      await copyFile(...args);
+    const { mkdtemp } = await vi.importActual<typeof fs>("node:fs/promises");
+    vi.mocked(fs.mkdtemp).mockImplementationOnce(async (prefix) => {
+      const directory = await mkdtemp(prefix);
       await write(target, concurrent);
+      return directory;
     });
 
     await expect(publisher.publish(root, expected, await staged())).rejects.toThrow();
@@ -122,12 +126,54 @@ describe("guarded render publication", () => {
     await expectNoStaging();
   });
 
-  it("fails safely when the filesystem cannot publish media by hard link", async () => {
+  it("fails safely when the filesystem cannot create the export exclusively", async () => {
     const expected = await publisher.prepare(root, "demo");
     vi.mocked(fs.link).mockRejectedValueOnce(Object.assign(new Error("unsupported"), { code: "ENOTSUP" }));
 
     await expect(publisher.publish(root, expected, await staged())).rejects.toThrow();
     await expect(read(media)).rejects.toMatchObject({ code: "ENOENT" });
+    await expectNoStaging();
+  });
+
+  it("refuses a staged render that is a directory", async () => {
+    const expected = await publisher.prepare(root, "demo");
+    await expect(publisher.publish(root, expected, { ...await staged(), path: temp })).rejects.toThrow();
+    await expect(fs.stat(join(root, dirname(media)))).rejects.toMatchObject({ code: "ENOENT" });
+    await expectNoStaging();
+  });
+
+  it("removes the media staging directory when the copy fails", async () => {
+    const expected = await publisher.prepare(root, "demo");
+    const { mkdtemp } = await vi.importActual<typeof fs>("node:fs/promises");
+    vi.mocked(fs.mkdtemp).mockImplementationOnce(async (prefix) => {
+      const directory = await mkdtemp(prefix);
+      await fs.writeFile(join(directory, "media"), replacement.subarray(0, 1));
+      return directory;
+    });
+
+    await expect(publisher.publish(root, expected, await staged())).rejects.toThrow();
+    await expect(read(media)).rejects.toMatchObject({ code: "ENOENT" });
+    await expectNoStaging();
+  });
+
+  it.each([media, receipt])("refuses a multiply linked target at %s", async (path) => {
+    await recordOriginal();
+    const expected = await publisher.prepare(root, "demo");
+    await fs.link(join(root, path), join(temp, "alias"));
+
+    await expect(publisher.prepare(root, "demo")).rejects.toThrow();
+    await expect(publisher.publish(root, expected, await staged())).rejects.toThrow();
+    await expectNoStaging();
+  });
+
+  it.each(["media", "receipt"])("refuses %s beyond its publication limit", async (target) => {
+    await recordOriginal();
+    const expected = await publisher.prepare(root, "demo");
+    const path = target === "media" ? stage : join(root, receipt);
+    const limit = target === "media" ? 2 * 1024 ** 3 : 1024 ** 2;
+    await fs.truncate(path, limit + 1);
+
+    await expect(publisher.publish(root, expected, await staged())).rejects.toThrow();
     await expectNoStaging();
   });
 
@@ -146,7 +192,8 @@ describe("guarded render publication", () => {
     await saveFormat("gif");
     const expected = await publisher.prepare(root, "demo");
 
-    await expect(publisher.publish(root, expected, await staged())).resolves.toBe("videos/demo/out/demo.gif");
+    await expect(publisher.publish(root, expected, await staged()))
+      .resolves.toEqual({ status: "published", output: "videos/demo/out/demo.gif" });
     expect(await read("videos/demo/out/demo.gif")).toEqual(replacement);
     await expect(artifacts.find(root, "demo", "gif")).resolves.toEqual({ verified: true, matches: true });
   });
@@ -193,15 +240,20 @@ describe("guarded render publication", () => {
     const { rename } = await vi.importActual<typeof fs>("node:fs/promises");
     vi.mocked(fs.rename).mockImplementationOnce(rename).mockRejectedValueOnce(fsError);
 
-    await expect(publisher.publish(root, expected, await staged())).rejects.toThrow();
+    const publication = publisher.publish(root, expected, await staged());
+    if (valid) await expect(publication).rejects.toThrow();
+    else await expect(publication).resolves.toEqual({ status: "cleanup-uncertain", output: null });
     expect(await read(media)).toEqual(original);
     if (valid) expect(await read(receipt)).toEqual(oldReceipt);
-    else await expect(read(receipt)).rejects.toMatchObject({ code: "ENOENT" });
-    await expectNoStaging();
+    else {
+      await expect(read(receipt)).rejects.toMatchObject({ code: "ENOENT" });
+      await expectBackup(oldReceipt);
+    }
+    if (valid) await expectNoStaging();
   });
 
   it("rechecks the media after moving the old receipt aside", async () => {
-    await recordOriginal();
+    const oldReceipt = await recordOriginal();
     const expected = await publisher.prepare(root, "demo");
     const { rename } = await vi.importActual<typeof fs>("node:fs/promises");
     vi.mocked(fs.rename).mockImplementationOnce(async (...args) => {
@@ -209,10 +261,59 @@ describe("guarded render publication", () => {
       await write(media, concurrent);
     });
 
-    await expect(publisher.publish(root, expected, await staged())).rejects.toThrow();
+    await expect(publisher.publish(root, expected, await staged()))
+      .resolves.toEqual({ status: "cleanup-uncertain", output: null });
     expect(await read(media)).toEqual(concurrent);
     await expect(read(receipt)).rejects.toMatchObject({ code: "ENOENT" });
-    await expectNoStaging();
+    await expectBackup(oldReceipt);
+  });
+
+  async function expectBackup(contents: Buffer) {
+    const directory = dirname(receipt);
+    const backups = (await fs.readdir(join(root, directory))).filter((name) => name.startsWith(".render-"));
+    expect(backups).toHaveLength(1);
+    expect(await read(join(directory, backups[0], "previous"))).toEqual(contents);
+  }
+
+  it("retains the moved receipt when it differs from the verified receipt", async () => {
+    await recordOriginal();
+    const expected = await publisher.prepare(root, "demo");
+    const { rename } = await vi.importActual<typeof fs>("node:fs/promises");
+    vi.mocked(fs.rename).mockImplementationOnce(async (source, destination) => {
+      await fs.writeFile(source, concurrent);
+      await rename(source, destination);
+    });
+
+    await expect(publisher.publish(root, expected, await staged()))
+      .resolves.toEqual({ status: "cleanup-uncertain", output: null });
+    expect(await read(media)).toEqual(original);
+    await expectBackup(concurrent);
+  });
+
+  it("reports staging cleanup uncertainty after committing media", async () => {
+    const expected = await publisher.prepare(root, "demo");
+    vi.mocked(fs.rm).mockRejectedValueOnce(fsError);
+
+    await expect(publisher.publish(root, expected, await staged()))
+      .resolves.toEqual({ status: "cleanup-uncertain", output: media });
+    expect(await read(media)).toEqual(replacement);
+  });
+
+  it("preserves the backup when its directory is no longer private", async () => {
+    const oldReceipt = await recordOriginal();
+    const expected = await publisher.prepare(root, "demo");
+    const { rename } = await vi.importActual<typeof fs>("node:fs/promises");
+    vi.mocked(fs.rename).mockImplementationOnce(async (source, destination) => {
+      const directory = dirname(String(destination));
+      expect((await fs.stat(directory)).mode & 0o777).toBe(0o700);
+      await rename(source, destination);
+      await fs.chmod(directory, 0o755);
+    });
+
+    await expect(publisher.publish(root, expected, await staged()))
+      .resolves.toEqual({ status: "cleanup-uncertain", output: null });
+    expect(await read(media)).toEqual(original);
+    await expectBackup(oldReceipt);
   });
 
   it("reports successfully committed media when the new receipt cannot be published", async () => {
@@ -220,7 +321,7 @@ describe("guarded render publication", () => {
     const expected = await publisher.prepare(root, "demo");
     vi.mocked(fs.link).mockRejectedValueOnce(fsError);
 
-    await expect(publisher.publish(root, expected, await staged())).resolves.toBe(media);
+    await expect(publisher.publish(root, expected, await staged())).resolves.toEqual({ status: "published", output: media });
     expect(await read(media)).toEqual(replacement);
     await expect(read(receipt)).rejects.toMatchObject({ code: "ENOENT" });
     await expectNoStaging();
@@ -232,7 +333,7 @@ describe("guarded render publication", () => {
     const output = await staged();
     await write("theme/custom.css", "body { color: red }");
 
-    await expect(publisher.publish(root, expected, output)).resolves.toBe(media);
+    await expect(publisher.publish(root, expected, output)).resolves.toEqual({ status: "published", output: media });
     expect(await read(media)).toEqual(replacement);
     await expect(read(receipt)).rejects.toMatchObject({ code: "ENOENT" });
     await expectNoStaging();
@@ -248,7 +349,9 @@ describe("guarded render publication", () => {
           if (cancelFirst) queue.cancel("launch:1");
           if (!beginPublication()) throw signal.reason;
           queue.cancel("launch:1");
-          return await publisher.publish(root, expected, output);
+          const result = await publisher.publish(root, expected, output);
+          if (result.status !== "published") throw new Error("Uncertain publication cleanup");
+          return result.output;
         } finally {
           await fs.rm(stage);
         }

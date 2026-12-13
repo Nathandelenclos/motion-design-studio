@@ -7,7 +7,7 @@ export {
 export { RenderVideoUseCase } from "./application/use-cases/render-video.js";
 export { RenderJobQueue, type RenderQueueShutdown } from "./application/render-job-queue.js";
 export { RenderJobError, type RenderJobRenderer } from "./application/ports/render-job-renderer.js";
-export type { RenderPublication, RenderPublicationExpectation, StagedRender } from "./application/ports/render-publication.js";
+export type { RenderPublication, RenderPublicationExpectation, RenderPublicationResult, StagedRender } from "./application/ports/render-publication.js";
 export type {
   RenderAdmission,
   RenderCancelResult,

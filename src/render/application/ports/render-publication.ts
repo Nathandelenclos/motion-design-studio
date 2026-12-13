@@ -18,8 +18,12 @@ export type StagedRender = Readonly<{
   sources: Awaited<ReturnType<VideoRenderer["render"]>>["sources"];
 }>;
 
+export type RenderPublicationResult =
+  | Readonly<{ status: "published"; output: string }>
+  | Readonly<{ status: "cleanup-uncertain"; output: string | null }>;
+
 export interface RenderPublication {
   prepare(projectDirectory: string, videoSlug: string): Promise<RenderPublicationExpectation>;
   /** Called by the parent only after verifying the staged file and entering publication. */
-  publish(projectDirectory: string, expected: RenderPublicationExpectation, staged: StagedRender): Promise<string>;
+  publish(projectDirectory: string, expected: RenderPublicationExpectation, staged: StagedRender): Promise<RenderPublicationResult>;
 }
