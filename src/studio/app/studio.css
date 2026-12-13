@@ -323,6 +323,10 @@ a.primary:where(:hover) {
 .project-bar nav {
   font-weight: var(--weight-strong);
 }
+.project-bar h1 {
+  display: inline;
+  margin: 0;
+}
 .project-bar a[aria-current] {
   text-decoration-thickness: var(--focus-width);
 }
@@ -380,8 +384,39 @@ a.primary:where(:hover) {
 }
 .workspace {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  gap: var(--space-4);
+  gap: var(--space-2);
+}
+.video-page {
+  padding: var(--space-2);
+}
+.workspace .panel {
+  padding: var(--space-3);
+}
+.inspector {
+  min-width: 0;
+  background: var(--color-panel);
+}
+.inspector-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-block-end: 1px solid var(--color-divider);
+}
+.inspector-tabs button {
+  padding-inline: var(--space-2);
+  border: 0;
+  border-block-end: var(--focus-width) solid transparent;
+  border-radius: 0;
+}
+.inspector-tabs button[aria-selected="true"] {
+  border-color: var(--color-selection);
+  font-weight: var(--weight-strong);
+}
+.inspector [role="tabpanel"] > .panel {
+  border: 0;
 }
 .workspace-videos a {
   display: block;
@@ -521,7 +556,35 @@ dialog::backdrop {
 
 @media (min-width: 72rem) {
   .workspace {
-    grid-template-columns: var(--layout-nav) minmax(0, 1.3fr) minmax(var(--layout-inspector), 1fr);
+    grid-template-columns: var(--layout-nav) minmax(0, 1fr) var(--layout-inspector);
+    gap: 0;
+    align-items: stretch;
+  }
+  .video-page {
+    padding: 0;
+  }
+  .workspace > .panel {
+    border: 0;
+    border-radius: 0;
+  }
+  .workspace > .inspector {
+    grid-area: 1 / 3;
+    border-inline-start: 1px solid var(--color-divider);
+    display: flex;
+    flex-direction: column;
+    contain: size;
+  }
+  .inspector-tabs {
+    flex: none;
+  }
+  .inspector [role="tabpanel"] {
+    overflow: auto;
+  }
+  .workspace > .workspace-videos {
+    border-inline-end: 1px solid var(--color-divider);
+  }
+  .workspace > .timeline {
+    grid-column: 1 / -1;
   }
 }
 

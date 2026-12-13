@@ -32,25 +32,27 @@ Project Home cards (MDS-73) use the per-video `studio-video-status` response for
 +---------------------------------------------------------------------------------------+
 | Launch Film / Launch Teaser             [⌘K]   Ready   $0.24 / $1.00   [Review script] |
 +-----------------+---------------------------------------------------+-----------------+
-| Videos          | Preview                              16:9  30 fps | Inspector       |
-| [Launch Teaser] | +-----------------------------------------------+ | [Details]       |
-| [Portrait Cut]  | |                  Video frame                  | | [Comments (2)]  |
-|                 | +-----------------------------------------------+ |                 |
-|                 | [Prev] [Play] [Next] Frame [041] Time [1.37]      | Frame 041       |
-|                 | [Scrub --------------------o-------------------]  | [Add comment]   |
-|                 | Timeline                             Follow [x]   |                 |
-|                 | Frames           0      30  |     60       90     | [Review script] |
-|                 | Scenes        [Intro] [Product        ] [End]     |                 |
-|                 | Narration      /vvv\   /vvvvvvv\                  |                 |
-|                 | Music          /vvv___vvvv____vvvvvvvvv\          |                 |
-|                 | Sound effects               ^             ^       |                 |
-|                 | Comments                    ^             ^       |                 |
-+-----------------+---------------------------------------------------+-----------------+
+| Videos          | Preview                        | Inspector                         |
+| [Launch Teaser] | +----------------------------+ | [Agent] [Script] [Comments] [Details] |
+| [Portrait Cut]  | |        Video frame         | | Agent request                     |
+|                 | +----------------------------+ | [Review launch]                   |
+|                 | [Prev] [Play] [Next] [Scrub]   |                                   |
++-----------------+--------------------------------+-----------------------------------+
+| Timeline                                                                Follow [x]  |
+| Frames      0               30                  60                 90                |
+| Scenes      [Intro]         [Product                             ] [End]              |
+| Narration    /vvv\           /vvvvvvv\                                               |
+| Music        /vvv___vvvv____vvvvvvvvv\                                                |
+| Sound effects                ^                                    ^                  |
+| Comments                    ^                                    ^                   |
++---------------------------------------------------------------------------------------+
 ```
 
-**Review script** is primary when the script is the next step. Playback and seeking stay available alongside review. The inspector's Comments view shows the start and end frames, comment text and status and can open a comment at its pinned frame. A preview error replaces the frame area with its status and recovery action. The transport shows when the preview is reloading or unavailable.
+Below 72rem, the order is Videos, Preview and transport, Timeline, then Inspector. Inspector opens on Agent. Left, Right, Home and End select tabs, and Tab enters the selected panel. Selecting another tab keeps the current agent session and draft.
 
-The shell uses `nextStep` from `studio-video-status` to choose the primary action. Voice and music lead to the agent request, review leads to Comments and render opens the Render screen. **Review video** focuses the preview while status is loading or unavailable, or when all five reported steps are ready.
+The shell's `nextStep` from `studio-video-status` determines the primary action. **Review script** selects Script and focuses its heading. Voice and music select Agent and focus the request field or the Agent heading. **Review comments** selects Comments and focuses its heading. A failed inspector panel receives focus on its container. **Open Render** navigates to Render. **Review video** focuses the Preview heading while status is loading or unavailable, or when all reported steps are ready.
+
+Comments and timeline pins seek with the same playhead. A preview error replaces the frame area with its status and recovery action. The transport shows when the preview is reloading or unavailable.
 
 ## Script review
 

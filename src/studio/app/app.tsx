@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Appearance, ConnectionState, Project, StudioClient, Video } from "./client.js";
 import { StudioErrorBoundary } from "./error-boundary.js";
-import { VideoWorkspace } from "./preview/index.js";
+import { type InspectorHandle, VideoWorkspace } from "./preview/index.js";
 import type { ChangeDraft, ScriptDrafts } from "./script/index.js";
 import { ProjectHome } from "./project-home/index.js";
 import {
@@ -135,6 +135,7 @@ export function Studio({ client }: { client: StudioClient }) {
   const [failure, setFailure] = useState("");
   const [connection, setConnection] = useState<ConnectionState>("connected");
   const video = openVideos.find(({ id }) => id === videoId);
+  const inspector = useRef<InspectorHandle>(null);
   const firstVideo = project?.videos[0];
   const { budget, nextStep, lastVideo, agentStatus, setAgentStatus, refreshShell } = useStudioShell(
     client, video ? route : undefined, project, commentsRevision,
@@ -216,7 +217,7 @@ export function Studio({ client }: { client: StudioClient }) {
       <header id="project" className="project-bar">
         <nav aria-label="Breadcrumb">
           {project && <><a href="#project">{project.name}</a> <span aria-hidden="true">/</span> </>}
-          <span aria-current="page">{video?.title ?? screen}</span>
+          {video ? <h1 aria-current="page">{video.title}</h1> : <span aria-current="page">{screen}</span>}
         </nav>
         <CommandPaletteButton />
         <span className="agent-pill" role="status" aria-label="Agent">
@@ -225,7 +226,7 @@ export function Studio({ client }: { client: StudioClient }) {
         </span>
         <BudgetGauge budget={budget} />
         {failure && !project ? <button className="primary" type="button" onClick={retry}>Retry</button> :
-          action && <PrimaryAction action={action} />}
+          action && <PrimaryAction action={action} onFocus={(target) => inspector.current?.focus(target)} />}
         <div className="bar-controls">
           <AppearanceMenu client={client} />
           <Shortcuts />
@@ -263,6 +264,7 @@ export function Studio({ client }: { client: StudioClient }) {
               client={client}
               drafts={draftsByVideo.get(video.id) ?? noDrafts}
               changeDraft={changeDraft}
+              inspectorRef={inspector}
               onAgentStatus={setAgentStatus}
               onAgentFinished={refreshShell}
             />

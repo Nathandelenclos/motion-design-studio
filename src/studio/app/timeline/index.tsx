@@ -181,7 +181,7 @@ export function Timeline({
   return (
     <section className="timeline" aria-labelledby="timeline-title">
       <div className="section-heading">
-        <h3 id="timeline-title">Timeline</h3>
+        <h2 id="timeline-title">Timeline</h2>
         <label className="timeline-follow">
           <input
             type="checkbox"

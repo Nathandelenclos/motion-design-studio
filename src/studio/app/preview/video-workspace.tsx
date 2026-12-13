@@ -1,6 +1,8 @@
 import {
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
+  type Ref,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -20,6 +22,7 @@ import { StudioErrorBoundary } from "../error-boundary.js";
 import { VideoErrors } from "../project-home/index.js";
 import { type ChangeDraft, ScriptPanel, type ScriptDrafts } from "../script/index.js";
 import { Timeline } from "../timeline/index.js";
+import { Inspector, type InspectorHandle } from "./inspector.js";
 import { clampFrame, frameAtTime, shortcutAction } from "./transport.js";
 
 function SeekField({
@@ -95,6 +98,8 @@ function PreviewArea({
   commentsRevision,
   drafts,
   changeDraft,
+  agent,
+  inspectorRef,
 }: {
   video: Video;
   client: StudioClient;
@@ -102,6 +107,8 @@ function PreviewArea({
   commentsRevision: number;
   drafts: ScriptDrafts;
   changeDraft: ChangeDraft;
+  agent: ReactNode;
+  inspectorRef?: Ref<InspectorHandle>;
 }) {
   const [{ loaded, loading, error }, setRequest] = useState<{
     loaded?: LoadedPreview;
@@ -361,6 +368,14 @@ function PreviewArea({
                 : "Loading preview…"}
         </p>
       </section>
+    </section>
+  );
+  const currentScene = loaded?.data.scenes.find(
+    ({ from, duration }) => frame >= from && frame < from + duration,
+  )?.id;
+  return (
+    <>
+      {preview}
       {loaded ? (
         <Timeline
           preview={loaded.data}
@@ -376,52 +391,61 @@ function PreviewArea({
         />
       ) : (
         <section className="timeline" aria-labelledby="timeline-title">
-          <h3 id="timeline-title">Timeline</h3>
+          <h2 id="timeline-title">Timeline</h2>
           <p className="muted" role="status">
             {failed ? "Timeline unavailable. Retry the preview." : "Loading timeline…"}
           </p>
         </section>
       )}
-    </section>
-  );
-  const currentScene = loaded?.data.scenes.find(
-    ({ from, duration }) => frame >= from && frame < from + duration,
-  )?.id;
-  return (
-    <>
-      {preview}
-      <StudioErrorBoundary fallback={<p role="alert">Could not display the script panel.</p>}>
-        <ScriptPanel
-          client={client}
-          videoSlug={video.id}
-          revision={revision}
-          currentScene={currentScene}
-          drafts={drafts}
-          changeDraft={changeDraft}
-        />
-      </StudioErrorBoundary>
-      <aside className="panel inspector" aria-labelledby="details">
-        <h2 id="details">Details</h2>
-        <dl>
-          <dt>Resolution</dt>
-          <dd>
-            {video.format.width} × {video.format.height}
-          </dd>
-          <dt>Frame rate</dt>
-          <dd>{video.fps} fps</dd>
-          <dt>Duration</dt>
-          <dd>{(video.durationInFrames / video.fps).toFixed(2)} s</dd>
-        </dl>
-        <CommentsPanel
-          client={client}
-          videoSlug={video.id}
-          history={history}
-          frame={frame}
-          duration={duration}
-          seek={seek}
-          canSeek={ready}
-        />
-      </aside>
+      <Inspector ref={inspectorRef} panel={(tab, active) => {
+        switch (tab) {
+          case "Agent":
+            return agent;
+          case "Script":
+            return (
+              <StudioErrorBoundary fallback={<p role="alert">Could not display the script panel.</p>}>
+                <ScriptPanel
+                  client={client}
+                  videoSlug={video.id}
+                  revision={revision}
+                  currentScene={currentScene}
+                  drafts={drafts}
+                  changeDraft={changeDraft}
+                  active={active}
+                />
+              </StudioErrorBoundary>
+            );
+          case "Comments":
+            return (
+              <StudioErrorBoundary fallback={<p role="alert">Could not display the comments panel.</p>}>
+                <CommentsPanel
+                  client={client}
+                  videoSlug={video.id}
+                  history={history}
+                  frame={frame}
+                  duration={duration}
+                  seek={seek}
+                  canSeek={ready}
+                  active={active}
+                />
+              </StudioErrorBoundary>
+            );
+          case "Details":
+            return (
+              <section className="panel" aria-labelledby="details">
+                <h2 id="details">Details</h2>
+                <dl>
+                  <dt>Resolution</dt>
+                  <dd>{video.format.width} × {video.format.height}</dd>
+                  <dt>Frame rate</dt>
+                  <dd>{video.fps} fps</dd>
+                  <dt>Duration</dt>
+                  <dd>{(video.durationInFrames / video.fps).toFixed(2)} s</dd>
+                </dl>
+              </section>
+            );
+        }
+      }} />
     </>
   );
 }
@@ -436,6 +460,7 @@ export function VideoWorkspace({
   client,
   onAgentStatus,
   onAgentFinished,
+  inspectorRef,
 }: {
   video: Video;
   project: Project;
@@ -446,43 +471,44 @@ export function VideoWorkspace({
   client: StudioClient;
   onAgentStatus(status: AgentStatus): void;
   onAgentFinished(): void;
+  inspectorRef?: Ref<InspectorHandle>;
 }) {
   return (
-    <>
-      <h1>{video.title}</h1>
-      <div className="workspace">
-        <nav className="panel workspace-videos" aria-label="Videos">
-          <h2>Videos</h2>
-          <ul>
-            {project.videos.map((item) => (
-              <li key={item.id}>
-                <a
-                  href={`#video/${encodeURIComponent(item.id)}`}
-                  aria-current={item.id === video.id ? "page" : undefined}
-                >
-                  {item.title}
-                </a>
-              </li>
-            ))}
-          </ul>
-          <VideoErrors errors={project.errors} />
-        </nav>
-        <PreviewArea
-          key={video.id}
-          video={video}
-          client={client}
-          revision={revision}
-          commentsRevision={commentsRevision}
-          drafts={drafts}
-          changeDraft={changeDraft}
-        />
-      </div>
-      <StudioErrorBoundary
-        fallback={<p role="alert">Could not display the agent panel.</p>}
-        onError={() => onAgentStatus({ videoId: video.id, label: "Agent unavailable" })}
-      >
-        <AgentPanel client={client} videoSlug={video.id} onStatus={onAgentStatus} onFinished={onAgentFinished} />
-      </StudioErrorBoundary>
-    </>
+    <div className="workspace">
+      <nav className="panel workspace-videos" aria-label="Videos">
+        <h2>Videos</h2>
+        <ul>
+          {project.videos.map((item) => (
+            <li key={item.id}>
+              <a
+                href={`#video/${encodeURIComponent(item.id)}`}
+                aria-current={item.id === video.id ? "page" : undefined}
+              >
+                {item.title}
+              </a>
+            </li>
+          ))}
+        </ul>
+        <VideoErrors errors={project.errors} />
+      </nav>
+      <PreviewArea
+        key={video.id}
+        video={video}
+        client={client}
+        revision={revision}
+        commentsRevision={commentsRevision}
+        drafts={drafts}
+        changeDraft={changeDraft}
+        inspectorRef={inspectorRef}
+        agent={
+          <StudioErrorBoundary
+            fallback={<p role="alert">Could not display the agent panel.</p>}
+            onError={() => onAgentStatus({ videoId: video.id, label: "Agent unavailable" })}
+          >
+            <AgentPanel client={client} videoSlug={video.id} onStatus={onAgentStatus} onFinished={onAgentFinished} />
+          </StudioErrorBoundary>
+        }
+      />
+    </div>
   );
 }

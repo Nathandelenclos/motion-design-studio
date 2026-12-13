@@ -46,14 +46,3 @@
   color: var(--color-muted);
   cursor: default;
 }
-
-@media (min-width: 72rem) {
-  .workspace-script {
-    grid-column: 3;
-    grid-row: 1 / span 2;
-  }
-
-  .workspace > .inspector {
-    grid-column: 2;
-  }
-}
