@@ -1,0 +1,12 @@
+{
+  "$schema": "../../.schemas/script.json",
+  "scenes": [
+    {
+      "id": "watershed",
+      "narration": "Rain feeds the river.",
+      "intent": "Trace falling rain into a river channel.",
+      "targetDurationSeconds": 3,
+      "visualNotes": "Trace falling rain into a river channel."
+    }
+  ]
+}

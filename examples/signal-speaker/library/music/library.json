@@ -1,0 +1,10 @@
+{
+  "tracks": {
+    "pulse": {
+      "file": "library/music/pulse.mp3",
+      "source": "Generated sine tones",
+      "license": "CC0-1.0",
+      "bpm": 120
+    }
+  }
+}

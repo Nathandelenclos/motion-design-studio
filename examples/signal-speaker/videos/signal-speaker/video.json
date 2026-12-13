@@ -1,0 +1,31 @@
+{
+  "$schema": "../../.schemas/video.json",
+  "title": "Signal speaker",
+  "format": {
+    "width": 640,
+    "height": 360
+  },
+  "fps": 24,
+  "render": {
+    "codec": "h264",
+    "loudnessPreset": "youtube"
+  },
+  "musicBeds": [
+    {
+      "trackId": "pulse",
+      "startSeconds": 0,
+      "endSeconds": 4,
+      "fadeInSeconds": 0.25,
+      "fadeOutSeconds": 0.5,
+      "volume": 0.24
+    }
+  ],
+  "soundEffects": [
+    {
+      "path": "library/sfx/startup.mp3",
+      "sceneId": "speaker",
+      "frame": 18,
+      "durationInFrames": 9
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "$schema": "../../.schemas/video.json",
+  "title": "Rain to river",
+  "format": {
+    "width": 640,
+    "height": 360
+  },
+  "fps": 24,
+  "render": {
+    "codec": "h264",
+    "loudnessPreset": "youtube"
+  }
+}

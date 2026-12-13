@@ -1,0 +1,13 @@
+{
+  "$schema": "../../.schemas/video.json",
+  "title": "Sunset at seven",
+  "format": {
+    "width": 360,
+    "height": 640
+  },
+  "fps": 24,
+  "render": {
+    "codec": "h264",
+    "loudnessPreset": "youtube"
+  }
+}

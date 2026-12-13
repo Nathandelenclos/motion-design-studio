@@ -1,0 +1,5 @@
+{
+  "$schema": "./.schemas/motion.json",
+  "name": "Signal speaker",
+  "formatVersion": 1
+}
