@@ -6,6 +6,8 @@ export {
 } from "./application/use-cases/prepare-video-compositions.js";
 export { RenderVideoUseCase } from "./application/use-cases/render-video.js";
 export { StartRenderJobUseCase } from "./application/use-cases/start-render-job.js";
+export { CancelRenderJobUseCase } from "./application/use-cases/cancel-render-job.js";
+export { ReadRenderQueueUseCase } from "./application/use-cases/read-render-queue.js";
 export { RenderJobQueue, type RenderQueueShutdown } from "./application/render-job-queue.js";
 export { type GuardedRenderJobRenderer, RenderJobError, type RenderJobRenderer } from "./application/ports/render-job-renderer.js";
 export type { RenderPublication, RenderPublicationResult, StagedRender } from "./application/ports/render-publication.js";

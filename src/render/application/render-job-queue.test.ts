@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RenderJobError, type GuardedRenderJobRenderer } from "./ports/render-job-renderer.js";
 import type { RenderPublication } from "./ports/render-publication.js";
 import { RenderJobQueue } from "./render-job-queue.js";
+import { CancelRenderJobUseCase } from "./use-cases/cancel-render-job.js";
+import { ReadRenderQueueUseCase } from "./use-cases/read-render-queue.js";
 
 const projectDirectory = "/projects/demo";
 const intro = "videos/intro/out/video.mp4";
@@ -40,6 +42,44 @@ function renderQueue(queued = 2, recent = 2, launchId = "launch-1") {
 
 describe("render job queue", () => {
   afterEach(() => { vi.useRealTimers(); });
+
+  it("observes only visible changes and stops notifying after unsubscribe", async () => {
+    const { queue, workers } = renderQueue();
+    const read = new ReadRenderQueueUseCase(queue);
+    const cancel = new CancelRenderJobUseCase(queue);
+    const observed = vi.fn(() => read.execute());
+    const unsubscribe = queue.subscribe(observed);
+
+    expect(read.execute()).toEqual({ available: true, revision: 0, queued: [], rendering: null, recent: [] });
+    expect(cancel.execute({ id: "another-launch:1" })).toBe("unknown-job");
+    const job = queue.enqueue(expected(intro));
+    if (!job.ok) throw new Error("Expected admission.");
+    await vi.waitFor(() => expect(workers).toHaveLength(1));
+    const worker = workers[0];
+    const progress = { phase: "rendering", percentage: 40 } as const;
+    worker.reportProgress(progress);
+    worker.reportProgress(progress);
+    expect(observed.mock.results.map(({ value }) => value.revision)).toEqual([1, 2]);
+
+    expect(cancel.execute({ id: job.id })).toBe("cancel-requested");
+    expect(cancel.execute({ id: job.id })).toBe("unchanged");
+    expect(observed.mock.results.at(-1)?.value).toMatchObject({
+      revision: 3, rendering: { state: "cancel-requested", progress },
+    });
+    unsubscribe();
+    worker.cleanup.reject(worker.signal.reason);
+    await vi.waitFor(() => expect(read.execute()).toMatchObject({
+      revision: 4, rendering: null, recent: [{ id: job.id, state: "canceled" }],
+    }));
+    expect(observed).toHaveBeenCalledTimes(3);
+  });
+
+  it("reads an empty disabled queue and rejects cancels without a renderer", () => {
+    expect(new ReadRenderQueueUseCase(undefined).execute()).toEqual({
+      available: false, revision: 0, queued: [], rendering: null, recent: [],
+    });
+    expect(new CancelRenderJobUseCase(undefined).execute({ id: "previous-launch:1" })).toBe("unknown-job");
+  });
 
   it("starts distinct targets in FIFO order even when a render fails", async () => {
     const { queue, workers } = renderQueue();
