@@ -129,7 +129,7 @@ describe("init command", () => {
   });
 
   it("adds a missing bundled skill to an existing Claude Code skills directory", async () => {
-    await mkdir(join(project, ".claude", "skills"), { recursive: true });
+    await mkdir(join(project, ".claude", "skills", "create-theme"), { recursive: true });
 
     expect(await runCli(["init", project, "--force", "--no-install"], output)).toBe(0);
     expect(await read(".claude/skills/create-theme/SKILL.md")).toBe(
@@ -137,13 +137,30 @@ describe("init command", () => {
     );
   });
 
-  it("preserves a custom Claude Code skill with the same name as a bundled skill", async () => {
-    const skill = join(project, ".claude", "skills", "create-theme");
-    await mkdir(skill, { recursive: true });
-    await writeFile(join(skill, "SKILL.md"), "custom theme skill");
+  it.each([".agents", ".claude"])(
+    "keeps and reports a same-name custom skill in %s",
+    async (agent) => {
+      const path = `${agent}/skills/create-theme/SKILL.md`;
+      await mkdir(dirname(join(project, path)), { recursive: true });
+      await writeFile(join(project, path), "custom theme skill");
+
+      expect(await runCli(["init", project, "--force", "--no-install"], output)).toBe(0);
+      expect(await read(path)).toBe("custom theme skill");
+      expect(output.log).toHaveBeenCalledWith(expect.stringContaining(`Kept ${path}.`));
+    },
+  );
+
+  it("reports when a separate Claude Code skills link prevents installation there", async () => {
+    const outsideSkills = join(temporary, "outside-skills");
+    await mkdir(outsideSkills);
+    await mkdir(join(project, ".claude"), { recursive: true });
+    await symlink(outsideSkills, join(project, ".claude", "skills"), "junction");
 
     expect(await runCli(["init", project, "--force", "--no-install"], output)).toBe(0);
-    expect(await read(".claude/skills/create-theme/SKILL.md")).toBe("custom theme skill");
+    expect(output.log).toHaveBeenCalledWith(
+      expect.stringContaining("Skipped .claude/skills."),
+    );
+    expect(await readdir(outsideSkills)).toEqual([]);
   });
 
   it("creates a music library and uses its licensed loop in the example", async () => {

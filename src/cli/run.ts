@@ -208,13 +208,21 @@ const handlers = {
         );
       }
       try {
-        const { preservedMusicLibrary } = await commands.init.run({
-          ...input,
-          force: values.force,
-          install: values.install,
-        });
-        const created = `Created project in ${JSON.stringify(target)}`;
-        return preservedMusicLibrary ? `${created}\nKept ${preservedMusicLibrary}.` : created;
+        const { preservedMusicLibrary, preservedSkills = [], skippedClaudeSkills } =
+          await commands.init.run({
+            ...input,
+            force: values.force,
+            install: values.install,
+          });
+        const lines = [`Created project in ${JSON.stringify(target)}`];
+        if (preservedMusicLibrary) lines.push(`Kept ${preservedMusicLibrary}.`);
+        for (const path of preservedSkills) lines.push(`Kept ${path}.`);
+        if (skippedClaudeSkills) {
+          lines.push(
+            "Skipped .claude/skills. Bundled skills require a directory or a link to .agents/skills.",
+          );
+        }
+        return lines.join("\n");
       } catch (error) {
         if (error instanceof Error) {
           throw new CommandError("internal", error.message);

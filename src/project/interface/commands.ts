@@ -16,6 +16,8 @@ const inputSchema = z.strictObject({
 const outputSchema = z.strictObject({
   created: z.literal(true),
   preservedMusicLibrary: z.string().optional(),
+  preservedSkills: z.array(z.string()).optional(),
+  skippedClaudeSkills: z.boolean().optional(),
 });
 
 export function initCommand(createProject: CreateProjectUseCase) {
