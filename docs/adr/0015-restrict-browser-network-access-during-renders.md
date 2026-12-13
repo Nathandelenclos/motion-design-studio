@@ -4,7 +4,7 @@ Date: 2026-12-13
 
 ## Status
 
-Proposed
+Accepted (Nathan Delenclos, autonomous session, 2026-12-13)
 
 ## Context and problem
 
