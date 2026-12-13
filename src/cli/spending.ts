@@ -18,3 +18,32 @@ export function formatCosts(
 		),
 	].join("\n");
 }
+
+export function formatSpendingLog(
+	result: Awaited<ReturnType<(typeof commands)["spending-log"]["run"]>>,
+): string {
+	if (result.entries.length === 0) return "No spending decisions recorded.";
+	return result.entries
+		.map((entry) =>
+			[
+				entry.time,
+				entry.event,
+				entry.operation,
+				`(${entry.actor})`,
+				entry.callId ?? entry.grantId,
+				entry.video,
+				entry.provider,
+				`estimate ${dollars(entry.estimateUsdMicros)}`,
+				entry.settledUsdMicros === undefined
+					? undefined
+					: `settled ${dollars(entry.settledUsdMicros)}`,
+				entry.settledCredits === undefined
+					? undefined
+					: `${entry.settledCredits} credits`,
+				entry.outcome,
+			]
+				.filter((part) => part !== undefined)
+				.join(" "),
+		)
+		.join("\n");
+}

@@ -41,7 +41,8 @@ try {
 			[
 				readPaidCall({
 					provider: "openai",
-					port: "speech-synthesizer",
+					port: action === "defer" ? "word-aligner" : "speech-synthesizer",
+					deferred: action === "defer",
 					command: "voice",
 					entryPoint: "cli",
 					video: "demo",
@@ -54,7 +55,7 @@ try {
 				maxCost: 900_000,
 			},
 		);
-		await permit.consume();
+		if (action !== "defer") await permit.consume();
 		if (action === "crash-after-record") {
 			await spending.settle.execute(permit.callId, "rate-limited");
 		}

@@ -61,6 +61,7 @@ import {
   type PaidOutputLookup,
   readUsage,
   spendingGrantCommand,
+  spendingLogCommand,
 } from "../spending/index.js";
 import { FileSpendingStore } from "../spending/infrastructure/file-spending-store.js";
 import { bakeCommand, BakePhysicsUseCase, PhysicsBakeError } from "../staging/index.js";
@@ -248,6 +249,7 @@ export const commands = {
   costs: costsCommand(openSpending),
   "costs-settle": costsSettleCommand(openSpending),
   "spending-grant": spendingGrantCommand(openSpending),
+  "spending-log": spendingLogCommand(openSpending),
 };
 
 export {

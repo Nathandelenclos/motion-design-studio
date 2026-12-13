@@ -7,6 +7,7 @@ import type {
 import { ActivateAlignmentUseCase } from "./use-cases/activate-alignment.js";
 import { CreateLocalAlignmentPermitUseCase } from "./use-cases/create-local-alignment-permit.js";
 import { ReadCostsUseCase } from "./use-cases/read-costs.js";
+import { ReadSpendingAuditLogUseCase } from "./use-cases/read-spending-audit-log.js";
 import { RecoverPaidCallsUseCase } from "./use-cases/recover-paid-calls.js";
 import { ReleaseClaimUseCase } from "./use-cases/release-claim.js";
 import { ReservePaidCallsUseCase } from "./use-cases/reserve-paid-calls.js";
@@ -30,6 +31,7 @@ export function createSpending(
 		settleUncertain: new SettleUncertainCallUseCase(claims),
 		recover: new RecoverPaidCallsUseCase(claims, hasCompletedOutput),
 		costs: new ReadCostsUseCase(store),
+		auditLog: new ReadSpendingAuditLogUseCase(store),
 		grant: new UpdateSpendingGrantUseCase(store, process),
 	};
 }
@@ -37,3 +39,5 @@ export function createSpending(
 export type Spending = ReturnType<typeof createSpending>;
 
 export { callIdPattern, SpendingError } from "../domain/paid-call.js";
+
+export { auditActors, auditEvents, auditOutcomes } from "../domain/audit-entry.js";

@@ -1,3 +1,5 @@
+import { cost } from "../../../shared/index.js";
+import { callAuditFields } from "../../domain/audit-entry.js";
 import {
 	type Authorization,
 	authorizeReservation,
@@ -48,13 +50,15 @@ export class ReservePaidCallsUseCase {
 				approval,
 				signal.aborted,
 			);
+			const previousGrant =
+				approval.kind === "unattended" ? store.grant() : undefined;
+			const knownIds = new Set(
+				[...open, ...ledger].map(({ callId }) => callId),
+			);
 			const grant =
 				approval.kind === "unattended"
 					? authorizeGrant(
-							refundOrphans(
-								store.grant(),
-								new Set([...open, ...ledger].map(({ callId }) => callId)),
-							),
+							refundOrphans(previousGrant, knownIds),
 							estimate,
 							remaining,
 						)
@@ -70,13 +74,36 @@ export class ReservePaidCallsUseCase {
 				}),
 			);
 			// Publish the external debit before any project claim can authorize a call.
-			if (grant) store.saveGrant(debitGrant(grant, claims));
+			if (grant && previousGrant) {
+				store.saveGrant(debitGrant(grant, claims));
+				store.recordAudit(
+					Object.entries(previousGrant.pending)
+						.filter(([id]) => !Object.hasOwn(grant.pending, id))
+						.map(([id, amount]) => ({
+							event: "refund",
+							actor: "recovery",
+							operation: "recover",
+							outcome: "refunded",
+							grantId: grant.id,
+							callId: id,
+							estimateUsdMicros: amount,
+							settledUsdMicros: cost(0),
+						})),
+				);
+			}
 			try {
 				store.reserve(claims);
 			} catch (error) {
 				if (grant) store.saveGrant(grant);
 				throw error;
 			}
+			store.recordAudit(
+				claims.map((claim) => ({
+					...callAuditFields(claim),
+					event: "reservation",
+					outcome: "reserved",
+				})),
+			);
 			return claims.map((claim) => {
 				if (claim.deferred) deferred.set(claim.callId, claim);
 				return this.#claims.permit(claim, signal);

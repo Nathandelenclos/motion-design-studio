@@ -1,5 +1,8 @@
 import { z } from "zod";
 import {
+	auditActors,
+	auditEvents,
+	auditOutcomes,
 	callIdPattern,
 	type Spending,
 	SpendingError,
@@ -28,6 +31,25 @@ const costsOutput = z.strictObject({
 			provider: z.string(),
 			estimate: usdMicros,
 			status: z.enum(["reserved", "started", "uncertain"]),
+		}),
+	),
+});
+const auditLogOutput = z.strictObject({
+	entries: z.array(
+		z.strictObject({
+			time: z.string(),
+			projectId: z.string(),
+			event: z.enum(auditEvents),
+			actor: z.enum(auditActors),
+			outcome: z.enum(auditOutcomes),
+			operation: z.string(),
+			grantId: z.string().regex(callIdPattern).optional(),
+			callId: z.string().regex(callIdPattern).optional(),
+			video: z.string().optional(),
+			provider: z.string().optional(),
+			estimateUsdMicros: usdMicros,
+			settledUsdMicros: usdMicros.optional(),
+			settledCredits: z.int().nonnegative().optional(),
 		}),
 	),
 });
@@ -75,6 +97,29 @@ export function costsCommand(openSpending: OpenSpending) {
 				);
 			}
 			return costsOutput.parse(await openSpending(scope).costs.execute());
+		},
+	};
+}
+
+export function spendingLogCommand(openSpending: OpenSpending) {
+	return {
+		name: "spending-log" as const,
+		description: "Show the local audit journal for this project",
+		inputSchema: costsInput,
+		outputSchema: auditLogOutput,
+		effects: ["read"] as const,
+		cliOnly: true,
+		cli: { usage: "spending-log [--json]", flags: {}, json: true },
+		async run(input: unknown, scope: ProjectScope) {
+			if (!costsInput.safeParse(input).success) {
+				throw new SpendingError(
+					"invalid-input",
+					"Provide no arguments to spending-log.",
+				);
+			}
+			return auditLogOutput.parse({
+				entries: openSpending(scope).auditLog.execute(),
+			});
 		},
 	};
 }

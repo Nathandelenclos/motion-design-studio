@@ -54,6 +54,33 @@ describe("spending commands", () => {
 		);
 	});
 
+	it("shows the audit journal without writing project or configuration files", async () => {
+		const output = { log: vi.fn(), error: vi.fn() };
+		await writeFile(
+			join(project, "spending-audit.jsonl"),
+			'{"outcome":"approved"}\n',
+		);
+		expect(
+			await runCli(["spending-log"], output, { project, configuration }),
+		).toBe(0);
+		expect(output.log).toHaveBeenLastCalledWith(
+			"No spending decisions recorded.",
+		);
+		expect(
+			await runCli(["spending-log", "forged"], output, {
+				project,
+				configuration,
+			}),
+		).toBe(1);
+		expect(await readdir(project)).toEqual([
+			"motion.json",
+			"spending-audit.jsonl",
+		]);
+		await expect(readdir(configuration)).rejects.toMatchObject({
+			code: "ENOENT",
+		});
+	});
+
 	it.each([
 		["costs-settle", "aabbccdd-eeff-1234-3456-aabbccddeeff"],
 		["spending-grant", "200000"],
@@ -69,25 +96,22 @@ describe("spending commands", () => {
 	});
 
 	it("records an unresolved call after terminal confirmation", async () => {
-		const callId = "aabbccdd-eeff-1234-3456-aabbccddeeff";
-		const generationKey = "a".repeat(64);
-		const folder = join(project, ".mds", "paid-calls", callId);
-		await mkdir(folder, { recursive: true });
-		await writeFile(
-			join(folder, generationKey),
-			JSON.stringify({
-				callId,
-				generationKey,
-				provider: "openai",
-				port: "speech-synthesizer",
-				command: "voice",
-				entryPoint: "cli",
-				status: "uncertain",
-				time: "2026-01-01T00:00:00.000Z",
-				estimate: 200_000,
-				owner: { host: "other-host", pid: 1, runId: callId },
-			}),
-		);
+		const guard = composeSpending(project, configuration);
+		const request = readPaidCall({
+			generationKey: "a".repeat(64),
+			provider: "openai",
+			port: "speech-synthesizer",
+			command: "voice",
+			entryPoint: "cli",
+			estimate: 200_000,
+		});
+		const [permit] = await guard.reserve.execute([request], {
+			kind: "confirmed",
+			maxCost: request.estimate,
+		});
+		const { callId } = permit;
+		await permit.consume();
+		await guard.settle.execute(callId, "uncertain");
 		const output = { log: vi.fn(), error: vi.fn() };
 		const confirm = vi.fn(async () => true);
 
@@ -104,6 +128,26 @@ describe("spending commands", () => {
 		expect(
 			JSON.parse(await readFile(join(project, ".mds", "costs.jsonl"), "utf8")),
 		).toMatchObject({ callId, outcome: "uncertain" });
+		expect(
+			await runCli(["spending-log", "--json"], output, {
+				project,
+				configuration,
+			}),
+		).toBe(0);
+		expect(JSON.parse(output.log.mock.lastCall?.[0])).toMatchObject({
+			entries: [
+				{ callId, event: "reservation" },
+				{
+					callId,
+					event: "settlement",
+					actor: "terminal",
+					operation: "costs-settle",
+					outcome: "uncertain",
+					estimateUsdMicros: 200_000,
+					settledUsdMicros: 200_000,
+				},
+			],
+		});
 	});
 
 	it("grants spending only after confirmation of the proposed amount", async () => {
