@@ -119,6 +119,8 @@ test("loads the Studio typefaces locally and applies the editor type scale", asy
     await page.getByRole("link", { name: "Open video Hello, motion" }).click();
     const title = page.getByRole("heading", { name: "Hello, motion", level: 1 });
     const preview = page.getByRole("heading", { name: "Preview", level: 2 });
+    const timecode = page.getByText("00:00.00 / 00:05.00", { exact: true });
+    await timecode.click();
     const time = page.getByRole("textbox", { name: "Time", exact: true });
 
     await expect(title).toHaveCSS("font-family", /^Geist,/);
@@ -128,6 +130,10 @@ test("loads the Studio typefaces locally and applies the editor type scale", asy
     await expect(page.getByRole("button", { name: "Previous frame" })).toHaveCSS("font-size", "14px");
     await expect(time).toHaveCSS("font-family", /^"Geist Mono",/);
     await expect(time).toHaveCSS("font-variant-numeric", "tabular-nums");
+    for (const readout of [timecode, page.getByRole("textbox", { name: "Frame", exact: true })]) {
+      await expect(readout).toHaveCSS("font-family", /^"Geist Mono",/);
+      await expect(readout).toHaveCSS("font-variant-numeric", "tabular-nums");
+    }
 
     await expect.poll(() => page.evaluate(() => Array.from(document.fonts)
       .filter((face) => face.status === "loaded")
@@ -272,7 +278,9 @@ test("reflows the workspace and navigates its inspector with the keyboard", asyn
   try {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 1440, height: 900 });
+    const previewResponse = page.waitForResponse("**/api/commands/studio-preview");
     await page.getByRole("link", { name: `Open video ${title}` }).click();
+    expect((await previewResponse).ok()).toBe(true);
     await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
     const videos = page.getByRole("navigation", { name: "Videos" });
     const preview = page.getByRole("region", { name: "Preview", exact: true });
@@ -490,14 +498,18 @@ for (const appearance of ["Dark", "Light"]) {
       await banner.getByRole("link", { name: "Choose a video" }).click();
       await banner.getByRole("button", { name: "Choose a video" }).click();
       await expect(page.getByRole("heading", { name: "Videos", exact: true })).toBeFocused();
+      const previewResponse = page.waitForResponse("**/api/commands/studio-preview");
       await page.getByRole("link", { name: "Open video Hello, motion" }).click();
       const skip = page.getByRole("link", { name: "Skip to main content" });
       await skip.press("Enter");
       await expect(page.getByRole("main")).toBeFocused();
       await expect(page).toHaveURL(/#video\/example$/);
+      expect((await previewResponse).ok()).toBe(true);
       const preview = page.frameLocator('iframe[title="Video preview"]');
       await expect(preview.getByText("First cut")).toBeVisible();
       await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
+      await page.getByRole("button", { name: "Previous frame" }).hover();
+      await expect(page.getByRole("tooltip")).toBeVisible();
       expect((await new AxeBuilder({ page }).withTags(wcag).exclude('iframe[title="Video preview"]').analyze()).violations).toEqual([]);
       expect((await new AxeBuilder({ page }).withTags(wcag).include(['iframe[title="Video preview"]', "main"]).analyze()).violations).toEqual([]);
       for (const name of ["Script", "Comments", "Details"]) {
@@ -659,12 +671,49 @@ for (const appearance of ["Dark", "Light"]) {
 test("steps, seeks and restores the current frame across theme and scene changes", async ({ page }) => {
   const project = await fixture(page);
   try {
+    const previewResponse = page.waitForResponse("**/api/commands/studio-preview");
     await page.getByRole("link", { name: "Open video Hello, motion" }).click();
     const transport = page.getByRole("region", { name: "Preview transport" });
     const frame = page.getByRole("textbox", { name: "Frame" });
+    const timecode = transport.locator("summary");
     const preview = page.frameLocator('iframe[title="Video preview"]');
+    expect((await previewResponse).ok()).toBe(true);
     await expect(preview.getByText("First cut")).toBeVisible();
     await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
+    await expect(timecode).toHaveText("00:00.00 / 00:05.00");
+    const controls = [
+      ["Shuttle backward", "J"],
+      ["Previous frame", "Left arrow"],
+      ["Play", "Space"],
+      ["Next frame", "Right arrow"],
+      ["Shuttle forward", "L"],
+    ] as const;
+    for (const [name, key] of controls) {
+      const button = transport.getByRole("button", { name, exact: true });
+      await button.hover();
+      await expect(transport.getByRole("tooltip")).toHaveText(`${name} (${key})`);
+      await expect(button).toHaveAccessibleDescription(`${name} (${key})`);
+    }
+    await page.mouse.move(0, 0);
+    await transport.focus();
+    for (const [name, key] of controls) {
+      const button = transport.getByRole("button", { name, exact: true });
+      await page.keyboard.press("Tab");
+      await expect(button).toBeFocused();
+      await expect(button).toHaveCSS("outline-style", "solid");
+      await expect(transport.getByRole("tooltip")).toHaveText(`${name} (${key})`);
+      await page.keyboard.press("Escape");
+      await expect(transport.getByRole("tooltip")).toBeHidden();
+      await expect(button).toBeFocused();
+    }
+    await transport.getByRole("button", { name: "Play", exact: true }).press("Enter");
+    const pause = transport.getByRole("button", { name: "Pause", exact: true });
+    await expect(pause).toBeFocused();
+    await expect(transport.getByRole("tooltip")).toHaveText("Pause (Space or K)");
+    await pause.press("Space");
+    await expect(transport.getByRole("button", { name: "Play", exact: true })).toBeFocused();
+    await frame.fill("0");
+    await frame.press("Enter");
     await transport.focus();
     await page.keyboard.press("ArrowRight");
     await expect(frame).toHaveValue("1");
@@ -675,13 +724,34 @@ test("steps, seeks and restores the current frame across theme and scene changes
     await page.keyboard.press("Space");
     await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
 
+    await frame.fill("0");
+    await frame.press("Enter");
+    const scrubber = transport.getByRole("slider", { name: "Scrub" });
+    await scrubber.press("ArrowRight");
+    await expect(frame).toHaveValue("1");
+    await scrubber.press("ArrowLeft");
+    await expect(frame).toHaveValue("0");
+    await frame.fill("bad");
+    await frame.press("Enter");
+    await expect(frame).toHaveAttribute("aria-invalid", "true");
+    await frame.press("Escape");
+    await expect(frame).toHaveValue("0");
     await frame.fill("35");
     await frame.press("Enter");
     await expect(frame).toHaveValue("35");
+    await timecode.press("Space");
     const time = page.getByRole("textbox", { name: "Time" });
+    await time.fill("bad");
+    await time.press("Enter");
+    await expect(time).toHaveAttribute("aria-invalid", "true");
+    await time.press("Escape");
+    await expect(time).toHaveValue("1.17");
     await time.fill("1.37");
     await time.press("Enter");
     await expect(frame).toHaveValue("41");
+    await expect(timecode).toHaveText("00:01.11 / 00:05.00");
+    await timecode.press("Enter");
+    await expect(time).toBeHidden();
     await transport.focus();
     await page.keyboard.press("l");
     await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeEnabled();
@@ -712,10 +782,20 @@ test("steps, seeks and restores the current frame across theme and scene changes
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.evaluate(() => { document.body.style.zoom = "200%"; });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1440);
-    await page.evaluate(() => { document.body.style.zoom = ""; });
-    await page.setViewportSize({ width: 320, height: 900 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    for (const width of [1440, 320]) {
+      if (width === 320) {
+        await page.evaluate(() => { document.body.style.zoom = ""; });
+        await page.setViewportSize({ width, height: 900 });
+      }
+      for (const [name] of controls) {
+        const button = transport.getByRole("button", { name, exact: true });
+        await button.focus();
+        await expect(button).toBeInViewport({ ratio: 1 });
+        await expect(button).toHaveCSS("outline-style", "solid");
+        await expect(transport.getByRole("tooltip")).toBeInViewport({ ratio: 1 });
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
     await expect(page.getByRole("button", { name: "Play", exact: true })).toHaveCSS("transition-duration", "0s");
   } finally {
     await project.close();

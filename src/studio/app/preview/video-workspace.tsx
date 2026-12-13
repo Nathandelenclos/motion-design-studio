@@ -4,6 +4,7 @@ import {
   type ReactNode,
   type Ref,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -23,7 +24,61 @@ import { VideoErrors } from "../project-home/index.js";
 import { type ChangeDraft, ScriptPanel, type ScriptDrafts } from "../script/index.js";
 import { Timeline } from "../timeline/index.js";
 import { Inspector, type InspectorHandle } from "./inspector.js";
-import { clampFrame, frameAtTime, shortcutAction } from "./transport.js";
+import { clampFrame, formatTimecode, frameAtTime, shortcutAction } from "./transport.js";
+
+const transportIcons = {
+  rewind: "M11 5v14l-9-7z M22 5v14l-9-7z",
+  previous: "M18 5v14L8 12z M4 5h2v14H4z",
+  play: "M7 4v16l13-8z",
+  pause: "M6 4h4v16H6z M14 4h4v16h-4z",
+  next: "M6 5v14l10-7z M18 5h2v14h-2z",
+  forward: "M2 5v14l9-7z M13 5v14l9-7z",
+};
+
+function TransportButton({
+  action,
+  shortcut,
+  icon,
+  disabled,
+  onClick,
+}: {
+  action: string;
+  shortcut: string;
+  icon: keyof typeof transportIcons;
+  disabled: boolean;
+  onClick(): void;
+}) {
+  const hint = useId();
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => {
+    const dismiss = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") setDismissed(true);
+    };
+    window.addEventListener("keydown", dismiss);
+    return () => window.removeEventListener("keydown", dismiss);
+  }, []);
+
+  return (
+    <span className="transport-action" onPointerEnter={() => setDismissed(false)}>
+      <button
+        type="button"
+        className={icon === "play" || icon === "pause" ? "transport-toggle" : undefined}
+        aria-label={action}
+        aria-describedby={hint}
+        disabled={disabled}
+        onFocus={() => setDismissed(false)}
+        onClick={onClick}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path fill="currentColor" d={transportIcons[icon]} />
+        </svg>
+      </button>
+      <span id={hint} role="tooltip" className="transport-hint" hidden={dismissed}>
+        {action} ({shortcut})
+      </span>
+    </span>
+  );
+}
 
 function SeekField({
   label,
@@ -305,25 +360,24 @@ function PreviewArea({
         tabIndex={0}
         onKeyDown={keyboard}
       >
-        <div className="transport-row">
-          <div className="transport-row">
-            <button type="button" onClick={() => seek(currentFrame.current - 1)} disabled={!ready}>
-              Previous frame
-            </button>
-            <button type="button" onClick={toggle} disabled={!ready}>
-              {playing ? "Pause" : "Play"}
-            </button>
-            <button type="button" onClick={() => seek(currentFrame.current + 1)} disabled={!ready}>
-              Next frame
-            </button>
-          </div>
-          <div className="transport-row">
-            <SeekField
-              label="Frame"
-              value={String(frame)}
+        <div className="transport-bar">
+          <div className="transport-icons">
+            <TransportButton action="Shuttle backward" shortcut="J" icon="rewind" disabled={!ready} onClick={() => shuttle(-2)} />
+            <TransportButton action="Previous frame" shortcut="Left arrow" icon="previous" disabled={!ready} onClick={() => seek(currentFrame.current - 1)} />
+            <TransportButton
+              action={playing ? "Pause" : "Play"}
+              shortcut={playing ? "Space or K" : "Space"}
+              icon={playing ? "pause" : "play"}
               disabled={!ready}
-              seek={(draft) => /^-?\d+$/.test(draft.trim()) && seek(Number(draft))}
+              onClick={toggle}
             />
+            <TransportButton action="Next frame" shortcut="Right arrow" icon="next" disabled={!ready} onClick={() => seek(currentFrame.current + 1)} />
+            <TransportButton action="Shuttle forward" shortcut="L" icon="forward" disabled={!ready} onClick={() => shuttle(2)} />
+          </div>
+          <details className="transport-time">
+            <summary>
+              {formatTimecode(frame, fps)} <span className="transport-duration">/ {formatTimecode(duration, fps)}</span>
+            </summary>
             <SeekField
               label="Time"
               value={(frame / fps).toFixed(2)}
@@ -333,12 +387,18 @@ function PreviewArea({
                 return next !== undefined && seek(next);
               }}
             />
-          </div>
+          </details>
+          <SeekField
+            label="Frame"
+            value={String(frame)}
+            disabled={!ready}
+            seek={(draft) => /^-?\d+$/.test(draft.trim()) && seek(Number(draft))}
+          />
         </div>
-        <label className="scrubber">
-          Scrub
+        <div className="scrubber">
           <input
             type="range"
+            aria-label="Scrub"
             min={0}
             max={duration - 1}
             step={1}
@@ -347,14 +407,6 @@ function PreviewArea({
             disabled={!ready}
             onChange={(event) => seek(Number(event.target.value))}
           />
-        </label>
-        <div className="shuttle">
-          <button type="button" onClick={() => shuttle(-2)} disabled={!ready}>
-            Shuttle backward
-          </button>
-          <button type="button" onClick={() => shuttle(2)} disabled={!ready}>
-            Shuttle forward
-          </button>
         </div>
         <p className="preview-status muted" role="status">
           {failed
