@@ -1,0 +1,27 @@
+---
+title: Getting started
+description: Create a project and validate its example video script.
+---
+
+## Build the CLI
+
+The npm package is private during pre-alpha. Use Node 26 and pnpm 11 to build the CLI from a checkout.
+
+```sh
+git clone https://github.com/Nathandelenclos/motion-design-studio.git
+cd motion-design-studio
+pnpm install --frozen-lockfile
+pnpm build
+```
+
+## Create and check the example
+
+From the checkout, run:
+
+```sh
+node dist/main.mjs init my-videos --no-install
+cd my-videos
+node ../dist/main.mjs script example
+```
+
+The example is silent and requires no provider key. Edit its script in `videos/example/script.json` or its scene in `videos/example/scenes/intro.tsx`. See [Concepts](../concepts/) for the rest of the project layout.
