@@ -4,6 +4,8 @@ import { join } from "node:path";
 import timers from "node:timers/promises";
 
 const APPROVAL_LABEL = "human-approved";
+const REVIEWED_REVISION = /^risk-gate-approve ([0-9a-f]{40}) ([0-9a-f]{40})$/;
+const REAPPROVE_BASE = "Review the current base, post the reviewed SHAs, then remove and re-add human-approved.";
 const WORKFLOW_PATH = ".github/workflows/risk-gate.yml";
 const BASE_REF = "main";
 const SHA = /^[0-9a-f]{40}$/;
@@ -32,6 +34,7 @@ const DESCRIPTIVE_FIELDS = new Set(["description", "keywords", "homepage", "bugs
 const FILE_STATES = new Set(["added", "removed", "modified", "renamed", "copied", "changed", "unchanged"]);
 
 class UnverifiedInput extends Error {}
+class StaleBase extends Error {}
 
 function requireInput(condition, message) {
   if (!condition) throw new UnverifiedInput(message);
@@ -225,30 +228,41 @@ export function classify(input) {
 
 export function approvalName(current, latest, matches) {
   const digest = createHash("sha256").update(JSON.stringify([current, latest.id, matches])).digest("hex");
-  return "risk-approval-v1-" + current.number + "-" + digest;
+  return "risk-approval-v2-" + current.number + "-" + digest;
 }
 
-function ownerLabel(current, latest) {
-  return current.hasLabel && latest?.event === "labeled" && ID(latest.id) && latest.actor?.id === current.ownerId;
+function ownerLabelFailure(current, latest) {
+  if (!current.hasLabel) return "approval-label-missing";
+  if (latest?.event !== "labeled") return "latest-label-event-is-not-an-addition";
+  if (!ID(latest.id)) return "invalid-label-event-id";
+  if (latest.actor?.id !== current.ownerId) return "latest-label-actor-is-not-owner";
 }
 
 export function makeApproval(event, current, latest, matches, workflowSha) {
-  if (event.action !== "labeled" || event.label?.name !== APPROVAL_LABEL ||
-      event.sender?.type !== "User" || event.sender?.id !== current.ownerId ||
-      !ownerLabel(current, latest) || workflowSha !== current.baseSha || !matches.length) return null;
+  if (event.action !== "labeled" || event.label?.name !== APPROVAL_LABEL) return { reason: "not-an-approval-label-event" };
+  if (event.sender?.type !== "User" || event.sender?.id !== current.ownerId) return { reason: "label-sender-is-not-owner" };
+  const labelFailure = ownerLabelFailure(current, latest);
+  if (labelFailure) return { reason: labelFailure };
+  // The PR event can carry an older base SHA. The owner's reviewed base is checked separately.
+  if (workflowSha !== current.baseSha) return { reason: "workflow-base-sha-mismatch" };
+  if (!matches.length) return { reason: "no-risk-rules-matched" };
   const pr = event.pull_request;
-  if (pr?.number !== current.number || pr.head?.sha !== current.headSha ||
-      pr.base?.ref !== current.baseRef || pr.base?.sha !== current.baseSha ||
-      pr.title !== current.title || pr.body !== current.body) return null;
+  if (pr?.number !== current.number) return { reason: "pr-number-mismatch" };
+  if (pr.head?.sha !== current.headSha) return { reason: "pr-head-sha-mismatch" };
+  if (pr.base?.ref !== current.baseRef) return { reason: "pr-base-ref-mismatch" };
+  if (pr.title !== current.title) return { reason: "pr-title-mismatch" };
+  if (pr.body !== current.body) return { reason: "pr-body-mismatch" };
   const request = pr.auto_merge;
-  if (request === null && !current.autoMerge) return approvalName(current, latest, matches);
-  if (!current.autoMerge || request?.merge_method !== "squash" ||
-      request.commit_title !== current.autoMerge[0] || request.commit_message !== current.autoMerge[1]) return null;
-  return approvalName(current, latest, matches);
+  if (request !== null || current.autoMerge) {
+    if (!current.autoMerge || request?.merge_method !== "squash") return { reason: "auto-merge-request-mismatch" };
+    if (request.commit_title !== current.autoMerge[0]) return { reason: "auto-merge-title-mismatch" };
+    if (request.commit_message !== current.autoMerge[1]) return { reason: "auto-merge-body-mismatch" };
+  }
+  return { name: approvalName(current, latest, matches) };
 }
 
 export async function hasRecordedApproval(api, current, latest, matches, upload) {
-  if (!ownerLabel(current, latest) || !matches.length) return false;
+  if (ownerLabelFailure(current, latest) || !matches.length) return false;
   const name = approvalName(current, latest, matches);
   if (upload) requireInput(ID(upload.id) && ID(upload.runId), "Missing owner approval artifact ID or run ID.");
   // The new artifact can be read by ID before it appears in the repository listing.
@@ -335,7 +349,7 @@ export function github(repository, token, fetchImpl = fetch) {
   };
 }
 
-export async function revision(api, number, deadline = Date.now() + MERGE_VERIFICATION_BUDGET_MS) {
+export async function revision(api, number, deadline = Date.now() + MERGE_VERIFICATION_BUDGET_MS, expectedBase) {
   const endpoint = "/pulls/" + number;
   const failure = "Could not verify the current test merge commit.";
   const expired = failure + " The run's test merge verification deadline expired.";
@@ -355,6 +369,7 @@ export async function revision(api, number, deadline = Date.now() + MERGE_VERIFI
 
     const baseSha = (await api.read("/git/ref/heads/" + BASE_REF)).object?.sha;
     requireInput(SHA.test(baseSha), "Could not read protected base SHA.");
+    if (expectedBase !== undefined && baseSha !== expectedBase) throw new StaleBase();
     const mergeSha = pr.merge_commit_sha;
     const commit = await api.read("/git/commits/" + mergeSha);
     if (commit.sha === mergeSha && commit.parents?.length === 2 &&
@@ -371,6 +386,19 @@ async function latestLabel(api, number) {
   const events = await api.pages("/issues/" + number + "/events", 20);
   return events.findLast((event) =>
     ["labeled", "unlabeled"].includes(event.event) && event.label?.name === APPROVAL_LABEL) ?? null;
+}
+
+async function reviewedRevisionFailure(api, current, latest) {
+  const labeledAt = Date.parse(latest.created_at);
+  const comments = await api.pages("/issues/" + current.number + "/comments", 20);
+  const review = comments.findLast((comment) =>
+    comment?.user?.type === "User" && comment.user.id === current.ownerId &&
+    comment.created_at === comment.updated_at && Date.parse(comment.created_at) < labeledAt &&
+    typeof comment.body === "string" && comment.body.startsWith("risk-gate-approve "));
+  const reviewed = REVIEWED_REVISION.exec(review?.body ?? "");
+  if (!reviewed) return "reviewed-revision-missing. Post the reviewed SHAs, then remove and re-add human-approved.";
+  if (reviewed[1] !== current.baseSha) return "reviewed-base-sha-mismatch. " + REAPPROVE_BASE;
+  if (reviewed[2] !== current.headSha) return "reviewed-head-sha-mismatch";
 }
 
 async function readManifest(api, revisionSha, file) {
@@ -460,9 +488,17 @@ export async function runForPr(api, number, event, env, mode, sweep, deadline = 
     pendingSha = eventPr.merge_commit_sha;
     await status(api, pendingSha, "pending", pendingDescription, env, false);
   }
-  const target = await revision(api, number, deadline);
+  const expectedBase = mode === "verify-approval" ? env.VERIFY_BASE_SHA : env.GITHUB_SHA;
+  let target;
+  try {
+    target = await revision(api, number, deadline, expectedBase);
+  } catch (error) {
+    if (!(error instanceof StaleBase)) throw error;
+    if (mode === "evaluate") console.log("Owner approval unavailable: workflow-base-sha-mismatch. " + REAPPROVE_BASE);
+    return false;
+  }
   if (!target) return mode !== "verify-approval";
-  if (target.baseSha !== (mode === "verify-approval" ? env.VERIFY_BASE_SHA : env.GITHUB_SHA)) return false;
+  if (target.baseSha !== expectedBase) return false;
   if (mode === "verify-approval" &&
       (target.pr.head.sha !== env.VERIFY_HEAD_SHA || target.mergeSha !== env.VERIFY_MERGE_SHA)) return false;
   if (publishPending && target.mergeSha !== pendingSha) {
@@ -470,20 +506,28 @@ export async function runForPr(api, number, event, env, mode, sweep, deadline = 
   }
   let evaluation;
   let approved;
+  let approvalFailure;
   try {
     evaluation = await evaluate(api, target, await api.read(""));
     const { current, latest, matches } = evaluation;
-    const name = mode === "evaluate" && env.GITHUB_RUN_ATTEMPT === "1"
-      ? makeApproval(event, current, latest, matches, env.GITHUB_SHA)
-      : null;
-    if (name && await stillCurrent(api, target, deadline, evaluation)) {
-      await writeFile(join(env.RUNNER_TEMP, "risk-approval.txt"), name + "\n");
-      await appendFile(env.GITHUB_OUTPUT, "approval_name=" + name + "\n");
-      return true;
+    if (mode === "evaluate") {
+      const { name, reason } = env.GITHUB_RUN_ATTEMPT === "1"
+        ? makeApproval(event, current, latest, matches, env.GITHUB_SHA)
+        : { reason: "workflow-rerun" };
+      const reviewFailure = name ? await reviewedRevisionFailure(api, current, latest) : null;
+      if (name && !reviewFailure && await stillCurrent(api, target, deadline, evaluation)) {
+        await writeFile(join(env.RUNNER_TEMP, "risk-approval.txt"), name + "\n");
+        await appendFile(env.GITHUB_OUTPUT, "approval_name=" + name + "\n");
+        return true;
+      }
+      approvalFailure = reviewFailure ?? reason ?? "approval-snapshot-changed";
     }
     const upload = mode === "publish" ? { id: Number(env.APPROVAL_ARTIFACT_ID), runId: Number(env.GITHUB_RUN_ID) } : undefined;
     approved = await hasRecordedApproval(api, current, latest, matches, upload);
-    if (!await stillCurrent(api, target, deadline, evaluation)) return false;
+    if (!await stillCurrent(api, target, deadline, evaluation)) {
+      if (mode === "evaluate") console.log("Owner approval unavailable: approval-snapshot-changed");
+      return false;
+    }
   } catch (error) {
     if (mode !== "verify-approval" && await stillCurrent(api, target, deadline)) {
       await status(api, target.mergeSha, "failure", "Could not verify all risk gate inputs", env, sweep);
@@ -498,6 +542,7 @@ export async function runForPr(api, number, event, env, mode, sweep, deadline = 
     : "Awaiting owner approval";
   // A stale event is only a wake-up. Publish the outcome of the live snapshot on its test merge SHA.
   await status(api, current.mergeSha, passes ? "success" : "failure", description, env, sweep);
+  if (!passes && mode === "evaluate") console.log("Owner approval unavailable: " + approvalFailure);
   if (matches.length) console.log("PR #" + number + " rules: " + [...new Set(matches.map(([rule]) => rule))].join(", "));
   return passes;
 }
