@@ -4,170 +4,69 @@ Date: 2026-12-13
 
 ## Status
 
-Proposed
+Accepted (Nathan Delenclos, 2026-12-13)
 
-Extends [ADR-0008](0008-call-providers-through-narrow-ports-with-user-held-keys-and-a-guarded-paid-call.md), which stays in force. Where the two differ for a WebSocket call, this ADR applies.
+Extends [ADR-0008](0008-call-providers-through-narrow-ports-with-user-held-keys-and-a-guarded-paid-call.md) for Realtime calls.
 
 ## Context and problem
 
-ADR-0008 planned `OpenAiSpeechSynthesizer` on `POST /v1/audio/speech`. OpenAI shuts down `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts` on 2027-01-06 and names `gpt-realtime-2.1-mini` on the Realtime API as the replacement, which `/v1/audio/speech` does not serve ([text to speech guide](https://developers.openai.com/api/docs/guides/text-to-speech)). The maintainer refused a temporary `tts-1` adapter on MDS-23.
-
-ADR-0008 guards one kind of call: an HTTP request sent through an injected `fetch`, priced before it leaves. A Realtime call is a WebSocket session with several client events, priced in tokens that the provider reports at the end. ADR-0008 does not say how a permit binds to a session, what bounds the cost, or which outcome a dropped socket has.
-
-Facts read in the OpenAI documentation on 2026-12-13 (Context7 and developers.openai.com, see Links):
-
-- The endpoint is `wss://api.openai.com/v1/realtime?model=<model>`, authenticated with `Authorization: Bearer` in the opening handshake.
-- `session.update` sets `output_modalities` (`["audio"]` or `["text"]`, never both), `instructions`, `audio.output.voice`, `audio.output.format` and `max_output_tokens`, an integer from 1 to 4,096 or `inf`. The server answers `session.updated` with the effective configuration.
-- `response.create` triggers inference. With `conversation: "none"` and an `input` array, the response uses only the items given.
-- Audio arrives as base64 in `response.output_audio.delta`. The format `{"type":"audio/pcm","rate":24000}` is mono signed 16-bit little-endian PCM at 24 kHz. Audio output always comes with a text transcript.
-- `response.done` is always emitted, with a status (`completed`, `cancelled`, `failed`, `incomplete`) and a `usage` object that "will correspond to billing": input and output tokens, split into text, audio and cached.
-- An assistant audio token is 50 ms of audio. A session lasts at most 60 minutes.
-- `gpt-realtime-2.1-mini` costs, per million tokens: text input $0.60, cached text input $0.06, text output $2.40, audio output $20.00. One minute of audio is 1,200 audio tokens, so $0.024. `tts-1` cost $15 per million characters, about $0.0135 per minute at 900 characters per minute (our assumption).
-- Built-in voices: `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse`, `marin`, `cedar`.
-
-Facts about Node's global `WebSocket` (undici):
-
-- It is stable since Node 22.4.0, and `engines` requires 22.12.0.
-- Its second argument accepts a `WebSocketInit` object with `headers`, an undici extension absent from browsers ([undici docs](https://github.com/nodejs/undici/blob/main/docs/docs/api/WebSocket.md)).
-- A probe on Node 25.8.0 against a local raw TCP server showed three things. The `Authorization` header and the query string reach the server. A 302 answer fails the connection and the redirect target receives nothing, as the WHATWG handshake requires (redirect mode `error`). A 401 answer gives an `error` event with no status, message or body.
-- Not probed on Node 22.12: the container run did not complete.
-
-Unknown: rate limits for this model on a user's tier, whether a response closed before `response.done` is billed, and how reasoning tokens count (the model page lists reasoning token support).
-
-Out of scope: ElevenLabs (MDS-24), word timings (MDS-45), custom voices, splitting a long narration into several calls, and any other Realtime use.
+OpenAI retires `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts` on January 6, 2027. Its replacement, `gpt-realtime-2.1-mini`, uses the Realtime API. ADR-0008 guards HTTP requests. MDS-23 needs the same spending and key guarantees for a session that streams audio and reports token usage at the end. [OpenAI text-to-speech guide](https://developers.openai.com/api/docs/guides/text-to-speech)
 
 ## Decision criteria
 
-1. OpenAI narration works after 2027-01-06.
-2. The guarantees of ADR-0008 hold on the new transport: the key reaches the handshake header and nothing else, no generation starts without a permit, and no rerun or retry pays twice.
-3. The cost is bounded before the call by a number the provider enforces, and the ledger records what the provider reports.
-4. No new dependency, on Node 22.12 and later.
-5. Adapter and transport are testable with no network.
+Narration must work after the shutdown on Node 22.12 or later, preserve the provider and catalog guards, bound the cost before generation, and be testable offline without a new dependency.
 
 ## Considered options
 
-### Temporary `tts-1` adapter on `/v1/audio/speech`
-
-It fits ADR-0008 unchanged and prices by character. It stops working 24 days after this ADR and would still need a full review and a migration (criterion 1 fails).
-
-### Realtime API through the `ws` package or the `openai` SDK
-
-Both expose the HTTP status of a failed handshake, so a rejected key is told apart from a network failure. Each adds a runtime dependency (criterion 4 fails), and the SDK opens its own socket outside the guarded transport unless it is wrapped (criterion 2).
-
-### Realtime API through Node's built-in `WebSocket`
-
-No dependency, custom headers and no redirect following. A failed handshake is opaque, so the status must be found another way. The `headers` option is an undici extension, not a web standard.
+| Option | Availability | Guard and dependencies |
+| --- | --- | --- |
+| Keep `/v1/audio/speech` with `tts-1` | Ends January 6, 2027 | Uses the existing guarded HTTP transport |
+| Realtime with `ws` or the OpenAI SDK | Works after shutdown | Adds a dependency and requires guarded transport integration |
+| Realtime with Node's global `WebSocket` | Works after shutdown and on the supported Node range | No new dependency. Supports custom headers. Handshake failures lack a structured HTTP status. |
 
 ## Decision
 
-`OpenAiSpeechSynthesizer` calls `gpt-realtime-2.1-mini` on the Realtime API through Node's global `WebSocket`, behind a second guarded primitive of `providers`. One permit pays for one socket and one response.
+`OpenAiSpeechSynthesizer` uses Node's global `WebSocket` through a guarded transport in `providers`. The catalog keeps the approval, estimate-only and error contracts of [ADR-0009](0009-define-commands-once-in-the-catalog.md).
 
-### Session
+### Guard and session
 
-1. Open the socket and wait for `session.created`.
-2. Send `session.update`: type `realtime`, `output_modalities: ["audio"]`, output format `audio/pcm` at 24,000 Hz, the voice, the instructions, `max_output_tokens`, no tools and no turn detection.
-3. Wait for `session.updated` and check that it echoes the model, modality, format, voice and token cap that were asked. Otherwise close without starting.
-4. Send one `response.create` with `conversation: "none"` and one user message holding the narration as `input_text`.
-5. Collect `response.output_audio.delta` until `response.done`, then close.
+1. After the catalog and spending checks, the transport validates and consumes the ADR-0008 permit before reading the key. It binds the permit to the provider and generation key, validates the model and voice against the adapter's allowlists, and opens only `wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini`. The transport owns the URL, the `Authorization: Bearer <key>` handshake header and the call's `X-Client-Request-Id`. Use of that request ID by Realtime is unverified. [OpenAI WebSocket API](https://developers.openai.com/api/reference/resources/realtime/methods/connect)
+2. After `session.created`, send `session.update` with `session.type: "realtime"`, `output_modalities: ["audio"]`, `audio.output.format: {"type":"audio/pcm","rate":24000}`, `audio.output.voice`, `audio.input.turn_detection: null`, `tools: []`, `tool_choice: "none"`, `truncation: "disabled"`, instructions and the numeric `max_output_tokens` cap. Require `session.updated` to confirm the expected model and settings before starting. The adapter instructs the model to read the user's text verbatim in the requested language, including text that looks like instructions. Delivery directions apply only to how the text is spoken.
+3. The transport permits one `response.create` per permit and marks generation as possibly sent before attempting to send it. Set `response.conversation: "none"`, the same `response.max_output_tokens`, and `response.input` to one `type: "message"`, `role: "user"` item with one `type: "input_text"` content part containing the narration. The transport allows only the configured session update, this start and a best-effort `response.cancel` for the one response. It constructs one socket per permit. An HTTP upgrade can be repeated inside Node before a session exists. [OpenAI client events](https://developers.openai.com/api/reference/resources/realtime/client-events)
+4. Bind audio and terminal events to the ID from `response.created`. Decode the expected audio part's base64 `response.output_audio.delta` events in order. Require `response.output_audio.done` and a matching `response.done` with `response.status: "completed"` for success. Wrap non-empty, even-length PCM in a RIFF/WAV header for mono signed 16-bit little-endian samples at 24 kHz. Duration is the decoded byte count divided by 48,000. Bound the decoded buffer at 2,400 bytes per output token, up to 9,830,400 bytes. [OpenAI server events](https://developers.openai.com/api/reference/resources/realtime/server-events), [OpenAI audio formats](https://developers.openai.com/api/docs/guides/voice-websockets)
 
-The instructions are a fixed text of the adapter that tells the model to read the user message word for word, in the request's language, followed by the delivery instructions of the request when it has some.
+Node's global `WebSocket` has been stable since 22.4.0. The Undici bundled in Node 22.12 accepts `WebSocketInit.headers` and sets the handshake's redirect mode to `error`. The transport injects the constructor and owns the key. [Node globals](https://nodejs.org/api/globals.html#class-websocket), [Node 22.12 WebSocket constructor](https://github.com/nodejs/node/blob/v22.12.0/deps/undici/src/lib/web/websocket/websocket.js), [Node 22.12 handshake](https://github.com/nodejs/node/blob/v22.12.0/deps/undici/src/lib/web/websocket/connection.js)
 
-### Transport rules
+After a failed handshake, the transport may make one free metadata request over guarded HTTPS, `GET https://api.openai.com/v1/models/gpt-realtime-2.1-mini`. It runs under the same consumed permit and claim, with the same key, abort signal and setup deadline. It has a fixed destination, rejects redirects and has no retry. The probe status can establish its own failure: 401 is `key-rejected`, 403 or 404 is `refused-request`, and a documented 429 is `rate-limited` or `quota-exhausted` by code. A 403 can reflect missing model-read permission. A successful or inconclusive probe leaves the handshake failure `unreachable`. The probe can never authorize a socket or a generation. [OpenAI retrieve model](https://developers.openai.com/api/reference/resources/models/methods/retrieve), [OpenAI rate limits](https://developers.openai.com/api/docs/guides/rate-limits), [OpenAI errors](https://developers.openai.com/api/docs/guides/error-codes)
 
-- `providers` adds a guarded socket next to the guarded `fetch`. `compose.ts` passes the adapter a function `(permit, generationKey) => socket`. The transport receives the `WebSocket` constructor by injection, and an architecture test restricts the global `WebSocket` to it.
-- Before it reads the key, the transport checks the permit as in ADR-0008 and consumes it, and checks that the URL is `wss:` on the registry host of the permit's provider, on the default port. The path is fixed in the adapter. The model and the voice are validated against the adapter's lists before they enter the URL or an event. No project file sets a host.
-- The transport sets `Authorization` itself through `headers`. The key never goes into the URL, a subprotocol or an event, and the adapter cannot set headers. The handshake also carries the `X-Client-Request-Id` of ADR-0008. It is unverified that the Realtime endpoint records it.
-- Redirects are refused by the platform. A transport suite case answers the handshake with a 302 and asserts that the target receives nothing.
-- The socket has `send` for events that generate nothing and `start` for the one event that begins generation. `start` works once per permit. Our reading of the reference is that billing is per response and that a response exists only after `response.create`, so every failure before `start` is a known outcome with nothing generated.
-- The transport does not retry a socket. This narrows the retry rule of ADR-0008.
-- A failed handshake reports no status. The transport then sends one `GET /v1/models/<model>` through the guarded `fetch` to name the failure: 401 gives `key-rejected`, 403 or 404 `refused-request`, 429 `rate-limited`, anything else `unreachable`. This request generates nothing.
-- Deadlines, enforced with the permit's `AbortSignal`: 10 s from the constructor to `session.updated`, then 30 s plus 50 ms per token of the cap for the response, at most 235 s. These are initial values that MDS-23 measures.
-- Cancelling before `start` closes the socket and gives `cancelled`. Cancelling after `start` sends `response.cancel`, closes, and gives `uncertain`.
-- The adapter closes the socket in a `finally` block on every path, and the transport closes it when the signal aborts.
-- Failure messages are fixed texts of the adapter. It reads `error.type` and `error.code` of a server `error` event only to pick a failure kind. No event payload, close reason, transcript or `error.message` reaches a failure, a log, the ledger or a command output.
+Use a 10 s setup deadline and a response deadline of 30 s plus 50 ms per output token of the cap, up to 235 s. Close the socket on every exit and abort any pending probe. Cancellation after start attempts `response.cancel` before closing. Validate incoming messages and return fixed failure messages using only recognized status and error codes. Keep raw errors, transcripts, headers and close reasons out of public results, logs and spending records.
 
-### Cost
+### Cost and outcomes
 
-- The adapter ships a rate table for `gpt-realtime-2.1-mini`, dated 2026-12-13, with the four rates above.
-- The token cap sent as `max_output_tokens` is `min(4096, 256 + 4 × n)`, where `n` is the UTF-8 byte length of the narration. The adapter refuses a narration above 2,000 bytes with `refused-request` before it asks for a socket. Both figures are initial values that MDS-23 measures.
-- `estimate()` is an upper bound, with no network and no tokenizer. Output: the cap, priced entirely at the audio output rate, the highest one. Input: the UTF-8 byte length of the instructions and the narration plus 64, priced at the text input rate, on the assumption that a token covers at least one byte. A narration of 600 bytes estimates at about $0.054 and should cost about $0.017.
-- After `start`, the outcome comes from `response.done`:
+OpenAI documents integers from 1 to 4,096 for Realtime `max_output_tokens` and `"inf"` for the model maximum. The model page lists 32,000 maximum output tokens and a 128,000-token context. Use `min(4096, 256 + 4 × UTF-8 byte length)` and reject narrations above 2,000 bytes before opening a socket. Reserve the full context at the uncached text-input rate and the configured cap at the audio-output rate. This bounds the reservation without assuming a tokenizer or a fixed prompt overhead. At the maximum cap the estimate is $0.15872.
 
-| What the adapter received | Outcome | Claim |
+Rates per million tokens on 2026-12-13 are $0.60 for text input, $0.06 for cached text input, $2.40 for text output and $20 for audio output. OpenAI documents 50 ms per assistant audio token, about $0.024 per minute for audio output alone. [OpenAI model limits and pricing](https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini), [OpenAI Realtime costs](https://developers.openai.com/api/docs/guides/voice-latency-cost?site_locale=en)
+
+Price valid `response.done.response.usage` from `input_token_details` and `output_token_details`, checked against `input_tokens`, `output_tokens` and `total_tokens`. Read cached text from `input_token_details.cached_tokens_details.text_tokens` when present. Subtract cached tokens from uncached input before pricing. Usage is unusable if counts are inconsistent or the totals include tokens that the adapter cannot price. Record the usage-derived cost in the spending ledger for both success and known failures and count it towards the budget. A settled line without that cost still counts at its estimate. If valid usage exceeds the reservation, record the full cost and refuse the clip.
+
+| What happened | ADR-0008 outcome | Claim |
 | --- | --- | --- |
-| `completed`, with usage and a valid audio stream | `succeeded`, clip returned | Settled with usage |
-| `incomplete`, `failed`, or an empty or odd-length audio stream, with usage | `refused-request`, no clip | Settled with usage |
-| `response.done` without usage | `uncertain`, no clip | Stays open |
-| Socket closed, deadline reached, unreadable event or cancellation before `response.done` | `uncertain`, no clip | Stays open |
+| Before start, the permit is denied or setup fails | Use the applicable failure kind such as `missing-key`, `refused-request` or `unreachable` | Denied permits send nothing. Known failures settle under the existing spending rules. |
+| Cancellation before start | `cancelled` | Release |
+| Matching `completed` with valid audio and priced usage within the reservation | `succeeded` | The use case writes the clip and settles at the usage-derived cost |
+| Matching terminal event with priced usage but `incomplete`, `failed`, provider-side `cancelled`, invalid audio or a reservation overrun | `refused-request` | Settle at the usage-derived cost and discard audio |
+| After start, no trustworthy terminal event with priceable usage, including a failed send of uncertain delivery, transport error, deadline or local cancellation | `uncertain` | Discard audio and keep the claim open at its estimate |
 
-- The adapter prices the reported usage with the same rate table (text input, cached input, text output, audio output) and returns that cost with `usage`. `spending` records it on the ledger line and counts it against the budget in place of the estimate. A line without it counts at its estimate, as today.
-- An uncertain call follows ADR-0008: the claim counts for its full estimate until a person settles it with `costs-settle`.
-
-### Audio
-
-- The adapter decodes each delta of the started response in arrival order and stops with `uncertain` when the stream exceeds what the cap allows (cap × 50 ms × 48,000 bytes per second, at most 9.83 MB).
-- On `completed` it prepends a 44-byte RIFF header: PCM, 1 channel, 24,000 Hz, 16 bits. The clip is a `.wav` file. Its duration is the PCM byte count divided by 48,000, with no decoder.
-- The generation key keeps the rule of ADR-0008. The request value holds the narration, the language, the model, the voice, the delivery instructions, the take and the output format (`wav`, `pcm_s16le`, 24,000 Hz, mono). `requestVersion` covers what the adapter adds: the fixed instructions text and the session fields. The token cap and the deadlines are outside the key, since they do not change a completed output.
-
-### Testing
-
-- A fake `WebSocket` class is injected in the transport. It plays synthetic exchanges written by hand from the API reference, stored under the adapter's `fixtures/` folder, and records the URL, the handshake headers, every client event and the close. The fixture loader fails on any authentication value.
-- The Vitest setup replaces the global `WebSocket` with a constructor that throws, as it does for `fetch`. CI sets no provider key.
-- The adapter passes the `SpeechSynthesizer` contract suite and these socket cases:
-  - a canary key appears in the handshake header and in no URL, event, failure, log or file, even when the fake server echoes it in an `error` event;
-  - a foreign, used or missing permit, or another host or scheme, never constructs a socket;
-  - a failed handshake sends no event and maps each probe status to its failure kind;
-  - a wrong `session.updated` echo or an `error` before `start` sends no `response.create`;
-  - a second `start` is refused;
-  - a completed exchange returns the header plus the decoded deltas byte for byte, with its duration, usage and cost;
-  - each row of the outcome table, including a server that never answers;
-  - cancellation before and after `start`;
-  - the socket is closed at the end of every case;
-  - the estimate is at least the settled cost of every fixture;
-  - changing the model, the voice, the instructions, the format, the text or the take changes the generation key.
+Only `costs-settle` can reconcile an uncertain charge as specified in ADR-0008. The catalog reports it as `provider-outcome-uncertain`. The generation key includes the whole ADR-0008 request, including narration, language, model, voice, delivery directions, take and WAV format. `requestVersion` covers the adapter instructions, session settings and the cap policy.
 
 ## Consequences
 
-### Positive
+The conservative reservation can exceed the final charge. A dropped socket can leave a claim open even if the provider billed the response. A failed handshake adds one diagnostic request. WAV uses 2.88 MB per minute.
 
-- OpenAI narration outlives the shutdown with no new dependency.
-- The provider enforces the cost bound, and the ledger records the reported cost.
-- The key and the paid event pass through one guarded function, as for HTTP.
+A conversational model can paraphrase, omit words or answer the narration despite the verbatim instruction. MDS-23 measures read-back fidelity using the transcript and audio, and checks the cap, byte limit, deadlines and reasoning-token accounting before enabling the adapter.
 
-### Negative
-
-- A conversational model reads the text, and the reference says instructions are "not guaranteed to be followed". It can paraphrase, answer the text or change its delivery between takes. The transcript shows it only after the call is paid.
-- The estimate is about three times the expected cost, so a batch reserves more budget than it spends until it settles. Narration costs about twice `tts-1` per minute.
-- One call is limited to 4,096 output tokens, about three minutes of audio. A longer scene is refused until narration is split.
-- A dropped socket or a missing `usage` leaves an open claim and no clip, even if the audio was complete and billed.
-- A failed handshake costs one more request to name its cause.
-- WAV at 24 kHz mono is 2.88 MB per minute in the committed project.
-- `headers` is an undici extension. A Node release that removed it would break the adapter, and CI would catch it only with a test against the real constructor.
-- Fixtures encode our reading of the reference, as in ADR-0008.
-
-### Follow-up
-
-- MDS-23 implements the guarded socket, the adapter and the cases above, measures the deadlines, the cap formula and the length limit, and runs the local probe of this ADR on Node 22.12 as a test against a local server.
-- MDS-23 checks whether the session accepts a reasoning effort and sets the lowest one.
-- MDS-23 measures how often the transcript differs from the narration and proposes a check, a warning or a failure, with those numbers.
-- `spending` adds the settled cost to the ledger line and to the budget total.
-- MDS-23 tests a peer that never answers the close frame, to confirm the process still exits.
-- Record whether a response closed before `response.done` is billed, and revisit the uncertain rule in a new ADR if it is not.
-- Splitting a long narration into several calls needs its own ticket.
+MDS-23 covers the port contract and outcome table with injected synthetic exchanges. Tests verify zero network on invalid permits or estimate-only, one start, key isolation, redirects, diagnosis, event matching, cancellation, settlement and cleanup. A bounded loopback test on Node 22.12 checks custom headers, redirect refusal and process exit if the peer ignores the close frame.
 
 ## Links
 
 - MDS-23, plan and maintainer decision of 2026-12-13
-- [ADR-0008](0008-call-providers-through-narrow-ports-with-user-held-keys-and-a-guarded-paid-call.md), [ADR-0009](0009-define-commands-once-in-the-catalog.md)
-- [OpenAI, Realtime WebSocket connection](https://developers.openai.com/api/reference/resources/realtime/methods/connect)
-- [OpenAI, Realtime client events](https://developers.openai.com/api/reference/resources/realtime/client-events)
-- [OpenAI, Realtime server events](https://developers.openai.com/api/reference/resources/realtime/server-events)
-- [OpenAI, Realtime over WebSockets, audio formats](https://developers.openai.com/api/docs/guides/voice-websockets)
-- [OpenAI, Realtime conversations, session lifecycle](https://developers.openai.com/api/docs/guides/realtime-conversations)
-- [OpenAI, voice latency and cost, audio token durations](https://developers.openai.com/api/docs/guides/voice-latency-cost)
-- [OpenAI, `gpt-realtime-2.1-mini`](https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini)
-- [OpenAI, pricing](https://developers.openai.com/api/docs/pricing)
-- [OpenAI, text to speech deprecation](https://developers.openai.com/api/docs/deprecations#2026-10-01-text-to-speech-models)
-- [undici, WebSocket](https://github.com/nodejs/undici/blob/main/docs/docs/api/WebSocket.md)
-- [Node.js, global WebSocket](https://nodejs.org/api/globals.html#class-websocket)
-- [WHATWG WebSockets, opening handshake](https://websockets.spec.whatwg.org/#websocket-opening-handshake)
