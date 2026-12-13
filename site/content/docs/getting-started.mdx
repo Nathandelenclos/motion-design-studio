@@ -39,3 +39,13 @@ The CLI prints the output path. Open the MP4 in `videos/example/out/`. The examp
 On the first render, Remotion downloads Chrome Headless Shell if a compatible browser is unavailable. Render projects you trust because the renderer runs their scene code.
 
 Edit `videos/example/script.json` or `videos/example/scenes/intro.tsx` to change the example. See [Concepts](../concepts/) for the rest of the project layout.
+
+## Open the Studio
+
+From `my-videos`, run:
+
+```sh
+node ../dist/main.mjs studio
+```
+
+The CLI starts the local Studio and opens it in your browser. Use it to browse the project's videos and preview the example. If the browser does not open, open the start-file link printed in your terminal. Press Ctrl+C to stop the Studio.

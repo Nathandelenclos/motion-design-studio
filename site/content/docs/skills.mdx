@@ -1,10 +1,17 @@
 ---
 title: Agent skills
-description: Find the instructions a generated project gives to coding agents.
+description: Use the six agent skills that init installs in each project.
 ---
 
-`init` creates an `AGENTS.md` file that points to `.agents/skills/`. It also creates `CLAUDE.md` for Claude Code and links `.claude/skills/` to the shared directory.
+`init` copies these six skills to `.agents/skills/<skill>/SKILL.md` in the project:
 
-Ask your agent to read the project instructions, then point it to the video brief or script you want to change. You can validate the result with `motion-design-studio script <video-slug>`.
+- `create-theme` creates or revises a theme from a brief or brand reference.
+- `create-video` takes a creative brief through theme, script, scenes, and render.
+- `render` exports a video as MP4 or GIF and reports the output path.
+- `storyboard` turns a validated script into themed placeholder scenes.
+- `voice` estimates narration costs and generates approved clips.
+- `write-script` writes or revises a video script from a brief.
 
-Bundled motion-design skills are planned. The generated skills directory is ready for skills you add yourself.
+`AGENTS.md` points agents to the shared directory. For a new project, `init` also creates `CLAUDE.md` and links `.claude/skills/` to that directory. If `.claude/skills/` already exists as a directory, `init` copies missing skills there too. Existing skill files are preserved, including when you use `--force`.
+
+Ask your agent to read the project instructions and point it to the brief or script to work on. The [CLI reference](../cli/) documents `script`, `script-write`, `theme`, and `theme-write`.

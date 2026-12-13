@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
+import { studioLaunchCommand } from "../catalog/studio-launch-command.js";
 import { startStudio } from "../studio/server/start.js";
 
 export async function runStudio(
@@ -13,7 +14,7 @@ export async function runStudio(
   }: { project?: string; configuration?: string; stdoutIsTTY?: boolean } = {},
 ) {
   if (args.length === 1 && (args[0] === "-h" || args[0] === "--help")) {
-    output.log("Usage: motion-design-studio studio");
+    output.log(`Usage: motion-design-studio ${studioLaunchCommand.cli.usage}`);
     return 0;
   }
   if (args.length > 0) {
