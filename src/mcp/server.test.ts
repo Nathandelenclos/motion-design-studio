@@ -49,8 +49,8 @@ afterEach(async () => {
   await rm(fixture, { recursive: true, force: true });
 });
 
-async function connect(allowlistFile?: string) {
-  server = await createMcpServer({ project, allowlistFile, audit });
+async function connect(allowlistFile?: string, studioAgentReads?: Parameters<typeof createMcpServer>[0]["studioAgentReads"]) {
+  server = await createMcpServer({ project, allowlistFile, studioAgentReads, audit });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   await client.connect(clientTransport);
@@ -68,6 +68,16 @@ describe("project MCP server", () => {
         outputSchema: { ...z.toJSONSchema(command.outputSchema), type: "object" },
       })),
     );
+  });
+
+  it("uses the same narrowed Studio agent reads for discovery and direct dispatch", async () => {
+    await connect(undefined, ["script"]);
+    expect((await client.listTools()).tools.map(({ name }) => name)).toEqual(["script"]);
+    for (const name of ["status", "costs", "render", "check", "agent-start"]) {
+      expect(await client.callTool({ name })).toMatchObject({
+        isError: true, content: [{ type: "text", text: expect.stringContaining("unknown-command") }],
+      });
+    }
   });
 
   it("reports status through the read catalog", async () => {

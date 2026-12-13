@@ -1,0 +1,274 @@
+import { execFile } from "node:child_process";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { type IncomingMessage, request as httpRequest } from "node:http";
+import { text } from "node:stream/consumers";
+import { setTimeout as schedule } from "node:timers";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type AgentEvent, composeStudio } from "../../catalog/compose.js";
+import { createStudioApp } from "./apps.js";
+import { listenOnLoopback } from "./start.js";
+
+const git = promisify(execFile);
+const token = "local-test-bearer";
+const comment = 'Keep <b>literal</b>\n$(touch should-not-exist) "quotes" `backticks`.';
+const request = "Check the changes";
+const cleanup: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  for (const close of cleanup.splice(0).reverse()) await close();
+});
+
+function loopbackRequest(url: string, options: {
+  method?: string; headers: Record<string, string>; signal?: AbortSignal; body?: string;
+}) {
+  return new Promise<IncomingMessage>((resolve, reject) => {
+    const { body, ...connection } = options;
+    const request = httpRequest(url, connection, resolve);
+    request.once("error", reject);
+    request.end(body);
+  });
+}
+
+async function fixture(mode = "normal", dirty = false) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "mds-agent-test-")));
+  cleanup.push(() => rm(root, { force: true, recursive: true }));
+  const project = join(root, "project");
+  const config = join(root, "config");
+  await mkdir(join(project, "videos", "demo"), { recursive: true });
+  await mkdir(config);
+  const executable = join(config, "codex-acp");
+  await copyFile(new URL("../../../test/fixtures/fake-studio-agent.mjs", import.meta.url), executable);
+  await chmod(executable, 0o700);
+  const configurationFile = join(config, "agent.json");
+  const configData = { adapter: "codex", executable, credentials: ["OPENAI_API_KEY"] };
+  await writeFile(configurationFile, JSON.stringify(configData));
+  vi.stubEnv("OPENAI_API_KEY", "fake-agent-credential");
+  vi.stubEnv("ANTHROPIC_API_KEY", "other-provider-fixture");
+  await writeFile(join(project, "motion.json"), "{}");
+  await writeFile(join(project, "videos/demo/video.json"), "{}");
+  const commentsPath = join(project, "videos/demo/comments.json");
+  const comments = JSON.stringify({ videoSlug: "demo", comments: [{
+    status: "open", id: "9f4159e0-c989-4deb-b2c2-089a82dd5cbc", startFrame: 1, endFrame: 2, text: comment,
+  }] });
+  await writeFile(commentsPath, comments);
+  await writeFile(join(project, "tracked.txt"), "Original\n");
+  await writeFile(join(project, "agent-mode.txt"), mode);
+  await writeFile(join(project, ".gitignore"), "agent-protocol.jsonl\nagent-child.pid\n");
+  for (const args of [["init"], ["add", "."], ["-c", "user.name=Studio Test", "-c", "user.email=studio@test.invalid", "-c", "commit.gpgsign=false", "commit", "-m", "Original"]]) {
+    await git("/usr/bin/git", args, { cwd: project });
+  }
+  if (dirty) await writeFile(join(project, "tracked.txt"), "User's existing edit\n");
+  const server = await listenOnLoopback();
+  const { agent, commands } = composeStudio(project, config, vi.fn(), {
+    token, previewCapability: "test-preview-capability", mcpCli: "/fixture/main.mjs", audit: vi.fn(),
+  });
+  const app = createStudioApp({
+    origin: server.origin, previewOrigin: "http://127.0.0.1:3101", token, commands,
+    changes: new EventTarget(), appDirectory: root, authenticated: async () => {},
+    subscribeAgent: agent.subscribe.bind(agent),
+  });
+  server.route(app.fetch);
+  cleanup.push(async () => { await Promise.all([agent.close(), server.close()]); });
+  const events: AgentEvent[] = [];
+  const connection = new AbortController();
+  const stream = await loopbackRequest(`${server.origin}/api/events?agent=1`, {
+    headers: { Authorization: `Bearer ${token}` }, signal: connection.signal,
+  });
+  const read = async () => {
+    let tail = "";
+    stream.setEncoding("utf8");
+    for await (const value of stream) {
+      const lines = (tail + value).split("\n\n");
+      tail = lines.pop() ?? "";
+      for (const line of lines) {
+        if (line.startsWith("event: agent\ndata: ")) events.push(JSON.parse(line.slice(19)));
+      }
+    }
+  };
+  const consuming = read().catch(() => undefined);
+  cleanup.push(async () => { connection.abort(); await consuming; });
+  async function event<Type extends AgentEvent["type"]>(type: Type) {
+    let match: AgentEvent | undefined;
+    await vi.waitFor(() => {
+      match = events.find((item) => item.type === type);
+      expect(match).toBeDefined();
+    });
+    return match as Extract<AgentEvent, { type: Type }>;
+  }
+  const { controller } = await event("ready");
+  const post = async (name: string, input: object, approval?: string, origin: string | null = server.origin) => {
+    const response = await loopbackRequest(`${server.origin}/api/commands/agent-${name}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`, "Content-Type": "application/json",
+        ...(origin === null ? {} : { Origin: origin }),
+        ...(approval ? { "X-Studio-Approval": approval } : {}),
+      },
+      body: JSON.stringify(input),
+    });
+    const body = await text(response);
+    return { status: response.statusCode, data: body ? JSON.parse(body) : undefined };
+  };
+  const input = { controller, videoSlug: "demo", request };
+  const challenge = async () => {
+    const response = await post("start", input);
+    expect(response.status).toBe(409);
+    const { data } = response;
+    expect(data.code).toBe("confirmation-required");
+    expect(data.preview.comments[0].text).toBe(comment);
+    return data.approval as string;
+  };
+  const protocol = async () => {
+    const contents = await readFile(join(project, "agent-protocol.jsonl"), "utf8").catch(() => "");
+    return contents.trimEnd().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  };
+  return {
+    input, event, events, post, project, challenge, protocol, connection, comments, commentsPath,
+    configurationFile, configData,
+  };
+}
+
+describe("Studio agent launch", () => {
+  it("only starts on confirmation and sends comments literally as a separate ACP text block", async () => {
+    const app = await fixture();
+    const approval = await app.challenge();
+    expect(await app.protocol()).toEqual([]);
+    const launch = await app.post("start", app.input, approval);
+    expect(launch.status).toBe(200);
+    await app.event("idle");
+    const protocol = await app.protocol();
+    expect(protocol[0]).toMatchObject({ spawn: app.project });
+    expect(protocol[0].env).toContain("OPENAI_API_KEY");
+    expect(protocol[0].env).not.toContain("ANTHROPIC_API_KEY");
+    const opened = protocol.find(({ method }) => method === "session/new");
+    expect(opened.params.mcpServers[0].args).toEqual([
+      "/fixture/main.mjs", "mcp", "--project", app.project, "--studio-agent-reads", "script,status,costs",
+    ]);
+    const { prompt } = protocol.find(({ method }) => method === "session/prompt").params;
+    expect(prompt[0]).toEqual({ type: "text", text: request });
+    expect(JSON.parse(prompt[1].text.split("\n")[1])[0].text).toBe(comment);
+    const text = app.events.flatMap((event) => event.type === "output" ? [event.text] : []).join("");
+    expect(text).toContain("[redacted] <b>Agent output</b>");
+    expect(text).not.toContain("fake-agent-credential");
+    expect((await app.post("start", app.input, approval)).status).toBe(409);
+    expect((await app.protocol()).filter(({ spawn }) => spawn)).toHaveLength(1);
+  });
+
+  it("rejects a forged approval without spawning", async () => {
+    const app = await fixture();
+    expect((await app.post("start", app.input, "forged")).status).toBe(409);
+    expect(await app.protocol()).toEqual([]);
+  });
+
+  it("requires the exact Studio origin for agent commands", async () => {
+    const app = await fixture();
+    expect((await app.post("start", app.input, undefined, "null")).status).toBe(403);
+    expect((await app.post("start", app.input, undefined, null)).status).toBe(403);
+    expect(await app.protocol()).toEqual([]);
+  });
+
+  it("rejects an expired approval without spawning", async () => {
+    const app = await fixture();
+    const stale = await app.challenge();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 120_001);
+    try {
+      expect((await app.post("start", app.input, stale)).status).toBe(409);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(await app.protocol()).toEqual([]);
+  });
+
+  it("requires a fresh approval when the comments change", async () => {
+    const app = await fixture();
+    const changed = await app.challenge();
+    await writeFile(app.commentsPath, app.comments.replace("literal", "changed"));
+    expect((await app.post("start", app.input, changed)).status).toBe(409);
+    expect(await app.protocol()).toEqual([]);
+  });
+
+  it("requires a fresh approval when the adapter configuration changes", async () => {
+    const app = await fixture();
+    const previous = await app.challenge();
+    await writeFile(app.configurationFile, JSON.stringify({ ...app.configData, credentials: [] }));
+    expect((await app.post("start", app.input, previous)).status).toBe(409);
+    expect(await app.protocol()).toEqual([]);
+  });
+
+  it("refuses to send a known credential from a request or open comment", async () => {
+    const app = await fixture();
+    const request = await app.post("start", { ...app.input, request: "Use fake-agent-credential." });
+    expect(request.data).toMatchObject({ code: "conflict" });
+    expect(request.data).not.toHaveProperty("approval");
+    await writeFile(app.commentsPath, app.comments.replace("literal", "fake-agent-credential"));
+    const commentRequest = await app.post("start", app.input);
+    expect(commentRequest.data).toMatchObject({ code: "conflict" });
+    expect(commentRequest.data).not.toHaveProperty("approval");
+    expect(await app.protocol()).toEqual([]);
+  });
+
+  it("reserves the only session before a concurrent confirmation can spawn", async () => {
+    const app = await fixture("hold");
+    const first = await app.challenge();
+    const second = await app.challenge();
+    const responses = await Promise.all([app.post("start", app.input, first), app.post("start", app.input, second)]);
+    expect(responses.map(({ status }) => status).sort()).toEqual([200, 409]);
+    await app.event("output");
+    expect((await app.protocol()).filter(({ spawn }) => spawn)).toHaveLength(1);
+  });
+
+  it("relays a permission and uses the denied outcome exactly once", async () => {
+    const app = await fixture("permission");
+    await app.post("start", app.input, await app.challenge());
+    const pending = await app.event("permission");
+    expect(pending.request).toMatchObject({ title: "Edit scene", effect: "edit", target: "tracked.txt" });
+    const answer = { controller: app.input.controller, session: pending.session, permission: pending.id, allow: false };
+    expect((await app.post("permission", answer)).status).toBe(200);
+    expect((await app.post("permission", { ...answer, allow: true })).status).toBe(409);
+    expect(await app.event("output")).toMatchObject({ text: "Permission denied." });
+  });
+
+  it("denies an unanswered permission when its decision window expires", async () => {
+    const app = await fixture("permission");
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((callback, delay, ...args) =>
+      schedule(callback, delay === 30_000 ? 50 : delay, ...args));
+    await app.post("start", app.input, await app.challenge());
+    await app.event("permission");
+    expect(await app.event("output")).toMatchObject({ text: "Permission denied." });
+  });
+
+  it("ends the session when combined stdout and stderr exceed 1 MiB", async () => {
+    const app = await fixture("limit");
+    await app.post("start", app.input, await app.challenge());
+    expect(await app.event("finished")).toMatchObject({
+      reason: "Agent reached the 1 MiB output limit.", cleanupUncertain: false,
+    });
+    expect(app.events.some(({ type }) => type === "output")).toBe(false);
+  });
+
+  it("terminates the adapter and its child when the controlling stream disconnects", async () => {
+    const app = await fixture("hold");
+    await app.post("start", app.input, await app.challenge());
+    await app.event("output");
+    const pid = Number(await readFile(join(app.project, "agent-child.pid"), "utf8"));
+    app.connection.abort();
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(/ESRCH/));
+  });
+
+  it("reports the diff and warns about attributing edits from a dirty worktree", async () => {
+    const app = await fixture("normal", true);
+    await app.post("start", app.input, await app.challenge());
+    await app.event("idle");
+    const started = app.events.find(({ type }) => type === "started");
+    if (!started || !("session" in started)) throw new Error("Session did not start.");
+    expect((await app.post("stop", { controller: app.input.controller, session: started.session })).status).toBe(200);
+    const result = await app.event("finished");
+    expect(result.review).toMatchObject({ priorEdits: true, uncertain: true });
+    expect(result.review.unstaged).toContain("+Changed by fake agent");
+  });
+});

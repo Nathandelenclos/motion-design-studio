@@ -7,7 +7,7 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { maxDocumentBytes } from "../../catalog/application/ports/document-writer.js";
 import { CommandError } from "../../catalog/command.js";
-import type { StudioApproval } from "../../catalog/compose.js";
+import type { AgentEvent, StudioApproval } from "../../catalog/compose.js";
 import { publicFile, sendFile } from "./files.js";
 
 type StudioCommand = {
@@ -15,6 +15,7 @@ type StudioCommand = {
   description: string;
   effects: readonly ("read" | "runs-code" | "write-project-files")[];
   run(input: unknown, approval?: StudioApproval): Promise<unknown>;
+  requiresApproval?: boolean;
 };
 
 function matches(candidate: string | undefined, expected: string) {
@@ -48,6 +49,7 @@ export function createStudioApp({
   changes,
   authenticated,
   trace,
+  subscribeAgent,
 }: {
   origin: string;
   previewOrigin: string;
@@ -56,6 +58,7 @@ export function createStudioApp({
   commands: Readonly<Record<string, StudioCommand>>;
   changes: EventTarget;
   authenticated(): Promise<void>;
+  subscribeAgent?(send: (event: AgentEvent) => void): (() => void) | undefined;
   trace?(command: string, decision: "accepted" | "refused", outcome: number): Promise<void>;
 }) {
   const app = loopbackApp(origin);
@@ -89,7 +92,8 @@ export function createStudioApp({
   });
   app.use("/api/*", async (c, next) => {
     const requestOrigin = c.req.header("Origin");
-    if (requestOrigin !== undefined && requestOrigin !== origin) return c.body(null, 403);
+    const agentPost = c.req.method === "POST" && c.req.path.startsWith("/api/commands/agent-");
+    if ((agentPost || requestOrigin !== undefined) && requestOrigin !== origin) return c.body(null, 403);
     if (!matches(c.req.header("Authorization"), `Bearer ${token}`)) return c.body(null, 401);
     if (
       c.req.method === "POST" &&
@@ -119,28 +123,30 @@ export function createStudioApp({
   const approvals = new Map<string, { request: string; revision: string; expires: number }>();
   for (const [name, command] of Object.entries(commands)) {
     app.post(`/api/commands/${name}`, async (c) => {
+      const approval = c.req.header("X-Studio-Approval");
+      const pending = approval ? approvals.get(approval) : undefined;
+      if (approval) approvals.delete(approval);
       const input = command.inputSchema.safeParse(await c.req.json().catch(() => undefined));
       if (!input.success)
         return c.json({ code: "invalid-input", message: "Invalid command input." }, 400);
-      const writesFiles = command.effects.includes("write-project-files");
-      const request = writesFiles
+      const confirms = command.requiresApproval || command.effects.includes("write-project-files");
+      const request = confirms
         ? createHash("sha256").update(JSON.stringify([name, input.data])).digest("hex")
         : "";
-      const approval = c.req.header("X-Studio-Approval");
-      const pending = approval ? approvals.get(approval) : undefined;
       if (approval) {
-        approvals.delete(approval);
-        if (!writesFiles || pending?.request !== request || pending.expires <= Date.now()) {
+        if (!confirms || pending?.request !== request || pending.expires <= Date.now()) {
           return c.json({ code: "conflict", message: "Approval expired or changed. Submit again." }, 409);
         }
       }
       let summary: string | undefined;
+      let preview: unknown;
       try {
-        if (!writesFiles) return Response.json(await command.run(input.data));
+        if (!confirms) return Response.json(await command.run(input.data));
         return Response.json(await command.run(input.data, {
           approvedRevision: pending?.revision,
-          confirm: async (message) => {
+          confirm: async (message, details) => {
             summary = message;
+            preview = details;
             return pending !== undefined;
           },
         }));
@@ -168,7 +174,7 @@ export function createStudioApp({
             const oldest = approvals.keys().next().value;
             if (approvals.size >= 32 && oldest) approvals.delete(oldest);
             approvals.set(approval, { request, revision, expires: Date.now() + 120_000 });
-            return c.json({ code: error.code, message: summary, approval }, 409);
+            return c.json({ code: error.code, message: summary, approval, preview }, 409);
           }
           return c.json({ code: error.code, message: error.message }, status[error.code]);
         }
@@ -187,6 +193,51 @@ export function createStudioApp({
   );
   app.get("/api/events", (c) =>
     streamSSE(c, async (stream) => {
+      if (c.req.query("agent") === "1") {
+        const queue: string[] = [];
+        let size = 0;
+        let wake: (() => void) | undefined;
+        let overflow = false;
+        const unsubscribe = subscribeAgent?.((event) => {
+          if (overflow || stream.aborted) return;
+          const data = JSON.stringify(event);
+          size += Buffer.byteLength(data);
+          if (size > 2 * 1024 * 1024 || queue.length >= 4096) {
+            overflow = true;
+            stream.abort();
+          } else {
+            queue.push(data);
+            wake?.();
+          }
+        });
+        if (!unsubscribe) {
+          await stream.writeSSE({ event: "unavailable", data: "{}" });
+          return;
+        }
+        stream.onAbort(() => {
+          unsubscribe();
+          wake?.();
+        });
+        // A server-side write also detects clients that closed an otherwise idle stream.
+        const heartbeat = setInterval(() => wake?.(), 5000);
+        try {
+          while (!stream.aborted && !overflow) {
+            if (!queue.length) {
+              await new Promise<void>((resolve) => { wake = resolve; });
+              wake = undefined;
+            }
+            if (stream.aborted) break;
+            if (!queue.length) await stream.writeSSE({ event: "heartbeat", data: "{}" });
+            const events = queue.splice(0);
+            size = 0;
+            for (const data of events) await stream.writeSSE({ event: "agent", data });
+          }
+        } finally {
+          clearInterval(heartbeat);
+          unsubscribe();
+        }
+        return;
+      }
       const pending = new Set<string>();
       let notify: (() => void) | undefined;
       const changed = (event: Event) => {

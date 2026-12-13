@@ -16,8 +16,31 @@ export type AddComment = Input<"comments-add">;
 export class StudioCommandFailure extends Error {}
 
 export class StudioApprovalRequired extends Error {
-  constructor(message: string, readonly approval: string) {
+  constructor(message: string, readonly approval: string, readonly preview?: unknown) {
     super(message);
+  }
+}
+
+async function readEvents(response: Response, receive: (event: string, data: string) => void) {
+  if (!response.ok || !response.body) throw new Error("Studio events unavailable.");
+  const stream = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = "";
+  try {
+    for (;;) {
+      const { done, value } = await stream.read();
+      if (done) return;
+      const events = (pending + value).split("\n\n");
+      pending = events.pop() ?? "";
+      if (pending.length > 2 * 1024 * 1024) throw new Error("Studio event is too large.");
+      for (const event of events) {
+        const [kind, ...lines] = event.split("\n");
+        if (kind?.startsWith("event: "))
+          receive(kind.slice(7), lines.filter((line) => line.startsWith("data: ")).map((line) => line.slice(6)).join("\n"));
+      }
+    }
+  } finally {
+    await stream.cancel().catch(() => undefined);
+    stream.releaseLock();
   }
 }
 
@@ -57,7 +80,7 @@ export function studioClient(token: string) {
           typeof error.message === "string" &&
           typeof error.approval === "string"
         ) {
-          throw new StudioApprovalRequired(error.message, error.approval);
+          throw new StudioApprovalRequired(error.message, error.approval, error.preview);
         }
         throw new StudioCommandFailure(
           typeof error?.message === "string"
@@ -66,6 +89,14 @@ export function studioClient(token: string) {
         );
       }
       return response.json();
+    },
+    async watchAgent(signal: AbortSignal, receive: (data: unknown) => void) {
+      const response = await fetch("/api/events?agent=1", { headers: authorization, signal });
+      if (response.status === 401) throw new StudioCommandFailure(expiredMessage);
+      await readEvents(response, (event, data) => {
+        if (event === "unavailable") throw new StudioCommandFailure("The agent panel is unavailable.");
+        if (event === "agent") receive(JSON.parse(data));
+      });
     },
     async watch(
       signal: AbortSignal,
@@ -87,26 +118,12 @@ export function studioClient(token: string) {
           ) {
             return status("disconnected");
           }
-          if (!response.ok || !response.body) throw new Error("File events unavailable");
-          const stream = response.body.pipeThrough(new TextDecoderStream()).getReader();
-          let pending = "";
-          try {
-            for (;;) {
-              const { done, value } = await stream.read();
-              if (done) break;
-              const events = (pending + value).split("\n\n");
-              pending = events.pop() ?? "";
-              for (const event of events) {
-                const kind = event.split("\n", 1)[0];
-                if (kind !== "event: change" && kind !== "event: comments") continue;
-                failures = 0;
-                status("connected");
-                refresh(kind === "event: comments" ? "comments" : "change");
-              }
-            }
-          } finally {
-            stream.releaseLock();
-          }
+          await readEvents(response, (event) => {
+            if (event !== "change" && event !== "comments") return;
+            failures = 0;
+            status("connected");
+            refresh(event);
+          });
         } catch {
           if (signal.aborted) return;
         }

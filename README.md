@@ -132,3 +132,20 @@ correction or are unusable, the command keeps the audio and reports a timing war
 
 Run `motion-design-studio mcp` from your project, or pass its directory with `--project`.
 See [MCP setup](docs/product/mcp.md) for client configuration and tool access.
+
+## Launch an agent from Studio
+
+On macOS or Linux, install the Claude Code or Codex ACP adapter separately and sign in with the provider. In your home directory, create `~/.motion-design-studio/agent.json`:
+
+```json
+{
+  "adapter": "codex",
+  "executable": "/absolute/trusted/path/to/codex-acp"
+}
+```
+
+For Claude Code, use `"adapter": "claude-code"` and the absolute path to `claude-agent-acp`. The configuration and executable must live outside the project. Studio accepts files and directories controlled by you or the OS. Use `"credentials": ["OPENAI_API_KEY"]` only if you want to pass that environment variable to Codex. Codex also accepts `CODEX_API_KEY`. Claude Code accepts `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`.
+
+Open a video and use **Agent** to review your request and the open frame comments before launching. The adapter receives project-scoped `script`, `status` and `costs` MCP tools. Set `mcpAllowlist` to an absolute path outside the project containing a JSON array to narrow that list. Studio asks before relaying permission grants and denies unanswered requests.
+
+The agent runs with your OS permissions and can access files outside the project, send data to its provider, and incur charges. Use **Stop agent** to end the session and review staged and unstaged diffs plus new untracked paths. Studio also stops after 30 minutes, after 1 MiB of adapter output, or when the panel disconnects. Stop cannot undo edits or remote calls.

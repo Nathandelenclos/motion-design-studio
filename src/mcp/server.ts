@@ -5,6 +5,8 @@ import studioPackage from "../../package.json" with { type: "json" };
 import { composeMcpCatalog } from "../catalog/compose.js";
 import { readMcpAllowlist, resolveMcpProject } from "./project-scope.js";
 
+export const studioAgentReads = ["script", "status", "costs"] as const;
+
 type AuditEvent = {
   time: string;
   entryPoint: "mcp";
@@ -17,12 +19,16 @@ type AuditEvent = {
 export async function createMcpServer(options: {
   project: string;
   allowlistFile?: string;
+  studioAgentReads?: (typeof studioAgentReads)[number][];
   audit: (event: AuditEvent) => void;
 }): Promise<Server> {
   const project = await resolveMcpProject(options.project);
-  const allowed = options.allowlistFile === undefined
+  const allowed = options.studioAgentReads ?? (options.allowlistFile === undefined
     ? undefined
-    : await readMcpAllowlist(project, options.allowlistFile);
+    : await readMcpAllowlist(project, options.allowlistFile));
+  if (options.studioAgentReads?.some((tool) => !studioAgentReads.includes(tool))) {
+    throw new Error("Unsupported Studio agent MCP command.");
+  }
   const catalog = composeMcpCatalog(project, allowed);
   const session = randomUUID();
   const server = new Server(
