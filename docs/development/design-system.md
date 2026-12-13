@@ -130,6 +130,8 @@ Use **Ready** for `fresh`, **Stale** for `stale`, and **Missing** for `missing`.
 
 Request `studio-video-status` for the open video on demand. Receipt verification can hash source and media files. The response reports script, voice, music, review and render in that order. A stage is missing if any item is missing. Otherwise it is stale if any item is stale. The primary action uses `nextStep` to navigate or focus a control. When `nextStep` is null, those five stages are ready. Captions, timing, physics and ducking can still be stale.
 
+Home shows video metadata immediately and fills in pipeline chips and next steps as status reads complete. Ready uses the success token, stale uses warning and missing uses muted text on a raised surface. Every chip also names the stage and its state. Keep Open video available during loading and errors, and offer Retry beside a failed read. The top bar owns the primary action for a populated Home. The New video card uses a secondary Copy prompt with adjacent feedback. In a valid empty project, Copy prompt becomes the only primary action.
+
 ### Confirm exact effects
 
 Use a labeled modal dialog when the catalog returns `confirmation-required`. For paid branches request `estimateOnly` through the catalog. Show the command's safe effect summary in plain language. For overwrites, identify the project or video and each project-relative target and its observed revision. For paid calls, show the provider, operation, affected content, estimate and accepted ceiling in the same currency, with remaining budget when supplied. If both effects apply, show them together.

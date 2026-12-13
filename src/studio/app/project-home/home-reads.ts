@@ -1,0 +1,84 @@
+import { useEffect, useRef, useState } from "react";
+import type { Project, StudioClient, VideoStatus } from "../client.js";
+
+export function homeReads<Value>(
+  read: (key: string, signal: AbortSignal) => Promise<Value>,
+  publish: (key: string, value: Value | null) => void,
+) {
+  const scope = new AbortController();
+  const running = new Set<string>();
+  let pending = new Set<string>();
+  let failed = new Set<string>();
+
+  function drain() {
+    for (const key of pending) {
+      if (scope.signal.aborted || running.size === 2) return;
+      if (running.has(key)) continue;
+      const batch = pending;
+      batch.delete(key);
+      running.add(key);
+      void run();
+      async function run() {
+        let value: Value | null = null;
+        try {
+          value = await read(key, scope.signal);
+        } catch {
+          // A failed read leaves the card usable and can be retried.
+        }
+        running.delete(key);
+        if (!scope.signal.aborted && batch === pending) {
+          if (value === null) failed.add(key);
+          publish(key, value);
+        }
+        drain();
+      }
+    }
+  }
+
+  return {
+    refresh(keys: readonly string[]) {
+      pending = new Set(keys);
+      failed = new Set();
+      drain();
+    },
+    retry(key: string) {
+      if (!failed.delete(key)) return;
+      pending.add(key);
+      drain();
+    },
+    close() {
+      pending.clear();
+      scope.abort();
+    },
+  };
+}
+
+export function useHomeReads(client: StudioClient, project: Project, commentsRevision: number) {
+  const [status, setStatus] = useState<ReadonlyMap<string, VideoStatus | null>>();
+  const queue = useRef<ReturnType<typeof homeReads<VideoStatus>>>(null);
+
+  useEffect(() => {
+    const reads = homeReads(client.readVideoStatus.bind(client), (id, value) => {
+      setStatus((previous) => new Map(previous).set(id, value));
+    });
+    queue.current = reads;
+    return () => reads.close();
+  }, [client]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Client changes replace the queue, and comments affect the review stage.
+  useEffect(() => {
+    setStatus(undefined);
+    queue.current?.refresh(project.videos.map(({ id }) => id));
+  }, [client, project, commentsRevision]);
+
+  function retry(id: string) {
+    setStatus((previous) => {
+      const next = new Map(previous);
+      next.delete(id);
+      return next;
+    });
+    queue.current?.retry(id);
+  }
+
+  return { status, retry };
+}

@@ -1,5 +1,8 @@
 import { useState } from "react";
-import type { Project } from "../client.js";
+import type { Project, StudioClient, Video, VideoStatus } from "../client.js";
+import { videoHref } from "../shell/model.js";
+import { useHomeReads } from "./home-reads.js";
+import "./project-home.css";
 
 const explanations = {
   "unreadable-videos-directory": "Could not read the videos directory.",
@@ -11,56 +14,147 @@ const explanations = {
   "invalid-video-script": "The video script is missing or invalid.",
 } satisfies Record<Project["errors"][number]["code"], string>;
 
-export function ProjectHome({ project, chooser = false }: { project: Project; chooser?: boolean }) {
+const nextSteps = {
+  script: "Review script",
+  voice: "Ask agent about voice",
+  music: "Ask agent about music",
+  review: "Review comments",
+  render: "Render video",
+};
+const stages = { script: "Script", voice: "Voice", render: "Render" } as const;
+const stateLabels = { fresh: "ready", stale: "stale", missing: "missing" };
+
+function VideoLink({ video }: { video: Video }) {
+  return (
+    <a className="button" href={videoHref(video.id)} aria-label={`Open video ${video.title}`}>
+      Open video
+    </a>
+  );
+}
+
+function CopyPrompt({ project, primary, empty }: { project: string; primary: boolean; empty: boolean }) {
   const [copy, setCopy] = useState("");
   return (
     <>
+      <button type="button" className={primary ? "primary" : undefined} onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(
+            `Create ${empty ? "the first" : "a new"} video in this motion-design-studio project: ${project}.`,
+          );
+          setCopy("Prompt copied.");
+        } catch {
+          setCopy("Could not copy the prompt.");
+        }
+      }}>Copy prompt</button>
+      <small role="status">{copy}</small>
+    </>
+  );
+}
+
+function VideoCard({ video, status, retry }: {
+  video: Video;
+  status?: VideoStatus | null;
+  retry?: (id: string) => void;
+}) {
+  const { width, height } = video.format;
+  let a = width;
+  let b = height;
+  while (b) [a, b] = [b, a % b];
+  const seconds = Number((video.durationInFrames / video.fps).toFixed(2));
+  const ratio = width / height;
+  return (
+    <li className="panel home-card">
+      <div className="home-placeholder" aria-hidden="true">
+        <div style={{ aspectRatio: ratio, width: `min(100%, ${ratio * 6}rem)` }} />
+      </div>
+      <h3>{video.title}</h3>
+      <small>{width / a}:{height / a} · {width} × {height} · {video.fps} fps · {seconds} s</small>
+      {status ? (
+        <>
+          <ul className="home-chips" aria-label="Pipeline stages">
+            {(Object.keys(stages) as (keyof typeof stages)[]).map((stage) => (
+              <li key={stage} data-state={status[stage]}>{stages[stage]} {stateLabels[status[stage]]}</li>
+            ))}
+          </ul>
+          <p>{status.nextStep ? `Next: ${nextSteps[status.nextStep]}` : "All five reported stages are ready."}</p>
+        </>
+      ) : (
+        <p role="status">{status === null ? "Pipeline status unavailable." : "Loading pipeline status…"}</p>
+      )}
+      <div className="home-actions">
+        <VideoLink video={video} />
+        {status === null && retry && (
+          <button type="button" aria-label={`Retry pipeline status for ${video.title}`} onClick={() => retry(video.id)}>Retry</button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+export function ProjectHomeScreen({ project, client, commentsRevision }: {
+  project: Project;
+  client: StudioClient;
+  commentsRevision: number;
+}) {
+  const reads = useHomeReads(client, project, commentsRevision);
+  return <ProjectHome project={project} {...reads} />;
+}
+
+export function ProjectHome({ project, chooser = false, status, retry }: {
+  project: Project;
+  chooser?: boolean;
+  status?: ReadonlyMap<string, VideoStatus | null>;
+  retry?: (id: string) => void;
+}) {
+  const empty = project.videos.length === 0;
+  const suggestions = chooser ? [] : project.videos.flatMap((video) => {
+    const step = status?.get(video.id)?.nextStep;
+    return step ? [{ video, label: nextSteps[step] }] : [];
+  }).slice(0, 3);
+
+  return (
+    <>
       <h1>{chooser ? "Choose a video" : project.name}</h1>
-      <section className="panel" aria-labelledby="videos">
+      {suggestions.length > 0 && (
+        <section className="home-suggestions" aria-labelledby="home-next">
+          <h2 id="home-next">Suggested next steps</h2>
+          <ul className="home-grid">
+            {suggestions.map(({ video, label }) => (
+              <li key={video.id} className="panel">
+                <a href={videoHref(video.id)}>{label} · {video.title}</a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <section className={chooser ? "panel" : undefined} aria-labelledby="videos">
         <h2 id="videos" tabIndex={-1}>Videos</h2>
-        {project.videos.length ? (
+        {chooser && !empty ? (
           <ul className="video-list">
             {project.videos.map((video) => (
               <li key={video.id}>
                 <span>
                   <strong>{video.title}</strong>
-                  <small>
-                    {video.format.width} × {video.format.height} · {video.fps} fps
-                  </small>
+                  <small>{video.format.width} × {video.format.height} · {video.fps} fps</small>
                 </span>
-                <a
-                  className="button"
-                  href={`#video/${encodeURIComponent(video.id)}`}
-                  aria-label={`Open video ${video.title}`}
-                >
-                  Open video
-                </a>
+                <VideoLink video={video} />
               </li>
             ))}
           </ul>
-        ) : project.errors.length === 0 ? (
-          <div className="empty">
-            <h3>No videos yet</h3>
-            <p>Create the first video with your agent.</p>
-            <button
-              type="button"
-              className={chooser ? undefined : "primary"}
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(
-                    `Create the first video in this motion-design-studio project: ${project.name}.`,
-                  );
-                  setCopy("Prompt copied.");
-                } catch {
-                  setCopy("Could not copy the prompt.");
-                }
-              }}
-            >
-              Copy prompt
-            </button>
-            <small role="status">{copy}</small>
-          </div>
-        ) : null}
+        ) : (!empty || project.errors.length === 0) && (
+          <ul className="home-grid">
+            {project.videos.map((video) => (
+              <VideoCard key={video.id} video={video} status={status?.get(video.id)} retry={retry} />
+            ))}
+            <li className="panel home-card home-new">
+              <h3>{empty ? "No videos yet" : "New video"}</h3>
+              <p>{chooser ? "Create the first video with your agent." : "Paste the prompt into your coding agent and describe the video you want to make."}</p>
+              <div className="home-actions">
+                <CopyPrompt project={project.name} primary={empty && !chooser} empty={empty} />
+              </div>
+            </li>
+          </ul>
+        )}
         <VideoErrors errors={project.errors} />
       </section>
     </>

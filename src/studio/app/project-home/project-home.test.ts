@@ -1,9 +1,52 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { Project, VideoStatus } from "../client.js";
 import { ProjectHome } from "./index.js";
 
+const video = {
+  id: "landscape", title: "Landscape", format: { width: 1920, height: 1080 },
+  fps: 30, durationInFrames: 150, codec: "h264",
+} satisfies Project["videos"][number];
+
 describe("Project Home", () => {
+  it("shows video metadata and the next step from the reported pipeline status", () => {
+    const status = new Map<string, VideoStatus | null>([
+      ["landscape", { videoSlug: "landscape", script: "fresh", voice: "stale", music: "fresh",
+        review: "fresh", render: "missing", nextStep: "voice" }],
+      ["portrait", null],
+    ]);
+    const html = renderToStaticMarkup(createElement(ProjectHome, {
+      project: { name: "Kitchen demo", videos: [video, { ...video, id: "portrait", title: "Portrait" }], errors: [] },
+      status,
+    }));
+    expect(html).toContain("16:9 · 1920 × 1080 · 30 fps · 5 s");
+    expect(html).toContain("Script ready");
+    expect(html).toContain("Voice stale");
+    expect(html).toContain("Render missing");
+    expect(html).toContain("Suggested next steps");
+    expect(html).toContain("Ask agent about voice");
+    expect(html).toContain("Pipeline status unavailable");
+    expect(html).toContain('aria-label="Open video Portrait"');
+  });
+
+  it("shows the first three actionable suggestions in project order", () => {
+    const videos = ["ready", "script", "music", "review", "render"].map((id) => ({ ...video, id, title: id }));
+    const status = new Map<string, VideoStatus | null>();
+    for (const nextStep of [null, "script", "music", "review", "render"] as const) {
+      const videoSlug = nextStep ?? "ready";
+      status.set(videoSlug, { videoSlug, script: "fresh", voice: "fresh", music: "fresh",
+        review: "fresh", render: "fresh", nextStep });
+    }
+    const html = renderToStaticMarkup(createElement(ProjectHome, {
+      project: { name: "Kitchen demo", videos, errors: [] }, status,
+    }));
+    const suggestions = html.slice(html.indexOf("Suggested next steps"), html.indexOf("</section>"));
+    expect(suggestions).toMatch(/Review script · script.*Ask agent about music · music.*Review comments · review/);
+    expect(suggestions).not.toContain("Render video");
+    expect(html).toContain("All five reported stages are ready.");
+  });
+
   it("keeps a valid video available beside a file-specific error", () => {
     const html = renderToStaticMarkup(
       createElement(ProjectHome, {
