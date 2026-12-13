@@ -1,9 +1,10 @@
 import { constants, lstat, open, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { buffer } from "node:stream/consumers";
+import { musicLibraryPath } from "../../music/index.js";
 import type { VideoFile, VideoFiles } from "../application/ports/video-files.js";
 
-const maxVideoFileBytes = 1024 * 1024;
+const maxDocumentBytes = 1024 * 1024;
 
 export class NodeVideoFiles implements VideoFiles {
   async list(projectDirectory: string): Promise<readonly VideoFile[] | null> {
@@ -15,10 +16,40 @@ export class NodeVideoFiles implements VideoFiles {
     for (const slug of slugs) {
       videos.push({
         slug,
-        contents: await readVideoFile(join(directory, slug)),
+        contents: await readDocument(join(directory, slug, "video.json")),
       });
     }
     return videos;
+  }
+
+  async readMusicLibrary(projectDirectory: string): Promise<string | null> {
+    if (!(await hasLocalParents(projectDirectory, musicLibraryPath))) return null;
+    return readDocument(join(projectDirectory, musicLibraryPath));
+  }
+
+  async hasMusicFile(projectDirectory: string, file: string): Promise<boolean> {
+    try {
+      return (
+        (await hasLocalParents(projectDirectory, file)) &&
+        (await lstat(join(projectDirectory, file))).isFile()
+      );
+    } catch {
+      return false;
+    }
+  }
+}
+
+async function hasLocalParents(projectDirectory: string, path: string): Promise<boolean> {
+  const segments = path.split("/").slice(0, -1);
+  let directory = projectDirectory;
+  try {
+    for (const segment of segments) {
+      directory = join(directory, segment);
+      if (!(await lstat(directory)).isDirectory()) return false;
+    }
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -35,10 +66,9 @@ async function videoDirectories(directory: string): Promise<string[] | null> {
   }
 }
 
-async function readVideoFile(directory: string): Promise<string | null> {
+async function readDocument(path: string): Promise<string | null> {
   try {
-    if (!(await lstat(directory)).isDirectory()) return null;
-    const path = join(directory, "video.json");
+    if (!(await lstat(dirname(path))).isDirectory()) return null;
     if (!(await lstat(path)).isFile()) return null;
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
@@ -46,11 +76,11 @@ async function readVideoFile(directory: string): Promise<string | null> {
       const contents = await buffer(
         file.createReadStream({
           start: 0,
-          end: maxVideoFileBytes,
+          end: maxDocumentBytes,
           autoClose: false,
         }),
       );
-      if (contents.length > maxVideoFileBytes) return null;
+      if (contents.length > maxDocumentBytes) return null;
       return new TextDecoder("utf-8", { fatal: true }).decode(contents);
     } finally {
       await file.close();

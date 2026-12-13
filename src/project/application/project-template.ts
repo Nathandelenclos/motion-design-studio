@@ -1,5 +1,6 @@
 import { z } from "zod";
 import studioPackage from "../../../package.json" with { type: "json" };
+import { musicLibraryPath, musicLibrarySchema } from "../../music/index.js";
 import { scriptSchema } from "../../script/index.js";
 import { themeSoundsSchema, themeTokensSchema } from "../../theme/index.js";
 import { type ProjectManifest, projectFormatVersion } from "../domain/project-manifest.js";
@@ -43,9 +44,20 @@ export function projectTemplate(
     ],
     files: {
       "motion.json": json(projectSchema.parse({ $schema: "./.schemas/motion.json", ...manifest })),
+      [musicLibraryPath]: json(
+        musicLibrarySchema.parse({
+          $schema: "../../.schemas/music-library.json",
+          tracks: {},
+        }),
+      ),
       "theme/tokens.json": json(
         themeTokensSchema.parse({
           $schema: "../.schemas/theme.json",
+          $extensions: {
+            "motion-design-studio": {
+              musicDucking: { $type: "number", $value: 0.65 },
+            },
+          },
           color: {
             $type: "color",
             background: {
@@ -119,6 +131,7 @@ export function projectTemplate(
           ],
         }),
       ),
+      ".schemas/music-library.json": json(z.toJSONSchema(musicLibrarySchema)),
       ".schemas/motion.json": json(z.toJSONSchema(projectSchema)),
       ".schemas/theme.json": json(z.toJSONSchema(themeTokensSchema)),
       ".schemas/theme-sounds.json": json(z.toJSONSchema(themeSoundsSchema)),

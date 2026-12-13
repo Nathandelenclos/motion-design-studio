@@ -99,7 +99,11 @@ describe("init command", () => {
   it("creates an empty music library", async () => {
     expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
 
-    expect(await readdir(join(project, "library", "music"))).toEqual([]);
+    expect(await readdir(join(project, "library", "music"))).toEqual(["library.json"]);
+    expect(JSON.parse(await read("library/music/library.json"))).toEqual({
+      $schema: "../../.schemas/music-library.json",
+      tracks: {},
+    });
   });
 
   it("bundles both example scenes offline", async () => {

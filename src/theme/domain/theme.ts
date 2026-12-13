@@ -32,7 +32,10 @@ export type ThemeTokens = Readonly<{
   $schema?: string;
   $description?: string;
   $extensions?: Readonly<{
-    "motion-design-studio"?: Readonly<{ fonts?: readonly ThemeFont[] }>;
+    "motion-design-studio"?: Readonly<{
+      fonts?: readonly ThemeFont[];
+      musicDucking?: Token<"number", number>;
+    }>;
   }>;
   color: Group<Color> & Readonly<{ $type: "color"; background: Color; text: Color }>;
   type: Group<FontFamily> & Readonly<{ body: FontFamily }>;

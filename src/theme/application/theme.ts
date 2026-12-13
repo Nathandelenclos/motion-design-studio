@@ -52,7 +52,12 @@ export const themeTokensSchema = z.strictObject({
   ...description,
   $extensions: z
     .looseObject({
-      "motion-design-studio": z.strictObject({ fonts: z.array(font).optional() }).optional(),
+      "motion-design-studio": z
+        .strictObject({
+          fonts: z.array(font).optional(),
+          musicDucking: z.strictObject({ $type: z.literal("number"), $value: channel }).optional(),
+        })
+        .optional(),
     })
     .optional(),
   color: z

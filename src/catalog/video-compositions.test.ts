@@ -1,9 +1,16 @@
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createElement, isValidElement } from "react";
+import { fileURLToPath } from "node:url";
+import { type ComponentProps, createElement, isValidElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { type AnyZodObject, Composition, type CompositionProps, registerRoot } from "remotion";
+import {
+  type AnyZodObject,
+  Composition,
+  type CompositionProps,
+  registerRoot,
+  useCurrentFrame,
+} from "remotion";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   registerVideoCompositions,
@@ -15,7 +22,41 @@ import { prepareVideoCompositions } from "./compose.js";
 vi.mock("remotion", async (importOriginal) => ({
   ...(await importOriginal<typeof import("remotion")>()),
   registerRoot: vi.fn(),
+  Sequence: ({ from, durationInFrames, children }: import("remotion").SequenceProps) =>
+    createElement("div", { "data-from": from, "data-duration": durationInFrames }, children),
+  Html5Audio: ({ src, volume }: ComponentProps<typeof import("remotion").Html5Audio>) =>
+    createElement("audio", { src, "data-volume": volume }),
+  staticFile: (path: string) => `/bundled/${path}`,
+  useCurrentFrame: vi.fn(() => 0),
 }));
+
+const tokens = {
+  color: {
+    $type: "color",
+    background: {
+      $value: {
+        colorSpace: "srgb",
+        components: [0, 0, 0],
+        hex: "#000000",
+      },
+    },
+    text: {
+      $value: {
+        colorSpace: "srgb",
+        components: [1, 1, 1],
+        hex: "#ffffff",
+      },
+    },
+  },
+  type: { body: { $type: "fontFamily", $value: ["sans-serif"] } },
+  space: {
+    inset: { $type: "dimension", $value: { value: 64, unit: "px" } },
+  },
+  motion: {
+    entrance: { $type: "duration", $value: { value: 667, unit: "ms" } },
+    linear: { $type: "cubicBezier", $value: [0, 0, 1, 1] },
+  },
+};
 
 function Scene({ video }: VideoCompositionProps) {
   const { tokens, sounds } = useTheme();
@@ -76,33 +117,7 @@ describe("video compositions", () => {
       projectDirectory: project,
     });
     registerVideoCompositions(videos, Scene, {
-      tokens: {
-        color: {
-          $type: "color",
-          background: {
-            $value: {
-              colorSpace: "srgb",
-              components: [0, 0, 0],
-              hex: "#000000",
-            },
-          },
-          text: {
-            $value: {
-              colorSpace: "srgb",
-              components: [1, 1, 1],
-              hex: "#ffffff",
-            },
-          },
-        },
-        type: { body: { $type: "fontFamily", $value: ["sans-serif"] } },
-        space: {
-          inset: { $type: "dimension", $value: { value: 64, unit: "px" } },
-        },
-        motion: {
-          entrance: { $type: "duration", $value: { value: 667, unit: "ms" } },
-          linear: { $type: "cubicBezier", $value: [0, 0, 1, 1] },
-        },
-      },
+      tokens,
       sounds: { sounds: { pop: { file: "library/sfx/pop.wav" } } },
     });
 
@@ -153,6 +168,169 @@ describe("video compositions", () => {
         defaultCodec: "h264",
         props: { video: videos[1], caption: "A custom caption" },
       },
+    ]);
+  });
+
+  const musicLibrary = fileURLToPath(new URL("../music/test-fixtures/library", import.meta.url));
+  const musicBed = {
+    trackId: "test-tone",
+    startSeconds: 0.5,
+    endSeconds: 4,
+    fadeInSeconds: 0.2,
+    fadeOutSeconds: 0.3,
+    volume: 0.8,
+  };
+
+  function videoWithMusic(trackId = musicBed.trackId) {
+    return JSON.stringify({
+      ...JSON.parse(video(1920, 1080, 30)),
+      musicBeds: [{ ...musicBed, trackId }],
+    });
+  }
+
+  it("prepares a library track on the timeline and clips it to the video end", async () => {
+    await cp(musicLibrary, join(project, "library"), { recursive: true });
+    await writeVideo("landscape", videoWithMusic());
+
+    const { videos, errors } = await prepareVideoCompositions({
+      projectDirectory: project,
+    });
+
+    expect(errors).toEqual([]);
+    expect(videos[0]).toMatchObject({
+      musicBeds: [
+        {
+          file: "library/music/test-tone.wav",
+          startFrame: 15,
+          endFrame: 90,
+          fadeInFrames: 6,
+          fadeOutFrames: 9,
+          volume: 0.8,
+        },
+      ],
+    });
+  });
+
+  it("plays the bed in the composition and ducks it under its declared narration", async () => {
+    await cp(musicLibrary, join(project, "library"), { recursive: true });
+    await writeVideo("landscape", videoWithMusic());
+    const { videos } = await prepareVideoCompositions({
+      projectDirectory: project,
+    });
+    const withNarration = {
+      ...videos[0],
+      narration: [{ startFrame: 28, durationInFrames: 5 }],
+    };
+
+    registerVideoCompositions([withNarration], () => null, {
+      tokens: {
+        ...tokens,
+        $extensions: {
+          "motion-design-studio": {
+            musicDucking: { $type: "number", $value: 0.75 },
+          },
+        },
+      },
+    });
+
+    const [[root]] = vi.mocked(registerRoot).mock.calls;
+    const elements = root({});
+    const composition = Array.isArray(elements) ? elements[0] : null;
+    if (
+      !isValidElement<CompositionProps<AnyZodObject, VideoCompositionProps>>(composition) ||
+      !("component" in composition.props)
+    )
+      throw new Error("Expected a Remotion composition");
+    const { component, defaultProps } = composition.props;
+    const scene = createElement(component, defaultProps);
+
+    vi.mocked(useCurrentFrame).mockReturnValue(13);
+    const duringNarration = renderToStaticMarkup(scene);
+    expect(duringNarration).toContain('data-from="15" data-duration="75"');
+    expect(duringNarration).toContain(
+      'src="/bundled/library/music/test-tone.wav" data-volume="0.2"',
+    );
+
+    vi.mocked(useCurrentFrame).mockReturnValue(18);
+    expect(renderToStaticMarkup(scene)).toContain('data-volume="0.8"');
+  });
+
+  it("reports an unknown music track without discarding other videos", async () => {
+    await cp(musicLibrary, join(project, "library"), { recursive: true });
+    await writeVideo("landscape", videoWithMusic("unknown"));
+    await writeVideo("portrait", video(1080, 1920, 30));
+
+    const { videos, errors } = await prepareVideoCompositions({
+      projectDirectory: project,
+    });
+
+    expect(videos.map(({ id }) => id)).toEqual(["portrait"]);
+    expect(errors).toMatchObject([
+      {
+        code: "invalid-video-file",
+        path: "videos/landscape/video.json",
+        fields: [{ path: "musicBeds.0.trackId" }],
+      },
+    ]);
+  });
+
+  it("reports a missing audio file for a declared track", async () => {
+    await cp(musicLibrary, join(project, "library"), { recursive: true });
+    await rm(join(project, "library/music/test-tone.wav"));
+    await writeVideo("landscape", videoWithMusic());
+
+    const { videos, errors } = await prepareVideoCompositions({
+      projectDirectory: project,
+    });
+
+    expect(videos).toEqual([]);
+    expect(errors).toMatchObject([
+      {
+        code: "invalid-music-library",
+        path: "library/music/library.json",
+        fields: [{ path: "tracks.test-tone.file" }],
+      },
+    ]);
+  });
+
+  it.each([
+    ["file", "library/music/../outside.wav"],
+    ["source", ""],
+    ["license", ""],
+  ])("rejects a track with an invalid %s", async (field, invalidValue) => {
+    await cp(musicLibrary, join(project, "library"), { recursive: true });
+    const libraryPath = join(project, "library/music/library.json");
+    const library = JSON.parse(await readFile(libraryPath, "utf8"));
+    library.tracks["test-tone"][field] = invalidValue;
+    await writeFile(libraryPath, JSON.stringify(library));
+    await writeVideo("landscape", videoWithMusic());
+
+    const { videos, errors } = await prepareVideoCompositions({
+      projectDirectory: project,
+    });
+
+    expect(videos).toEqual([]);
+    expect(errors).toMatchObject([
+      {
+        code: "invalid-music-library",
+        path: "library/music/library.json",
+        fields: [{ path: `tracks.test-tone.${field}` }],
+      },
+    ]);
+  });
+
+  it("rejects an audio symlink in the library", async () => {
+    await cp(musicLibrary, join(project, "library"), { recursive: true });
+    const audio = join(project, "library/music/test-tone.wav");
+    await rm(audio);
+    await symlink(join(musicLibrary, "music/test-tone.wav"), audio);
+    await writeVideo("landscape", videoWithMusic());
+
+    const { videos, errors } = await prepareVideoCompositions({ projectDirectory: project });
+
+    expect(videos).toEqual([]);
+    expect(errors).toMatchObject([
+      { code: "invalid-music-library", fields: [{ path: "tracks.test-tone.file" }] },
     ]);
   });
 

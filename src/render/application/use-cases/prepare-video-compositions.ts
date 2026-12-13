@@ -1,3 +1,5 @@
+import type { MusicBed, NarrationInterval } from "../../../mix/index.js";
+import { musicLibraryPath, musicLibrarySchema } from "../../../music/index.js";
 import { videoFileSchema } from "../../../project/index.js";
 import {
   type CheckScriptUseCase,
@@ -14,6 +16,8 @@ export type VideoComposition = Readonly<{
   fps: number;
   codec: "h264";
   durationInFrames: number;
+  musicBeds?: readonly MusicBed[];
+  narration?: readonly NarrationInterval[];
 }>;
 
 type VideoCompositionError = Readonly<
@@ -27,7 +31,7 @@ type VideoCompositionError = Readonly<
       path: string;
     }
   | {
-      code: "invalid-video-file";
+      code: "invalid-video-file" | "invalid-music-library";
       path: string;
       fields: readonly Readonly<{ path: string; message: string }>[];
     }
@@ -58,6 +62,7 @@ export class PrepareVideoCompositionsUseCase {
 
     const videos: VideoComposition[] = [];
     const errors: VideoCompositionError[] = [];
+    let library: Awaited<ReturnType<typeof loadMusicLibrary>> | undefined;
     for (const { slug, contents } of files) {
       const path = `videos/${slug}/video.json`;
       if (!/^[a-zA-Z0-9\u4e00-\u9fff-]+$/.test(slug)) {
@@ -90,7 +95,7 @@ export class PrepareVideoCompositionsUseCase {
         continue;
       }
 
-      const { title, format, fps, render } = parsed.data;
+      const { title, format, fps, render, musicBeds = [] } = parsed.data;
       const scriptPath = `videos/${slug}/script.json`;
       let script: Script;
       try {
@@ -108,10 +113,74 @@ export class PrepareVideoCompositionsUseCase {
         (total, scene) => total + sceneDurationSeconds(scene),
         0,
       );
-      const durationInFrames = Math.max(1, Math.ceil(Number((durationInSeconds * fps).toFixed(6))));
+      const frameAt = (seconds: number) => Math.ceil(Number((seconds * fps).toFixed(6)));
+      const durationInFrames = Math.max(1, frameAt(durationInSeconds));
       if (!Number.isSafeInteger(durationInFrames)) {
         errors.push({ code: "invalid-video-script", path: scriptPath });
         continue;
+      }
+
+      const beds: MusicBed[] = [];
+      if (musicBeds.length > 0) {
+        if (!library) {
+          library = await loadMusicLibrary(this.videoFiles, projectDirectory);
+          if (!library.success) {
+            errors.push({
+              code: "invalid-music-library",
+              path: musicLibraryPath,
+              fields: library.error.issues.map((issue) => ({
+                path: issue.path.map(String).join("."),
+                message: issue.message,
+              })),
+            });
+          }
+        }
+        if (!library.success) continue;
+
+        const { tracks } = library.data;
+        const previousErrors = errors.length;
+        for (const [index, bed] of musicBeds.entries()) {
+          if (!Object.hasOwn(tracks, bed.trackId)) {
+            errors.push({
+              code: "invalid-video-file",
+              path,
+              fields: [
+                {
+                  path: `musicBeds.${index}.trackId`,
+                  message: "Unknown music track.",
+                },
+              ],
+            });
+            continue;
+          }
+          const { file } = tracks[bed.trackId];
+          if (!(await this.videoFiles.hasMusicFile(projectDirectory, file))) {
+            errors.push({
+              code: "invalid-music-library",
+              path: musicLibraryPath,
+              fields: [
+                {
+                  path: `tracks.${bed.trackId}.file`,
+                  message: "Music file is missing or is not a regular file.",
+                },
+              ],
+            });
+            continue;
+          }
+          const startFrame = frameAt(bed.startSeconds);
+          const endFrame = Math.min(durationInFrames, frameAt(bed.endSeconds));
+          if (startFrame >= endFrame) continue;
+
+          beds.push({
+            file,
+            startFrame,
+            endFrame,
+            fadeInFrames: bed.fadeInSeconds * fps,
+            fadeOutFrames: bed.fadeOutSeconds * fps,
+            volume: bed.volume,
+          });
+        }
+        if (errors.length !== previousErrors) continue;
       }
 
       videos.push({
@@ -121,8 +190,22 @@ export class PrepareVideoCompositionsUseCase {
         fps,
         codec: render.codec,
         durationInFrames,
+        ...(beds.length > 0 && { musicBeds: beds }),
       });
     }
     return { videos, errors };
   }
+}
+
+async function loadMusicLibrary(files: VideoFiles, directory: string) {
+  const contents = await files.readMusicLibrary(directory);
+  let data: unknown;
+  if (contents !== null) {
+    try {
+      data = JSON.parse(contents);
+    } catch {
+      // Invalid JSON receives the same project-file diagnostic as an unreadable library.
+    }
+  }
+  return musicLibrarySchema.safeParse(data);
 }

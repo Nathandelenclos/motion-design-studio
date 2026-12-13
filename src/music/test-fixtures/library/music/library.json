@@ -1,0 +1,10 @@
+{
+  "tracks": {
+    "test-tone": {
+      "file": "library/music/test-tone.wav",
+      "source": "Sine tone generated for the motion-design-studio test suite",
+      "license": "Apache-2.0",
+      "attribution": "motion-design-studio contributors"
+    }
+  }
+}
