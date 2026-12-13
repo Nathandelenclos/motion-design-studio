@@ -43,29 +43,70 @@ function renderQueue(queued = 2, recent = 2, launchId = "launch-1") {
 describe("render job queue", () => {
   afterEach(() => { vi.useRealTimers(); });
 
-  it("observes only visible changes and stops notifying after unsubscribe", async () => {
+  it("observes repeated progress only when it changes the queue", async () => {
     const { queue, workers } = renderQueue();
     const read = new ReadRenderQueueUseCase(queue);
-    const cancel = new CancelRenderJobUseCase(queue);
     const observed = vi.fn(() => read.execute());
     const unsubscribe = queue.subscribe(observed);
 
     expect(read.execute()).toEqual({ available: true, revision: 0, queued: [], rendering: null, recent: [] });
+    expect(queue.enqueue(expected(intro))).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(workers).toHaveLength(1));
+    const progress = { phase: "rendering", percentage: 40 } as const;
+    workers[0].reportProgress(progress);
+    workers[0].reportProgress(progress);
+    expect(observed.mock.results.map(({ value }) => value.revision)).toEqual([1, 2]);
+    unsubscribe();
+    workers[0].finishPublication();
+    await vi.waitFor(() => expect(read.execute().rendering).toBeNull());
+  });
+
+  it("refuses cancellation of a job from another launch", () => {
+    const { queue } = renderQueue();
+    const cancel = new CancelRenderJobUseCase(queue);
+    const observed = vi.fn();
+    queue.subscribe(observed);
+
     expect(cancel.execute({ id: "another-launch:1" })).toBe("unknown-job");
+    expect(observed).not.toHaveBeenCalled();
+  });
+
+  it("observes a cancellation request once before the worker stops", async () => {
+    const { queue, workers } = renderQueue();
+    const read = new ReadRenderQueueUseCase(queue);
+    const cancel = new CancelRenderJobUseCase(queue);
+    const observed = vi.fn(() => read.execute());
+    queue.subscribe(observed);
     const job = queue.enqueue(expected(intro));
     if (!job.ok) throw new Error("Expected admission.");
     await vi.waitFor(() => expect(workers).toHaveLength(1));
-    const worker = workers[0];
     const progress = { phase: "rendering", percentage: 40 } as const;
-    worker.reportProgress(progress);
-    worker.reportProgress(progress);
-    expect(observed.mock.results.map(({ value }) => value.revision)).toEqual([1, 2]);
+    workers[0].reportProgress(progress);
 
     expect(cancel.execute({ id: job.id })).toBe("cancel-requested");
     expect(cancel.execute({ id: job.id })).toBe("unchanged");
     expect(observed.mock.results.at(-1)?.value).toMatchObject({
       revision: 3, rendering: { state: "cancel-requested", progress },
     });
+    workers[0].cleanup.reject(workers[0].signal.reason);
+    await vi.waitFor(() => expect(read.execute()).toMatchObject({
+      revision: 4, rendering: null, recent: [{ id: job.id, state: "canceled" }],
+    }));
+  });
+
+  it("stops notifying an unsubscribed observer before a render finishes", async () => {
+    const { queue, workers } = renderQueue();
+    const read = new ReadRenderQueueUseCase(queue);
+    const cancel = new CancelRenderJobUseCase(queue);
+    const observed = vi.fn(() => read.execute());
+    const unsubscribe = queue.subscribe(observed);
+    const job = queue.enqueue(expected(intro));
+    if (!job.ok) throw new Error("Expected admission.");
+    await vi.waitFor(() => expect(workers).toHaveLength(1));
+    const worker = workers[0];
+    worker.reportProgress({ phase: "rendering", percentage: 40 });
+    cancel.execute({ id: job.id });
+
     unsubscribe();
     worker.cleanup.reject(worker.signal.reason);
     await vi.waitFor(() => expect(read.execute()).toMatchObject({
