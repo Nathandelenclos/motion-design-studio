@@ -1,9 +1,9 @@
-import type { BakedPhysicsAsset } from "../../../staging/index.js";
+import type { BakedPhysicsAsset, BakeVideoTiming } from "../../../staging/index.js";
 import type { VideoComposition } from "../use-cases/prepare-video-compositions.js";
 
 export type StagePhysicsAssets = (
   projectDirectory: string,
-  video: string,
+  video: BakeVideoTiming,
   destination: string,
 ) => Promise<readonly BakedPhysicsAsset[]>;
 

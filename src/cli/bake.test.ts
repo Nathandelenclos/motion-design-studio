@@ -40,7 +40,7 @@ beforeEach(async () => {
 afterEach(async () => rm(projectRoot, { recursive: true, force: true }));
 
 describe("bake command", () => {
-  it("bakes the same bytes across runs and fingerprints changes to declared dependencies", async () => {
+  it("bakes the same bytes across runs", async () => {
     expect(await run()).toBe(0);
     const path = join(physics, "main.mdsb");
     const first = await readFile(path);
@@ -49,14 +49,26 @@ describe("bake command", () => {
     expect(bakeKey).not.toBe(fingerprint);
     expect(await run("--expected-revision", revision)).toBe(0);
     expect(await readFile(path)).toEqual(first);
+  });
+
+  it("bakes with the current bytes of a declared dependency", async () => {
+    expect(await run()).toBe(0);
+    const path = join(physics, "main.mdsb");
+    const first = await readFile(path);
+    const { fingerprint, revision } = JSON.parse(output.log.mock.lastCall?.[0]);
     await writeFile(join(physics, "size.mjs"), "export const size = 0.5;");
     const changed = await commands.bake.prepare({ videoSlug: "demo" }, { projectRoot });
     expect(changed.fingerprint).not.toBe(fingerprint);
     expect(await run("--expected-revision", revision)).toBe(0);
     const next = await readFile(path);
     expect(next.subarray(80)).not.toEqual(first.subarray(80));
-    const restingHeight = next.readFloatLE(80 + 120 * 56 + 28 + 4);
-    expect(restingHeight).toBeCloseTo(0, 2);
+  });
+
+  it("bakes a sphere coming to rest on a fixed collider", async () => {
+    expect(await run()).toBe(0);
+    const bytes = await readFile(join(physics, "main.mdsb"));
+    const restingHeight = bytes.readFloatLE(80 + 120 * 56 + 28 + 4);
+    expect(restingHeight).toBeCloseTo(-0.25, 2);
   });
 
   it("prepares without executing the source and refuses an unapproved overwrite", async () => {

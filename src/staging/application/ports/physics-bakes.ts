@@ -1,4 +1,5 @@
 export type BakeTarget = Readonly<{ projectRoot: string; videoSlug: string; simulation: string }>;
+export type BakeVideoTiming = Readonly<{ id: string; fps: number; durationInFrames: number }>;
 
 export type SimulationSource = Readonly<{
   entry: string;

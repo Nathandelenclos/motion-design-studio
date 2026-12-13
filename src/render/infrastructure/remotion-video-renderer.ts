@@ -119,7 +119,7 @@ export class RemotionVideoRenderer implements VideoRenderer {
 		}
 
 		const entryPoint = join(work, "entry.jsx");
-		const physicsBakes = await this.stagePhysics(root, video.id, publicDir);
+		const physicsBakes = await this.stagePhysics(root, video, publicDir);
 		await writeFile(entryPoint, await createRemotionEntry(root, video, physicsBakes));
 		const { bundle } = await import("@remotion/bundler");
 		reportProgress?.("bundle", 0);

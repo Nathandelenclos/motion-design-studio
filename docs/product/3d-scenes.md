@@ -53,7 +53,8 @@ export default ({ inputs, random }) => ({
 Use the seeded `random` callback, arithmetic, integer operations and `Math.sqrt` for portable bakes.
 Keep all relative `.mjs` imports in the physics directory and list them in `dependencies`.
 The CLI executes a snapshot of the declared modules in Node. Pass data through `inputs` and use
-an FPS and frame count that match the scene that will replay the bake.
+the video's FPS and total frame count. Top-level `.json` files in `physics/` are reserved for
+simulation manifests. The CLI normalizes CRLF to LF in declared modules before hashing and baking.
 
 Run `motion-design-studio bake <video-slug> --json` from the project root and commit the resulting
 `physics/main.mdsb`. Use `--simulation <slug>` for another manifest and bake. The CLI asks for
@@ -61,7 +62,15 @@ confirmation before replacing an existing bake in an interactive terminal. For a
 replacement, supply `--expected-revision` with the current bake file's SHA-256.
 
 Studio and render validate the bakes declared by the video's manifests and copy the validated
-bytes into each bundle. A missing, invalid or stale bake prevents the scene from loading.
+bytes into each bundle. Physics errors use exit code `1` in the CLI and HTTP status `422` in Studio.
+
+| Code | Meaning |
+| --- | --- |
+| `missing-bake` | The declared simulation has no bake. |
+| `invalid-bake` | The physics manifest, source or bake format is invalid. |
+| `oversized-bake` | The bake exceeds 16 MiB. |
+| `stale-bake` | The fingerprint or video timing changed. Check the manifest and run `bake` again. |
+
 In a Remotion scene, call `usePhysicsBake("main")` and pass the result to
 `useBakedTransform(bake, bodyIndex)`. It reads the position and quaternion at the current integer
 frame within the scene. Frame zero contains the initial transforms, and body indices follow the

@@ -4,6 +4,11 @@ import type { BakeTarget, PhysicsBakes, PhysicsSimulator } from "../ports/physic
 export { PhysicsBakeError };
 
 export type ConfirmBake = (path: string, revision: string) => Promise<boolean>;
+type BakePhysicsCommand = BakeTarget &
+  Readonly<{
+    expectedRevision?: string;
+    confirm?: ConfirmBake;
+  }>;
 
 export class BakePhysicsUseCase {
   constructor(
@@ -16,7 +21,7 @@ export class BakePhysicsUseCase {
     return { path, revision, fingerprint: source.fingerprint };
   }
 
-  async execute(target: BakeTarget, expectedRevision?: string, confirm?: ConfirmBake) {
+  async execute({ expectedRevision, confirm, ...target }: BakePhysicsCommand) {
     const prepared = await this.bakes.prepare(target);
     if (expectedRevision !== undefined && expectedRevision !== prepared.revision) {
       throw new PhysicsBakeError(

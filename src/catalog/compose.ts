@@ -26,6 +26,7 @@ import { NodeDependencyInstaller } from "../project/infrastructure/node-dependen
 import { NodeProjectDirectory } from "../project/infrastructure/node-project-directory.js";
 import {
   PrepareVideoCompositionsUseCase,
+  type PreviewVideo,
   renderCommand,
   RenderError,
   RenderVideoUseCase,
@@ -182,6 +183,7 @@ export {
   readPaidCall,
   SpendingError,
 } from "../spending/index.js";
+export type { PreviewVideo } from "../render/index.js";
 
 function bindStudioReview<T, Schema extends import("zod").ZodType>(command: {
   run(input: unknown, scope: { projectRoot: string } & StudioApproval): Promise<T>;
@@ -212,7 +214,7 @@ export type StudioApproval = {
 export function composeStudio(
   projectDirectory: string,
   configuration: string,
-  prepareBundle: (video: string, sceneIds: readonly string[]) => Promise<string>,
+  prepareBundle: (video: PreviewVideo) => Promise<string>,
 ) {
   const files = new NodeStudioProjectFiles(projectDirectory);
   const appearance = new FileAppearanceSettings(configuration);

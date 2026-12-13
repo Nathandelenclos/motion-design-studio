@@ -1,5 +1,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
+import type { PreviewVideo } from "../../catalog/compose.js";
 
 type PublishedBundle = { id: string; directory: string };
 
@@ -14,11 +15,7 @@ export class PreviewBundles {
   constructor(
     private readonly work: string,
     private readonly base: string,
-    private readonly build: (
-      video: string,
-      scenes: readonly string[],
-      directory: string,
-    ) => Promise<void>,
+    private readonly build: (video: PreviewVideo, directory: string) => Promise<void>,
   ) {}
 
   invalidate() {
@@ -29,21 +26,28 @@ export class PreviewBundles {
     return this.published.get(id)?.directory;
   }
 
-  async prepare(video: string, scenes: readonly string[]): Promise<string> {
-    const key = JSON.stringify([video, this.revision, scenes]);
-    const current = this.current.get(video);
+  async prepare(video: PreviewVideo): Promise<string> {
+    const { id, fps, durationInFrames, scenes } = video;
+    const key = JSON.stringify([
+      id,
+      this.revision,
+      fps,
+      durationInFrames,
+      scenes.map((scene) => scene.id),
+    ]);
+    const current = this.current.get(id);
     if (current?.key === key) return this.url(current.result.id);
     const pending = this.pending.get(key);
     if (pending) return pending;
-    const previous = this.latest.get(video);
-    const compile = this.compile(video, scenes, key, previous);
-    this.latest.set(video, compile);
+    const previous = this.latest.get(id);
+    const compile = this.compile(video, key, previous);
+    this.latest.set(id, compile);
     this.pending.set(key, compile);
     try {
       return await compile;
     } finally {
       this.pending.delete(key);
-      if (this.latest.get(video) === compile) this.latest.delete(video);
+      if (this.latest.get(id) === compile) this.latest.delete(id);
     }
   }
 
@@ -55,26 +59,21 @@ export class PreviewBundles {
     return `${this.base}/bundle/${id}/`;
   }
 
-  private async compile(
-    video: string,
-    scenes: readonly string[],
-    key: string,
-    previous: Promise<string> | undefined,
-  ) {
+  private async compile(video: PreviewVideo, key: string, previous: Promise<string> | undefined) {
     if (previous) await previous.catch(() => undefined);
     const root = await mkdtemp(join(this.work, "preview-"));
     const result = { id: basename(root), directory: join(root, "public") };
     try {
-      await this.build(video, scenes, root);
+      await this.build(video, root);
     } catch (error) {
       await rm(root, { recursive: true, force: true });
       throw error;
     }
-    const current = this.current.get(video);
-    this.current.set(video, { key, result });
+    const current = this.current.get(video.id);
+    this.current.set(video.id, { key, result });
     this.published.set(result.id, result);
-    const retired = this.retired.get(video);
-    if (current) this.retired.set(video, current.result);
+    const retired = this.retired.get(video.id);
+    if (current) this.retired.set(video.id, current.result);
     if (retired) {
       this.published.delete(retired.id);
       await rm(join(this.work, retired.id), {

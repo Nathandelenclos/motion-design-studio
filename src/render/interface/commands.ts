@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CommandError, studioCommand } from "../../catalog/command.js";
 import { RenderError, type ReportRenderProgress } from "../application/ports/video-renderer.js";
+import type { PreviewVideo } from "../application/ports/preview-bundler.js";
 import {
   compositionIdPattern,
   type PrepareVideoCompositionsUseCase,
@@ -97,7 +98,7 @@ export function studioVideoCommands({
   prepare(): ReturnType<PrepareVideoCompositionsUseCase["execute"]>;
   readManifest(): Promise<unknown>;
   readThemeFiles(): Promise<{ tokens: unknown; sounds: unknown }>;
-  prepareBundle(video: string, sceneIds: readonly string[]): Promise<string>;
+  prepareBundle(video: PreviewVideo): Promise<string>;
 }) {
   return {
     "studio-project": studioCommand(
@@ -139,10 +140,7 @@ export function studioVideoCommands({
         const theme = await readThemeFiles();
         let url: string;
         try {
-          url = await prepareBundle(
-            id,
-            selected.scenes.map((scene) => scene.id),
-          );
+          url = await prepareBundle(selected);
         } catch (error) {
           if (error instanceof RenderError) throw new CommandError(error.code, error.message);
           throw error;

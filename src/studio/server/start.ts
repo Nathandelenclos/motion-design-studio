@@ -75,8 +75,8 @@ export async function startStudio(
     bundles = new PreviewBundles(
       work,
       `${preview.origin}/${capability}`,
-      async (video, scenes, directory) => {
-        await bundler.build(video, scenes, directory);
+      async (video, directory) => {
+        await bundler.build(video, directory);
         await copyFile(beside("./preview.css"), join(directory, "public", "preview.css"));
       },
     );

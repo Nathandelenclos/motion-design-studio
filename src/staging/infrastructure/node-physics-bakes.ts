@@ -15,7 +15,12 @@ import {
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { BakedPhysicsAsset } from "../application/physics-replay.js";
-import type { BakeTarget, PhysicsBakes, PreparedBake } from "../application/ports/physics-bakes.js";
+import type {
+  BakeTarget,
+  BakeVideoTiming,
+  PhysicsBakes,
+  PreparedBake,
+} from "../application/ports/physics-bakes.js";
 import {
   bakeSize,
   decodePhysicsBake,
@@ -24,6 +29,7 @@ import {
 } from "../domain/physics-bake.js";
 
 const MAX_SOURCE_BYTES = 1024 * 1024;
+const moduleDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const modulePath = z
   .string()
   .max(240)
@@ -101,9 +107,10 @@ export class NodePhysicsBakes implements PhysicsBakes {
 
   async stage(
     projectRoot: string,
-    videoSlug: string,
+    video: BakeVideoTiming,
     destination: string,
   ): Promise<readonly BakedPhysicsAsset[]> {
+    const videoSlug = video.id;
     const segments = ["videos", videoSlug, "physics"];
     const files = await directoryUnder(await realpath(projectRoot), segments)
       .then((directory) => readdir(directory))
@@ -129,6 +136,18 @@ export class NodePhysicsBakes implements PhysicsBakes {
           throw new PhysicsBakeError(
             "invalid-bake",
             "The physics bake frame count does not match the simulation.",
+          );
+        }
+        if (source.fps !== video.fps) {
+          throw new PhysicsBakeError(
+            "stale-bake",
+            `The physics bake uses ${source.fps} fps and the video uses ${video.fps} fps. Update the simulation fps and run bake again.`,
+          );
+        }
+        if (replay.frameCount !== video.durationInFrames) {
+          throw new PhysicsBakeError(
+            "stale-bake",
+            `The physics bake frame count (${replay.frameCount}) must match the video frame count (${video.durationInFrames}). Update the simulation frame count and run bake again.`,
           );
         }
         const output = join(destination, path);
@@ -189,10 +208,15 @@ export class NodePhysicsBakes implements PhysicsBakes {
     for (const filename of filenames.sort()) {
       const directories = filename.split("/").slice(0, -1);
       await directoryUnder(directory, directories);
-      modules.set(
-        filename,
-        await readFileUpTo(join(directory, filename), MAX_SOURCE_BYTES, "source"),
-      );
+      const bytes = await readFileUpTo(join(directory, filename), MAX_SOURCE_BYTES, "source");
+      let text: string;
+      try {
+        text = moduleDecoder.decode(bytes);
+      } catch {
+        throw new PhysicsBakeError("invalid-input", `Physics module ${filename} must use UTF-8.`);
+      }
+      // Checkouts with core.autocrlf must hash and execute the same source.
+      modules.set(filename, Buffer.from(text.replaceAll("\r\n", "\n")));
     }
     const fingerprint = digest(
       JSON.stringify([

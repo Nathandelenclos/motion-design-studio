@@ -88,7 +88,7 @@ export function bakeCommand(bake: BakePhysicsUseCase) {
       const { videoSlug, simulation, expectedRevision } = parse(input);
       try {
         return outputSchema.parse(
-          await bake.execute({ projectRoot, videoSlug, simulation }, expectedRevision, confirm),
+          await bake.execute({ projectRoot, videoSlug, simulation, expectedRevision, confirm }),
         );
       } catch (error) {
         commandError(error);

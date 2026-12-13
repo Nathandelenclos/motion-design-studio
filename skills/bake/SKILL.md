@@ -10,7 +10,8 @@ From the initialized project root, find the simulation under
 local `.mjs` module, its declared imports, its inputs, its seed and its timing.
 The module runs in Node, so confirm that the user trusts it before baking.
 Keep relative imports in the physics directory and list them in `dependencies`.
-Use the supplied `random` callback for seedable motion.
+Use the supplied `random` callback for seedable motion. Set `fps` and
+`frameCount` to the video's frame rate and total frame count.
 
 ```sh
 npm exec --offline -- motion-design-studio bake "$video_slug" --simulation "$simulation" --json
@@ -24,5 +25,5 @@ conflict requires inspecting the new file before retrying.
 Report the returned `path` and keep the `.mdsb` file with the project. In a
 scene, use `usePhysicsBake(simulation)` and `useBakedTransform(bake, bodyIndex)`
 from `motion-design-studio/runtime`. Studio preview and render load the baked
-transforms. If either reports a stale bake, review the simulation change and
-run `bake` again.
+transforms. If either reports a stale bake, check the source and video timing,
+update the manifest if needed, and run `bake` again.

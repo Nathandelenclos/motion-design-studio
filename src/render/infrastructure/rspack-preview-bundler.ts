@@ -1,7 +1,7 @@
 import { realpath, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { RenderError, type StagePhysicsAssets } from "../application/ports/video-renderer.js";
-import type { PreviewBundler } from "../application/ports/preview-bundler.js";
+import type { PreviewBundler, PreviewVideo } from "../application/ports/preview-bundler.js";
 
 export class RspackPreviewBundler implements PreviewBundler {
   constructor(
@@ -11,13 +11,13 @@ export class RspackPreviewBundler implements PreviewBundler {
     private readonly stagePhysics: StagePhysicsAssets,
   ) {}
 
-  async build(video: string, sceneIds: readonly string[], directory: string): Promise<void> {
+  async build(video: PreviewVideo, directory: string): Promise<void> {
     const { bundle } = await import("@remotion/bundler");
     const imports: string[] = [];
     const scenes: string[] = [];
     const root = await realpath(this.project);
-    for (const [index, scene] of sceneIds.entries()) {
-      const file = `videos/${video}/scenes/${scene}.tsx`;
+    for (const [index, { id: scene }] of video.scenes.entries()) {
+      const file = `videos/${video.id}/scenes/${scene}.tsx`;
       const path = await realpath(join(root, file)).catch(() => undefined);
       const suffix = path && relative(root, path);
       if (
