@@ -7,6 +7,8 @@ export const inputLimit = 100 * 1024;
 export const outputLimit = 24 * 1024;
 export const id = (value) => Number.isSafeInteger(value) && value > 0;
 const size = (value) => Buffer.byteLength(JSON.stringify(value));
+const hasKeys = (value, keys) => value !== null && typeof value === "object" && !Array.isArray(value) &&
+  Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 
 export function loadPilot(raw, now) {
   try {
@@ -60,7 +62,8 @@ export function readDiff(pr, files) {
 
 export function readFindings(output, files) {
   const findings = output?.findings;
-  if (!Array.isArray(findings) || findings.length > 8 || size(findings) > outputLimit) return null;
+  if (!hasKeys(output, ["findings"]) || !Array.isArray(findings) ||
+      findings.length > 8 || size(findings) > outputLimit) return null;
   const anchors = new Map(files.map(({ filename, patch }) => {
     const lines = new Set();
     let line = 0;
@@ -74,7 +77,7 @@ export function readFindings(output, files) {
   }));
   const seen = new Set();
   for (const finding of findings) {
-    if (!finding || typeof finding !== "object") return null;
+    if (!hasKeys(finding, ["path", "line", "severity", "message"])) return null;
     const { path, line, severity, message } = finding;
     const key = JSON.stringify([path, line]);
     if (!id(line) || !anchors.get(path)?.has(line) || !["blocking", "advisory"].includes(severity) ||
@@ -109,7 +112,8 @@ export const sourcePath = (path) => typeof path === "string" && path.length <= 2
 
 export function planEdits(output, sources) {
   const edits = output?.edits;
-  if (!Array.isArray(edits) || edits.length === 0 || edits.length > 4 || size(edits) > outputLimit ||
+  if (!hasKeys(output, ["edits"]) || !Array.isArray(edits) || edits.length === 0 || edits.length > 4 || size(edits) > outputLimit ||
+      edits.some((edit) => !hasKeys(edit, ["path", "before", "after"])) ||
       new Set(edits.map((edit) => edit?.path)).size !== edits.length) return null;
   const changes = [];
   for (const { path, before, after } of edits) {

@@ -14,6 +14,7 @@ const writeOutput = (outputPath, key, value) => {
 const bounded = (value, limit) => Buffer.byteLength(JSON.stringify(value)) <= limit;
 const json = (value, limit) => typeof value === "string" && Buffer.byteLength(value) <= limit ? JSON.parse(value) : null;
 const eligibleJobs = new Set(["lint", "typecheck", "unit", "build"]);
+const needsHuman = (pr) => pr.labels?.some(({ name }) => name === "needs-human");
 const trailer = /^Record fix ([a-f0-9]{40}) ([a-f0-9]{40})$/;
 
 async function installScanner(temp, fetchImpl, spawnImpl) {
@@ -87,7 +88,7 @@ async function history(api, input, runId) {
     throw Error("current run is missing");
   }
   const relevant = runs.filter((run) => run.display_title === title && String(run.id) !== runId &&
-    !["queued", "pending", "requested"].includes(run.status));
+    !(run.run_attempt === 1 && ["queued", "pending", "requested"].includes(run.status)));
   return Promise.all(relevant.map(async (run) => {
     if (!id(run.id) || run.workflow_id !== workflow.id || run.path !== workflow.path ||
         run.event !== "workflow_run" || run.repository?.id !== input.repository.id ||
@@ -98,12 +99,12 @@ async function history(api, input, runId) {
 }
 
 async function collect(api, input, { env, out, scan }) {
-  const { pr, diff, run } = input;
+  const { grant, pr, diff, run } = input;
   if (!await scan(diff)) return notice("AI pilot skipped data that could not pass secret scanning.");
   const ledger = await history(api, input, env.GITHUB_RUN_ID);
   const review = reserve(ledger, "AI pilot PR " + pr.number, "review", pr.head.sha);
   await out("head", pr.head.sha);
-  await out("eligible", true);
+  await out("autofix", Boolean(grant.branch && grant.branch === pr.head.ref));
   await out("failed", run.conclusion === "failure");
   if (review !== "allow") return notice("AI review skipped by the review-attempt policy.");
   await out("prompt", JSON.stringify(diff));
@@ -111,9 +112,12 @@ async function collect(api, input, { env, out, scan }) {
 }
 
 function plainFinding(text) {
-  return text.replace(/[\u0000-\u001f\u007f]/g, " ").replace(
-    /[^\p{L}\p{N}\s.,:;!?()'"/_+-]/gu, (character) => "&#" + character.codePointAt(0) + ";",
-  ).replace(/[_+\/-]/g, "\\$&");
+  return text.replace(/[\u0000-\u001f\u007f_+/-]|[^\p{L}\p{N}\s.,:;!?()'"]/gu, (character) => {
+    const code = character.codePointAt(0);
+    if (code < 32 || code === 127) return " ";
+    if ("_+/-".includes(character)) return "\\" + character;
+    return "&#" + code + ";";
+  });
 }
 
 async function report(api, input, { env, out, scan }) {
@@ -147,7 +151,7 @@ function chain(ledger) {
 
 async function fixContext(api, input, runId) {
   const { grant, pr, repository } = input;
-  if (!grant.branch || pr.head.ref !== grant.branch || pr.labels?.some(({ name }) => name === "needs-human")) {
+  if (!grant.branch || pr.head.ref !== grant.branch || needsHuman(pr)) {
     return notice("This branch is outside autofix authorization or needs maintainer attention.");
   }
   const ledger = await history(api, input, runId);
@@ -256,7 +260,7 @@ async function prepareFix(api, input, runtime) {
 
 async function escalate(api, input) {
   const { pr, grant } = input;
-  if (!grant.branch || grant.branch !== pr.head.ref || pr.labels?.some(({ name }) => name === "needs-human")) return;
+  if (!grant.branch || grant.branch !== pr.head.ref || needsHuman(pr)) return;
   await api.request("/issues/" + pr.number + "/labels", "POST", { labels: ["needs-human"] });
   await api.request("/issues/" + pr.number + "/comments", "POST", {
     body: "The AI pilot stopped on this revision and needs maintainer attention. See the protected workflow run for the reason.",
@@ -274,7 +278,7 @@ async function pushFix(api, input, { env, fetchImpl, out, scan }) {
   const { pr } = input;
   const live = await revision(api, pr.number);
   if (!live || live.pr.head.ref !== pr.head.ref || live.pr.head.sha !== pr.head.sha ||
-      live.baseSha !== pr.base.sha || live.pr.draft !== false || live.pr.auto_merge !== null ||
+      live.baseSha !== pr.base.sha || live.pr.draft !== false || live.pr.auto_merge !== null || needsHuman(live.pr) ||
       !fixTarget(input.grant, live.pr, chain(ctx.ledger)) ||
       (await evaluate(api, live, input.repository)).matches.length) return notice("Autofix write was canceled because the revision or risk changed.");
   const response = await fetchImpl("https://api.github.com/graphql", {

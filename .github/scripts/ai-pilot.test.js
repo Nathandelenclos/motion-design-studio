@@ -109,16 +109,37 @@ describe("review and fix validation", () => {
     assert.deepEqual(planEdits({ edits: [edit] }, sources), [
       { path, contents: Buffer.from(blob.replace(edit.before, edit.after)).toString("base64") },
     ]);
-    assert.equal(planEdits({ edits: [edit, edit] }, sources), null);
+  });
+
+  it("refuses multiple edits to the same file", () => {
+    assert.equal(planEdits({ edits: [edit, edit] }, new Map([[path, { mode: "100644", content: blob }]])), null);
+  });
+
+  it("refuses to edit symlinks", () => {
     assert.equal(planEdits({ edits: [edit] }, new Map([[path, { mode: "120000", content: blob }]])), null);
+  });
+
+  it("refuses an ambiguous replacement", () => {
     assert.equal(planEdits({ edits: [edit] }, new Map([[path, { mode: "100644", content: blob + blob }]])), null);
-    for (const unsafe of [
-      ".github/workflows/ci.yml", "src/theme/../foo.ts", "src/theme/theme.spec.ts",
-      "src/narration/infrastructure/provider.ts",
-    ]) assert.equal(planEdits({ edits: [{ ...edit, path: unsafe }] }, new Map([[unsafe, { mode: "100644", content: blob }]])), null);
-    for (const after of ["import x from 'node:child_process';", "process.env.API_SECRET", ""]) {
-      assert.equal(planEdits({ edits: [{ ...edit, after }] }, sources), null);
-    }
+  });
+
+  for (const unsafe of [
+    ".github/workflows/ci.yml", "src/theme/../foo.ts", "src/theme/theme.spec.ts",
+    "src/narration/infrastructure/provider.ts",
+  ]) {
+    it("refuses an edit to " + unsafe, () => {
+      assert.equal(planEdits({ edits: [{ ...edit, path: unsafe }] },
+        new Map([[unsafe, { mode: "100644", content: blob }]])), null);
+    });
+  }
+
+  for (const after of ["import x from 'node:child_process';", "process.env.API_SECRET", ""]) {
+    it("refuses a forbidden replacement " + JSON.stringify(after), () => {
+      assert.equal(planEdits({ edits: [{ ...edit, after }] }, new Map([[path, { mode: "100644", content: blob }]])), null);
+    });
+  }
+
+  it("refuses a replacement that creates a secret expression across the edit boundary", () => {
     const unsafeJoin = new Map([[path, { mode: "100644", content: "const key = process.env .API_SECRET;" }]]);
     assert.equal(planEdits({ edits: [{ path, before: "env .", after: "env." }] }, unsafeJoin), null);
   });

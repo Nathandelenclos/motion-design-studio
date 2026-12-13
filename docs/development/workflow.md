@@ -78,6 +78,8 @@ The same protected run calls `autofix.yml` on an eligible CI failure or blocking
 
 CI error excerpts are read from a GitHub log URL for the verified job. The download sends no GitHub token to the storage host. Only bounded diagnostics that pass secret scanning go to Anthropic.
 
+Claude returns plain JSON text in one turn. The protected runner extracts only the successful final response and checks the review or edit schema before publishing anything.
+
 ##### Owner setup for the AI pilot
 
 1. In a disposable repository, try the workflow with the same Actions event policy and branch protection. Verify that CI wake-ups identify the exact live PR, a ready event triggers review, missing secrets skip with a notice, model calls have no tools, and usage reservations survive cancellations and deduplicate replays. Test a commit through the app and confirm that it starts CI. Verify that the app cannot write protected branches or tags, that invalid patches produce no commit, and that a fix does not carry forward risk approval. Keep the pilot disabled until these checks pass.

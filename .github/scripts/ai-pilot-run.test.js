@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +9,7 @@ import { runPilot, scanPilotInput } from "./ai-pilot-run.js";
 const head = "1".repeat(40);
 const base = "2".repeat(40);
 const successor = "3".repeat(40);
+const original = "7".repeat(40);
 const merge = "4".repeat(40);
 const tree = "5".repeat(40);
 const blob = "6".repeat(40);
@@ -53,7 +55,7 @@ async function fixture(t, options = {}) {
   const env = {
     AI_PILOT: JSON.stringify({
       start: new Date(Date.now() - 3_600_000).toISOString(),
-      prs: [{ number: pr.number, author: pr.user.id, branch, head }],
+      prs: [{ number: pr.number, author: pr.user.id, ...(options.reviewOnly ? {} : { branch, head: options.grantedHead ?? head }) }],
     }),
     GITHUB_EVENT_PATH: event, GITHUB_EVENT_NAME: "workflow_run", GITHUB_REF: "refs/heads/main",
     GITHUB_RUN_ATTEMPT: "1", GITHUB_RUN_ID: String(currentRun.id), GITHUB_REPOSITORY: "owner/repo",
@@ -146,6 +148,28 @@ async function fixture(t, options = {}) {
   };
 }
 
+async function providerResponse(t, workflow, payload, result = {}) {
+  const yaml = await readFile(new URL("../workflows/" + workflow, import.meta.url), "utf8");
+  const adapter = yaml.match(/- id: response\n[\s\S]*?node --input-type=commonjs <<'JS'\n([\s\S]*?)\n {10}JS\n/)?.[1];
+  assert.ok(adapter, "the provider workflow must invoke its real response adapter");
+  const temp = await mkdtemp(join(tmpdir(), "mds-ai-response-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const output = join(temp, "output");
+  await writeFile(output, "");
+  const reply = typeof payload === "string" ? payload : JSON.stringify(payload);
+  await writeFile(join(temp, "claude-execution-output.json"), JSON.stringify([
+    { type: "system", subtype: "init" },
+    { type: "assistant", message: { content: [{ type: "text", text: reply }] } },
+    { type: "result", subtype: "success", is_error: false, num_turns: 1, result: reply, ...result },
+  ]));
+  execFileSync(process.execPath, ["--input-type=commonjs"], {
+    input: adapter,
+    env: { RUNNER_TEMP: temp, GITHUB_OUTPUT: output },
+  });
+  const line = await readFile(output, "utf8");
+  return line.startsWith("json=") ? line.slice(5).trimEnd() : "";
+}
+
 describe("privileged AI pilot", () => {
   it("refuses a fork before scanning, publishing or proposing a fix", async (t) => {
     const f = await fixture(t, { eventRun: { ...run, head_repository: { id: 99 } } });
@@ -166,6 +190,7 @@ describe("privileged AI pilot", () => {
       const jobDefinition = yaml.split("\n  " + job + ":\n")[1]?.split(/\n {2}[a-z-]+:\n/)[0];
       assert.match(jobDefinition ?? "", /\n    if: github\.run_attempt == '1' && /);
       assert.doesNotMatch(jobDefinition, /--bare/);
+      assert.doesNotMatch(jobDefinition, /--json-schema|\.outputs\.structured_output/);
       assert.match(jobDefinition, /--disallowedTools '\*'/);
     }
   });
@@ -187,6 +212,33 @@ describe("privileged AI pilot", () => {
     assert.equal((await f.run("collect")).review, undefined);
   });
 
+  for (const status of ["pending", "queued", "requested"]) {
+    it("does not grant a slot behind a prior " + status + " workflow rerun", async (t) => {
+      const f = await fixture(t, { previousRuns: [{ ...cancelledRun, status, run_attempt: 2 }],
+        previousJobs: [{ steps: [
+          { name: "Reserve review " + head, started_at: "2026-12-13T10:00:00Z", conclusion: "success" },
+          { name: "Reserve fix " + head, started_at: "2026-12-13T10:01:00Z", conclusion: "success" },
+        ] }] });
+      assert.equal((await f.run("collect")).review, undefined);
+      assert.equal((await f.run("fix")).fix, undefined);
+      assert.deepEqual(f.writes, []);
+    });
+  }
+
+  it("allows review behind a waiting workflow on its first attempt", async (t) => {
+    const f = await fixture(t, { previousRuns: [{ ...cancelledRun, status: "queued", run_attempt: 1 }] });
+    assert.equal((await f.run("collect")).review, "true");
+  });
+
+  it("does not opt a review-only grant into the writer workflow", async (t) => {
+    const f = await fixture(t, { reviewOnly: true, ciConclusion: "failure" });
+    const output = await f.run("collect");
+    assert.equal(output.review, "true");
+    assert.equal(output.autofix, "false");
+    const yaml = await readFile(new URL("../workflows/ai-review.yml", import.meta.url), "utf8");
+    assert.match(yaml.split("\n  autofix:\n")[1], /needs\.collect\.outputs\.autofix == 'true'/);
+  });
+
   it("puts PR text only in scanner stdin and the model prompt output", async (t) => {
     const f = await fixture(t, { inspectScan: ({ program, args, settings }) => {
       assert.match(program, /fixture-gitleaks$/);
@@ -201,7 +253,7 @@ describe("privileged AI pilot", () => {
     const output = await f.run("collect");
     assert.deepEqual(JSON.parse(output.prompt), [{ path, patch: files[0].patch }]);
     assert.deepEqual({ ...output, prompt: undefined }, {
-      head, eligible: "true", failed: "false", prompt: undefined, review: "true",
+      head, autofix: "true", failed: "false", prompt: undefined, review: "true",
     });
     assert.ok(f.calls.every(({ request }) => !request.body?.includes(prText)));
     assert.deepEqual(f.writes, []);
@@ -221,6 +273,35 @@ describe("privileged AI pilot", () => {
     assert.equal(f.writes[0].data.event, "COMMENT");
     assert.equal(f.writes[0].data.commit_id, head);
     assert.equal(f.writes[0].data.comments[0].path, path);
+  });
+
+  it("publishes a finding from a one-turn plain JSON provider response", async (t) => {
+    const response = await providerResponse(t, "ai-review.yml", findings);
+    const f = await fixture(t, { env: { MODEL_OUTPUT: response } });
+    assert.equal((await f.run("report")).blocking, "true");
+    assert.equal(f.writes[0].data.comments[0].body, "Blocking finding. Invalid count.");
+  });
+
+  it("refuses a plain JSON finding with fields outside the review schema", async (t) => {
+    const response = await providerResponse(t, "ai-review.yml", {
+      findings: [{ ...findings.findings[0], unexpected: "fixture" }],
+    });
+    const f = await fixture(t, { env: { MODEL_OUTPUT: response } });
+    await f.run("report");
+    assert.deepEqual(f.writes, []);
+  });
+
+  it("does not emit a provider response that took two turns", async (t) => {
+    assert.equal(await providerResponse(t, "ai-review.yml", findings, { num_turns: 2 }), "");
+  });
+
+  it("escapes backslashes and Markdown metacharacters in a review comment", async (t) => {
+    const response = await providerResponse(t, "ai-review.yml", {
+      findings: [{ ...findings.findings[0], message: "one\\_two <x> @owner" }],
+    });
+    const f = await fixture(t, { env: { MODEL_OUTPUT: response } });
+    await f.run("report");
+    assert.equal(f.writes[0].data.comments[0].body, "Blocking finding. one&#92;\\_two &#60;x&#62; &#64;owner");
   });
 
   it("passes only approved sources and validated findings into the fix prompt", async (t) => {
@@ -264,6 +345,13 @@ describe("privileged AI pilot", () => {
     assert.deepEqual(f.writes, []);
   });
 
+  it("does not mutate a PR that first receives needs-human on the fourth read", async (t) => {
+    const f = await fixture(t, { prAt: (read) => read === 4 ? { ...pr, labels: [{ id: 8, name: "needs-human" }] } : pr });
+    assert.deepEqual(await f.run("push"), {});
+    assert.equal(f.scans(), 1);
+    assert.deepEqual(f.writes, []);
+  });
+
   it("does not mutate the PR when the proposed patch fails secret scanning", async (t) => {
     const f = await fixture(t, { scanStatus: 1 });
     assert.equal((await f.run("push")).escalate, "true");
@@ -271,7 +359,8 @@ describe("privileged AI pilot", () => {
   });
 
   it("binds the commit write to the authorized branch and expected head", async (t) => {
-    const f = await fixture(t);
+    const response = await providerResponse(t, "autofix.yml", edits);
+    const f = await fixture(t, { env: { MODEL_OUTPUT: response } });
     assert.deepEqual(await f.run("push"), { parent: head, head: successor });
     assert.equal(f.writes.length, 1);
     assert.equal(f.writes[0].pathname, "/graphql");
@@ -284,6 +373,22 @@ describe("privileged AI pilot", () => {
     assert.equal(Buffer.from(input.fileChanges.additions[0].contents, "base64").toString(), "export const count = 1;\n");
     assert.ok(f.calls.filter(({ pathname }) => pathname !== "/graphql")
       .every(({ request }) => request.headers.Authorization === "Bearer fixture-read"));
+  });
+
+  it("refuses a plain JSON edit with fields outside the edit schema", async (t) => {
+    const response = await providerResponse(t, "autofix.yml", { edits: [{ ...edits.edits[0], fileMode: "120000" }] });
+    const f = await fixture(t, { env: { MODEL_OUTPUT: response } });
+    assert.equal((await f.run("push")).escalate, "true");
+    assert.deepEqual(f.writes, []);
+  });
+
+  it("uses the recorded successor of the owner-authorized head", async (t) => {
+    const f = await fixture(t, { grantedHead: original,
+      previousRuns: [{ ...cancelledRun, conclusion: "success" }],
+      previousJobs: [{ steps: [{ name: "Record fix " + original + " " + head, conclusion: "success" }] }],
+    });
+    assert.equal((await f.run("push")).head, successor);
+    assert.equal(f.writes[0].data.variables.input.expectedHeadOid, head);
   });
 
   it("does not retry or report a new head after GitHub rejects the conditional write", async (t) => {
