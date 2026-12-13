@@ -4,7 +4,7 @@ Date: 2026-12-13
 
 ## Status
 
-Proposed
+Accepted (Nathan Delenclos, autonomous session, 2026-12-13)
 
 This proposal amends [ADR-0007](0007-expose-commands-to-the-studio-through-a-loopback-api-with-a-launch-token.md) and [ADR-0009](0009-define-commands-once-in-the-catalog.md) only for confirmation of an agent start.
 
