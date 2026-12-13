@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { type BigIntStats, constants, createWriteStream } from "node:fs";
-import { lstat, mkdir, mkdtemp, open, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { type BigIntStats, constants } from "node:fs";
+import { lstat, mkdir, mkdtemp, open, realpath, rename, rmdir, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { videoFileSchema } from "../../project/index.js";
@@ -21,11 +21,15 @@ function changed(): never {
   throw new RenderJobError("The render targets could not be verified. Start a new render.");
 }
 
-async function directoryIdentity(path: string, privateDirectory = false) {
-  const entry = await lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+function statIfPresent(path: string) {
+  return lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
     return null;
   });
+}
+
+async function directoryIdentity(path: string, privateDirectory = false) {
+  const entry = await statIfPresent(path);
   if (!entry) return null;
   if (!entry.isDirectory() || (privateDirectory && (entry.mode & 0o777n) !== 0o700n)) changed();
   return `${entry.dev}:${entry.ino}:${entry.birthtimeNs}`;
@@ -83,20 +87,44 @@ async function ensureParent(root: string, target: RenderTargetExpectation) {
   return { ...target, parents };
 }
 
-async function stageFor(root: string, target: RenderTargetExpectation) {
+async function stageFor(root: string, target: RenderTargetExpectation, filename: string) {
   await checkParents(root, target);
   const path = await mkdtemp(join(root, dirname(target.path), ".render-"));
+  const file = join(path, filename);
   const identity = await directoryIdentity(path, true).catch(() => null);
+  let owned: BigIntStats | undefined;
   const check = async () => {
     await checkParents(root, target);
     if (identity === null || identity !== await directoryIdentity(path, true)) changed();
   };
+  const owns = (entry: BigIntStats) => owned !== undefined && entry.isFile() &&
+    entry.dev === owned.dev && entry.ino === owned.ino && entry.birthtimeNs === owned.birthtimeNs;
   return {
-    path,
+    file,
     check,
+    owns,
+    track(stat: BigIntStats) {
+      owned = stat;
+    },
+    async create() {
+      await check();
+      const handle = await open(file, "wx", 0o600);
+      try {
+        owned = await handle.stat({ bigint: true });
+        return handle;
+      } catch (error) {
+        await handle.close();
+        throw error;
+      }
+    },
     async remove() {
       await check();
-      await rm(path, { force: true, recursive: true, maxRetries: 2 });
+      if (owned) {
+        const entry = await statIfPresent(file);
+        if (entry && owns(entry)) await unlink(file);
+      }
+      await check();
+      await rmdir(path);
     },
   };
 }
@@ -107,22 +135,26 @@ async function removeStage(stage?: PublicationStage) {
   return !stage || await stage.remove().then(() => true, () => false);
 }
 
-async function copyMedia(source: string, expected: BigIntStats, stage: PublicationStage, pending: string) {
+async function copyMedia(source: string, expected: BigIntStats, stage: PublicationStage) {
   const file = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   const hash = createHash("sha256");
   try {
     if (!sameRenderFile(await file.stat({ bigint: true }), expected)) changed();
-    await stage.check();
-    await pipeline(
-      file.createReadStream({ start: 0, end: maxRenderMediaBytes - 1, autoClose: false }),
-      async function* (chunks) {
-        for await (const chunk of chunks) {
-          hash.update(chunk);
-          yield chunk;
-        }
-      },
-      createWriteStream(pending, { flags: "wx" }),
-    );
+    const output = await stage.create();
+    try {
+      await pipeline(
+        file.createReadStream({ start: 0, end: maxRenderMediaBytes - 1, autoClose: false }),
+        async function* (chunks) {
+          for await (const chunk of chunks) {
+            hash.update(chunk);
+            yield chunk;
+          }
+        },
+        output.createWriteStream({ flush: true }),
+      );
+    } finally {
+      await output.close();
+    }
     if (!sameRenderFile(await renderFileStat(source), expected)) changed();
     return hash.digest("hex");
   } finally {
@@ -173,17 +205,17 @@ export class NodeRenderPublication implements RenderPublication {
     let published: RenderTargetExpectation | undefined;
     const emptyReceipt = { ...receipt, revision: null };
     try {
-      mediaStage = await stageFor(root, media);
-      const pending = join(mediaStage.path, "media");
-      const digest = await copyMedia(staged.path, source, mediaStage, pending);
+      mediaStage = await stageFor(root, media, "media");
+      const pending = mediaStage.file;
+      const digest = await copyMedia(staged.path, source, mediaStage);
       await mediaStage.check();
       const verifiedMedia = await inspectRenderFile(pending, maxRenderMediaBytes);
-      if (verifiedMedia?.digest !== digest) changed();
-      if (receipt.revision !== null) receiptStage = await stageFor(root, receipt);
+      if (verifiedMedia?.digest !== digest || !mediaStage.owns(verifiedMedia.stat)) changed();
+      if (receipt.revision !== null) receiptStage = await stageFor(root, receipt, "previous");
 
       await checkFormat();
       if (receiptStage) {
-        const backup = join(receiptStage.path, "previous");
+        const backup = receiptStage.file;
         await checkTarget(root, media, maxRenderMediaBytes);
         const original = await checkTarget(root, receipt, maxDocumentBytes);
         if (!original) changed();
@@ -193,6 +225,7 @@ export class NodeRenderPublication implements RenderPublication {
         await receiptStage.check();
         const moved = await inspectRenderFile(backup, maxDocumentBytes);
         if (moved?.digest !== original.digest || !sameRenderFile(moved.stat, original.stat, true)) changed();
+        receiptStage.track(moved.stat);
         verifiedBackup = moved;
         await checkFormat();
       }
@@ -243,14 +276,19 @@ export class NodeRenderPublication implements RenderPublication {
     const contents = await renderReceiptContents(root, media.path, staged.fingerprint, staged.sources, media.revision);
     if (!contents || staged.fingerprint !== await this.artifacts.fingerprint(root, slug)) return true;
     const target = await ensureParent(root, receipt);
-    const stage = await stageFor(root, target);
+    const stage = await stageFor(root, target, "receipt");
     try {
-      const pending = join(stage.path, "receipt");
-      await stage.check();
-      await writeFile(pending, contents, { flag: "wx" });
+      const pending = stage.file;
+      const handle = await stage.create();
+      try {
+        await handle.writeFile(contents);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
       await stage.check();
       const verified = await inspectRenderFile(pending, maxDocumentBytes);
-      if (verified?.digest !== createHash("sha256").update(contents).digest("hex")) changed();
+      if (verified?.digest !== createHash("sha256").update(contents).digest("hex") || !stage.owns(verified.stat)) changed();
       await checkTarget(root, media, maxRenderMediaBytes);
       await checkTarget(root, target, maxDocumentBytes);
       await stage.check();
