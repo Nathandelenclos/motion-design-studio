@@ -4,6 +4,7 @@ import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 import { CommandError } from "../catalog/command.js";
 import { maxDocumentBytes } from "../catalog/application/ports/document-writer.js";
 import { type Confirm, commands, dollars, SpendingError } from "../catalog/compose.js";
+import { launcherCommands, mcpLaunchCommand, studioLaunchCommand } from "../catalog/launcher-commands.js";
 import { runHelp } from "./help.js";
 import { formatCosts } from "./spending.js";
 
@@ -321,7 +322,7 @@ export async function runCli(
   const scope =
     typeof invocation === "string" ? { project: invocation } : invocation;
   const [name, ...commandArgs] = args;
-  if (name === "studio") {
+  if (name === studioLaunchCommand.name) {
     const { runStudio } = await import("./studio.js");
     return runStudio(commandArgs, output, {
       project: scope.project,
@@ -329,7 +330,7 @@ export async function runCli(
       stdoutIsTTY: scope.terminal?.stdoutIsTTY ?? process.stdout.isTTY,
     });
   }
-  if (name === "mcp") {
+  if (name === mcpLaunchCommand.name) {
     const { runMcp } = await import("../mcp/launch.js");
     return runMcp(commandArgs, output, scope.project ?? process.cwd());
   }
@@ -339,11 +340,9 @@ export async function runCli(
     return runHelp(
       args,
       output,
-      [
-        ...catalog.map((entry) => `  ${entry.name}  ${entry.description}`),
-        "  studio  Open the local Studio",
-        "  mcp  Start a project MCP server over stdio",
-      ].join("\n"),
+      [...catalog, ...launcherCommands]
+        .map((entry) => `  ${entry.name}  ${entry.description}`)
+        .join("\n"),
     );
   }
 

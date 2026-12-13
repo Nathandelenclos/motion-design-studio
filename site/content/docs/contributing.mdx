@@ -1,0 +1,10 @@
+---
+title: Contributing
+description: Find the development workflow and update the documentation.
+---
+
+Read the [contribution guide](https://github.com/Nathandelenclos/motion-design-studio/blob/main/CONTRIBUTING.md) before opening a change.
+
+Documentation lives in `site/content/docs/`. After changing the command catalog, run `node scripts/update-cli-reference.js` from the repository root and include the regenerated page in the same change.
+
+Run `pnpm --filter motion-design-studio-site dev` to preview the site locally. GitHub Actions builds the static site on pull requests and publishes it on pushes to `main`. Maintainers select **GitHub Actions** as the source in **Settings → Pages**.

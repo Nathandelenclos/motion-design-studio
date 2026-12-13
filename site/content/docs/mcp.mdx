@@ -1,0 +1,24 @@
+---
+title: MCP setup
+description: Connect an MCP client to a motion-design-studio project over stdio.
+---
+
+The `mcp` command starts a local stdio server for one project. It exposes `script` and `costs` by default. Use the [CLI](../cli/) for theme edits, rendering, narration, and spending changes.
+
+## Connect a client
+
+Configure the client to launch the server in the directory containing `motion.json`, or pass that directory with `--project`. For a [local build](../getting-started/), use the absolute path to Node as the command and pass the absolute path to `dist/main.mjs` as its first argument.
+
+For example, add this entry to `~/.codex/config.toml` and check it with `codex mcp list`:
+
+```toml
+[mcp_servers.motion_design_studio]
+command = "/absolute/path/to/node"
+args = ["/absolute/path/to/dist/main.mjs", "mcp", "--project", "/absolute/path/to/project"]
+```
+
+See the [MCP guide](https://github.com/Nathandelenclos/motion-design-studio/blob/main/docs/product/mcp.md) for Claude Code, Claude Desktop, Cursor, and installed CLI examples.
+
+## Limit tool access
+
+Pass `--allowlist /absolute/path/to/allowlist.json` in the client configuration to restrict the exposed tools. For example, a file containing `["script"]` exposes only the script reader. An empty list disables all tools. Keep provider credentials out of the MCP configuration. The read tools need no provider credentials.

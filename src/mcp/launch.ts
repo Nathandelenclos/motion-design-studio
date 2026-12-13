@@ -3,9 +3,10 @@ import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { parseArgs } from "node:util";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { mcpLaunchCommand } from "../catalog/launcher-commands.js";
 import { createMcpServer } from "./server.js";
 
-const usage = "Usage: motion-design-studio mcp [--project <dir>] [--allowlist <file>]";
+const usage = `Usage: motion-design-studio ${mcpLaunchCommand.cli.usage}`;
 const maxMessageBytes = 1024 * 1024;
 
 async function* boundedMessages(

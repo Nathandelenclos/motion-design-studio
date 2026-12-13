@@ -1,0 +1,10 @@
+---
+title: OpenAI
+description: OpenAI credentials and Realtime API billing.
+---
+
+The `voice` command reads `OPENAI_API_KEY` for OpenAI Realtime narration. Keep the key outside your project files.
+
+From the sample project in [Getting started](../../getting-started/), use `node ../dist/main.mjs voice <video-slug> --estimate-only` to quote missing or stale clips without generating audio. Before generating clips, set `budget.usdMicros` in `motion.json` and approve the spend in the terminal. Unattended generation requires a spending grant. Replacing an existing clip requires terminal confirmation.
+
+OpenAI Realtime bills by token usage at rates that depend on the model and modality. Narration uses text input and audio output. See [OpenAI API pricing](https://developers.openai.com/api/docs/pricing) for current rates.

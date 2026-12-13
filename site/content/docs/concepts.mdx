@@ -1,0 +1,12 @@
+---
+title: Concepts
+description: Learn how a project, theme, script, and scene fit together.
+---
+
+- A **project** starts at `motion.json`. It can contain several videos that share a theme and assets.
+- The **theme** defines tokens in `theme/tokens.json` and named sounds in `theme/sounds.json`.
+- A **video** has its own directory under `videos/`. Its `video.json` sets the title, size and frame rate.
+- A **script** describes the ordered scenes, narration, visual intent and target duration. The CLI reads `videos/<video>/script.json`.
+- A **scene** is a TSX component under `videos/<video>/scenes/`. It can use typed theme tokens and Remotion's frame APIs.
+
+The [script format](https://github.com/Nathandelenclos/motion-design-studio/blob/main/docs/product/script-format.md) describes the fields accepted by the validator.
