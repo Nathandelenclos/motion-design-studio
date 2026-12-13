@@ -112,7 +112,7 @@ describe("init command", () => {
       resolve: {
         alias: {
           "motion-design-studio/runtime": fileURLToPath(
-            new URL("../runtime/runtime.ts", import.meta.url),
+            new URL("../runtime/index.ts", import.meta.url),
           ),
         },
       },

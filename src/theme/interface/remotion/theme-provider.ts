@@ -12,6 +12,8 @@ import { Html5Audio, staticFile, useDelayRender } from "remotion";
 import { resolveThemeSound, type Theme, type ThemeFont } from "../../application/theme.js";
 import { startThemeFontRender, type ThemeFontResult } from "./theme-font-render.js";
 
+export { readTheme, type Theme, type ThemeTokens } from "../../application/theme.js";
+
 const ThemeContext = createContext<Theme | null>(null);
 
 export function ThemeProvider({
@@ -19,7 +21,7 @@ export function ThemeProvider({
   children,
 }: {
   theme: Theme;
-  children: ReactNode;
+  children?: ReactNode;
 }): ReactElement {
   const fonts = theme.tokens.$extensions?.["motion-design-studio"]?.fonts;
   return createElement(

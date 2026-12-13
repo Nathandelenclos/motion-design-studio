@@ -114,6 +114,19 @@ module.exports = {
       to: { path: INFRASTRUCTURE },
     },
     {
+      name: 'runtime-no-node-entry-points',
+      comment: 'The browser runtime may import only types from Node entry points and context application code or index files.',
+      severity: 'error',
+      from: { path: '^src/runtime/' },
+      to: {
+        path: [
+          '^src/(catalog|cli|mcp|studio/server)/',
+          `^src/(?!(?:${NOT_CONTEXTS})/)[^/]+/(application/|index\\.ts$)`,
+        ],
+        dependencyTypesNot: ['type-only'],
+      },
+    },
+    {
       name: 'entry-point-through-catalog',
       comment: 'cli, mcp and studio/server reach contexts only through the catalog.',
       severity: 'error',
