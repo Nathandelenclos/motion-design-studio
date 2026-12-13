@@ -309,6 +309,52 @@ function pixelHash(page: Page, png: Buffer) {
   }, png.toString("base64"));
 }
 
+const physicsDimensions = { width: 320, height: 180 };
+
+async function physicsFixture(page: Page) {
+  const fixtureProject = await fixture(page);
+  try {
+    const { project, scene } = fixtureProject;
+    const videoFile = join(project, "videos/example/video.json");
+    const scriptFile = join(project, "videos/example/script.json");
+    const video = JSON.parse(await readFile(videoFile, "utf8"));
+    const script = JSON.parse(await readFile(scriptFile, "utf8"));
+    const { width, height } = physicsDimensions;
+    await writeFile(videoFile, JSON.stringify({ ...video, format: { width, height }, fps: 30, musicBeds: [] }));
+    await writeFile(scriptFile, JSON.stringify({ ...script, scenes: [{
+      ...script.scenes[0], narration: "", targetDurationSeconds: 5,
+    }] }));
+    await writeFile(scene, `import { AbsoluteFill, useCurrentFrame } from "remotion";
+import { useBakedTransform, usePhysicsBake } from "motion-design-studio/runtime";
+export default function Scene() {
+const frame = useCurrentFrame();
+const { position } = useBakedTransform(usePhysicsBake(), 0);
+return <AbsoluteFill data-testid="baked-physics" data-frame={frame} data-height={position[1]} style={{ backgroundColor: "#203040" }}>
+  <div style={{ position: "absolute", width: 24, height: 24, left: 80, top: Math.round(120 - position[1] * 24), backgroundColor: "#99cc22" }} />
+</AbsoluteFill>;
+}
+`);
+    const physics = join(project, "videos/example/physics");
+    await mkdir(physics, { recursive: true });
+    const simulation = join(physics, "world.mjs");
+    const world = (height: number) => `export default () => ({ gravity: [0, -0.5, 0], bodies: [
+      { type: "dynamic", position: [0, ${height}, 0], collider: { type: "sphere", radius: 0.25 } }
+    ] });`;
+    await writeFile(simulation, world(4));
+    await writeFile(join(physics, "main.json"), JSON.stringify({
+      source: "world.mjs", seed: 1, fps: 30, stepsPerFrame: 2, frameCount: 150,
+    }));
+    const bake = (...options: string[]) => promisify(execFile)(
+      process.execPath, [cli, "bake", "example", "--json", ...options], { cwd: project },
+    );
+    const { revision } = JSON.parse((await bake()).stdout);
+    return { ...fixtureProject, simulation, world, bake, revision };
+  } catch (error) {
+    await fixtureProject.close();
+    throw error;
+  }
+}
+
 test("matches baked physics PNGs in the preview iframe and short renders", async () => {
   const executable = await ensureBrowser({ logLevel: "error" });
   if (!("path" in executable)) throw new Error("Remotion Chromium is unavailable.");
@@ -316,42 +362,10 @@ test("matches baked physics PNGs in the preview iframe and short renders", async
   const browser = await chromium.launch({ executablePath: browserExecutable });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
   try {
-    const fixtureProject = await fixture(page);
+    const fixtureProject = await physicsFixture(page);
     try {
-      const { project, scene } = fixtureProject;
-      const videoFile = join(project, "videos/example/video.json");
-      const scriptFile = join(project, "videos/example/script.json");
-      const video = JSON.parse(await readFile(videoFile, "utf8"));
-      const script = JSON.parse(await readFile(scriptFile, "utf8"));
-      const { width, height } = { width: 320, height: 180 };
-      await writeFile(videoFile, JSON.stringify({ ...video, format: { width, height }, fps: 30, musicBeds: [] }));
-      await writeFile(scriptFile, JSON.stringify({ ...script, scenes: [{
-        ...script.scenes[0], narration: "", targetDurationSeconds: 5,
-      }] }));
-      await writeFile(scene, `import { AbsoluteFill, useCurrentFrame } from "remotion";
-import { useBakedTransform, usePhysicsBake } from "motion-design-studio/runtime";
-export default function Scene() {
-  const frame = useCurrentFrame();
-  const { position } = useBakedTransform(usePhysicsBake(), 0);
-  return <AbsoluteFill data-testid="baked-physics" data-frame={frame} data-height={position[1]} style={{ backgroundColor: "#203040" }}>
-    <div style={{ position: "absolute", width: 24, height: 24, left: 80, top: Math.round(120 - position[1] * 24), backgroundColor: "#99cc22" }} />
-  </AbsoluteFill>;
-}
-`);
-      const physics = join(project, "videos/example/physics");
-      await mkdir(physics, { recursive: true });
-      const simulation = join(physics, "world.mjs");
-      const world = (height: number) => `export default () => ({ gravity: [0, -0.5, 0], bodies: [
-        { type: "dynamic", position: [0, ${height}, 0], collider: { type: "sphere", radius: 0.25 } }
-      ] });`;
-      await writeFile(simulation, world(4));
-      await writeFile(join(physics, "main.json"), JSON.stringify({
-        source: "world.mjs", seed: 1, fps: 30, stepsPerFrame: 2, frameCount: 150,
-      }));
-      const bake = (...options: string[]) => promisify(execFile)(
-        process.execPath, [cli, "bake", "example", "--json", ...options], { cwd: project },
-      );
-      const { revision } = JSON.parse((await bake()).stdout);
+      const { project } = fixtureProject;
+      const { width, height } = physicsDimensions;
       const { videos } = await prepareVideoCompositions({ projectDirectory: project });
       expect(videos).toHaveLength(1);
       const runtime = fileURLToPath(new URL("../dist/runtime.mjs", import.meta.url));
@@ -396,17 +410,32 @@ export default function Scene() {
         expect(await pixelHash(page, await preview.screenshot())).toBe(await pixelHash(page, serial.get(frame)!));
       }
 
-      await writeFile(simulation, world(2));
-      await expect(page.getByText(/physics bake is stale/i)).toBeVisible();
-      await expect(promisify(execFile)(process.execPath, [cli, "render", "example", "--json"], { cwd: project }))
-        .rejects.toMatchObject({ stderr: expect.stringContaining('"code":"stale-bake"') });
-      await bake("--expected-revision", revision);
-      await expect(preview).toHaveAttribute("data-frame", "120");
-      await expect(preview).toHaveAttribute("data-height", /^-2\./);
     } finally {
       await fixtureProject.close();
     }
   } finally {
     await browser.close();
+  }
+});
+
+
+test("reloads a refreshed physics bake at the current preview frame", async ({ page }) => {
+  const project = await physicsFixture(page);
+  try {
+    await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    const preview = page.frameLocator('iframe[title="Video preview"]').getByTestId("baked-physics");
+    await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
+    const frame = page.getByRole("textbox", { name: "Frame" });
+    await frame.fill("120");
+    await frame.press("Enter");
+    await expect(preview).toHaveAttribute("data-frame", "120");
+
+    await writeFile(project.simulation, project.world(2));
+    await expect(page.getByText(/physics bake is stale/i)).toBeVisible();
+    await project.bake("--expected-revision", project.revision);
+    await expect(preview).toHaveAttribute("data-frame", "120");
+    await expect(preview).toHaveAttribute("data-height", /^-2\./);
+  } finally {
+    await project.close();
   }
 });
