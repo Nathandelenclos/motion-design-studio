@@ -32,11 +32,11 @@ Choose the in-memory FIFO. A browser reconnect needs the running server's state.
 
 ### Ownership and lifetime
 
-The `render` context owns the queue. Studio creates one instance for the launch and its canonical project root. All tabs share it. Bound pending work and recent results separately. Reject a start when the queue is full and evict the oldest terminal results first. Never evict active jobs.
+The `render` context owns the queue. Studio creates one instance for the launch and its canonical project root. All tabs share it. Bound queued jobs and recent results separately. Reject a start when the queue is full and evict the oldest terminal results first. Never evict active jobs.
 
 Reserve the target and enqueue in one operation. Reject a duplicate target while its job is queued, rendering or awaiting cancellation. Run distinct targets in arrival order. Hold the single execution slot through worker cleanup. Reuse `RenderVideoUseCase` and the renderer port. The synchronous CLI keeps its result and numbered exports.
 
-A disconnect leaves jobs running. On shutdown, stop admission, drop pending work, request cancellation of the running job and await cleanup. A new launch gets fresh credentials and an empty queue, even after a crash. Never replay a job or infer its outcome from a file left on disk.
+The rendering job and queued jobs survive a disconnect. On shutdown, stop admission, drop queued jobs, request cancellation of the rendering job and await cleanup. A new launch gets fresh credentials and an empty queue, even after a crash. Never replay a job or infer its outcome from a file left on disk.
 
 ### Job lifecycle
 
@@ -86,7 +86,7 @@ The user can close a tab and recover progress from the same launch. A new Studio
 
 ### Negative
 
-Restart loses pending work and job history. A crash can leave temporary files. V1 has no cross-process lock. Another Studio launch or a CLI render can run at the same time, compete for resources or change an output between a revision check and a write. The browser controls leave the network gaps described above.
+Restart loses queued jobs, any rendering job and job history. A crash can leave temporary files. V1 has no cross-process lock. Another Studio launch or a CLI render can run at the same time, compete for resources or change an output between a revision check and a write. The browser controls leave the network gaps described above.
 
 ### Follow-up
 
