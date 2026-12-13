@@ -1,0 +1,282 @@
+import { constants } from "node:fs";
+import {
+	copyFile,
+	cp,
+	link,
+	lstat,
+	mkdir,
+	mkdtemp,
+	realpath,
+	rm,
+	writeFile,
+} from "node:fs/promises";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
+import type { BundlerInternals } from "@remotion/bundler";
+import type { RenderMediaOptions } from "@remotion/renderer";
+import {
+	RenderError,
+	type VideoRenderer,
+} from "../application/ports/video-renderer.js";
+import { createRemotionEntry } from "./remotion-entry.js";
+
+export class RemotionVideoRenderer implements VideoRenderer {
+	async render({
+		projectDirectory,
+		video,
+		reportProgress,
+	}: Parameters<VideoRenderer["render"]>[0]) {
+		const root = await realpath(projectDirectory);
+		const videoDirectory = join(root, "videos", video.id);
+		const out = join(videoDirectory, "out");
+		await assertLocalDirectory(videoDirectory);
+		await mkdir(out).catch((error: NodeJS.ErrnoException) => {
+			if (error.code !== "EEXIST") throw error;
+		});
+		await assertLocalDirectory(out);
+
+		const work = await mkdtemp(join(out, ".render-"));
+		try {
+			const publicDir = join(work, "public");
+			await mkdir(publicDir);
+			for (const asset of [
+				"assets",
+				"library",
+				`videos/${video.id}/audio`,
+				`videos/${video.id}/physics`,
+			]) {
+				await stageAssets(root, asset, publicDir);
+			}
+
+			const entryPoint = join(work, "entry.jsx");
+			await writeFile(entryPoint, await createRemotionEntry(root, video));
+			const { bundle } = await import("@remotion/bundler");
+			const { selectComposition, renderMedia } = await import(
+				"@remotion/renderer"
+			);
+			const extension = video.codec === "gif" ? "gif" : "mp4";
+			const outputLocation = join(work, `video.${extension}`);
+			const gif =
+				video.codec === "gif"
+					? gifTiming(video.durationInFrames, video.fps)
+					: undefined;
+
+			reportProgress?.("bundle", 0);
+			let compilationError: string | undefined;
+			const serveUrl = await bundle({
+				entryPoint,
+				outDir: join(work, "bundle"),
+				rootDir: root,
+				publicDir,
+				rspack: true,
+				// Each render generates a fresh entry point.
+				enableCaching: false,
+				ignoreRegisterRootWarning: true,
+				onProgress: (progress) => reportProgress?.("bundle", progress / 100),
+				rspackOverride: (config) => {
+					config.plugins ??= [];
+					config.plugins.push({
+						apply(
+							compiler: ReturnType<
+								typeof BundlerInternals.createRspackCompiler
+							>,
+						) {
+							compiler.hooks.done.tap(
+								"MotionDesignStudioDiagnostics",
+								(stats) => {
+									const error = stats.toJson({ all: false, errors: true })
+										.errors?.[0];
+									if (error)
+										compilationError = describeCompilationError(
+											root,
+											compiler.context,
+											error,
+										);
+								},
+							);
+						},
+					});
+					config.resolve ??= {};
+					config.resolve.alias = {
+						...config.resolve.alias,
+						"motion-design-studio/runtime$": fileURLToPath(
+							new URL("./runtime.mjs", import.meta.url),
+						),
+					};
+					return config;
+				},
+			}).catch(() => {
+				throw new RenderError(
+					"check-failed",
+					compilationError ?? "Could not bundle the video scenes.",
+				);
+			});
+
+			reportProgress?.("render", 0);
+			const browserOptions = {
+				logLevel: "error",
+				onBrowserDownload() {
+					reportProgress?.("browser-download", 0);
+					return { version: null, onProgress: () => {} };
+				},
+			} as const;
+			try {
+				const composition = await selectComposition({
+					serveUrl,
+					id: video.id,
+					...browserOptions,
+				});
+				await renderMedia({
+					composition,
+					serveUrl,
+					codec: video.codec,
+					outputLocation,
+					...browserOptions,
+					...gif?.options,
+					onProgress: ({ progress }) =>
+						reportProgress?.("render", Math.min(progress, 0.99)),
+				});
+			} catch {
+				throw new RenderError("check-failed", "Could not encode the video.");
+			}
+			await assertLocalDirectory(out);
+			const file = await publishRender(
+				outputLocation,
+				out,
+				video.id,
+				extension,
+			);
+			reportProgress?.("render", 1);
+			return {
+				path: `videos/${video.id}/out/${file}`,
+				durationSeconds:
+					gif?.durationSeconds ?? video.durationInFrames / video.fps,
+			};
+		} finally {
+			await rm(work, { recursive: true, force: true });
+		}
+	}
+}
+
+function describeCompilationError(
+	root: string,
+	context: string,
+	error: { moduleName?: string; loc?: string; message: string },
+) {
+	const file = relative(root, resolve(context, error.moduleName ?? ""));
+	const message = stripVTControlCharacters(error.message);
+	const missingImport = message.includes("Module not found:");
+	const reason = message.includes("Syntax Error:")
+		? "Syntax error in the scene source."
+		: missingImport
+			? "A module import could not be resolved."
+			: "The source could not be compiled.";
+	if (
+		isAbsolute(file) ||
+		file.startsWith(`..${sep}`) ||
+		!/^[\p{L}\p{N}._ /\\-]{1,255}$/u.test(file) ||
+		file === ".."
+	) {
+		return `Could not bundle the video scenes. ${reason}`;
+	}
+	// The resolver's locations refer to transpiled code.
+	const line = missingImport
+		? undefined
+		: (error.loc?.match(/^[1-9]\d{0,8}/)?.[0] ??
+			message.match(
+				/^[│ ]*╭─\[(?:[^\n\]]+:)?([1-9]\d{0,8}):\d{1,9}\]/mu,
+			)?.[1] ??
+			message.match(/^[│ ]*([1-9]\d{0,8}) *│[^\n]*\n[│ ]*·/mu)?.[1]);
+	const location = file.split(sep).join("/");
+	return `Could not compile ${location}${line ? `:${line}` : ""}. ${reason}`;
+}
+
+function gifTiming(frames: number, fps: number) {
+	const everyNthFrame = Math.ceil(fps / 50);
+	const duration = Math.max(2, Math.round((frames * 100) / fps));
+	let end = Math.floor((frames - 1) / everyNthFrame) * everyNthFrame;
+	// Keep the last frame visible for at least 2 cs so decoders do not replace its delay.
+	if (duration - Math.round((end * 100) / fps) < 2) end -= everyNthFrame;
+	const delay = duration - Math.round((end * 100) / fps);
+	const options: Pick<
+		RenderMediaOptions,
+		"everyNthFrame" | "frameRange" | "ffmpegOverride"
+	> = {
+		everyNthFrame,
+		frameRange: [0, end],
+		ffmpegOverride: ({ type, args }) =>
+			type === "stitcher"
+				? [
+						...args.slice(0, -1),
+						"-final_delay",
+						String(delay),
+						...args.slice(-1),
+					]
+				: args,
+	};
+	return { options, durationSeconds: duration / 100 };
+}
+
+async function assertLocalDirectory(directory: string) {
+	if (
+		(await realpath(directory)) !== directory ||
+		!(await lstat(directory)).isDirectory()
+	) {
+		throw new RenderError(
+			"forbidden",
+			"The video output must be a local directory.",
+		);
+	}
+}
+
+async function stageAssets(root: string, asset: string, publicDir: string) {
+	const source = join(root, asset);
+	const info = await lstat(source).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== "ENOENT") throw error;
+	});
+	if (!info) return;
+	if (!info.isDirectory())
+		throw new RenderError(
+			"forbidden",
+			"Asset roots must be local directories.",
+		);
+	await cp(source, join(publicDir, asset), {
+		recursive: true,
+		async filter(path) {
+			const entry = await lstat(path);
+			if (entry.isFile() || entry.isDirectory()) return true;
+			throw new RenderError(
+				"forbidden",
+				"Assets must be regular files or directories.",
+			);
+		},
+	});
+}
+
+async function publishRender(
+	source: string,
+	directory: string,
+	slug: string,
+	extension: string,
+) {
+	for (let index = 1; ; index++) {
+		const file = `${slug}${index === 1 ? "" : `-${index}`}.${extension}`;
+		const destination = join(directory, file);
+		try {
+			await link(source, destination).catch((error: NodeJS.ErrnoException) => {
+				if (
+					["EXDEV", "EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(
+						error.code ?? "",
+					)
+				) {
+					return copyFile(source, destination, constants.COPYFILE_EXCL);
+				}
+				throw error;
+			});
+			return file;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		}
+	}
+}

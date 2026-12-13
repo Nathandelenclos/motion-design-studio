@@ -9,6 +9,6 @@ export const videoFileSchema = z.strictObject({
     height: z.int().positive().multipleOf(2).max(7680),
   }),
   fps: z.int().positive().max(240),
-  render: z.strictObject({ codec: z.literal("h264") }),
+  render: z.strictObject({ codec: z.enum(["h264", "gif"]) }),
   musicBeds: z.array(musicBedSchema).optional(),
 });

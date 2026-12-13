@@ -1,0 +1,432 @@
+import {
+	link,
+	mkdir,
+	mkdtemp,
+	readFile,
+	readdir,
+	rm,
+	symlink,
+	writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type BundlerInternals, bundle } from "@remotion/bundler";
+import { renderMedia, selectComposition } from "@remotion/renderer";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { commands } from "../catalog/compose.js";
+import { runCli } from "./run.js";
+
+vi.mock("@remotion/bundler", () => ({ bundle: vi.fn() }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+	const fs = await importOriginal<typeof import("node:fs/promises")>();
+	return { ...fs, link: vi.fn(fs.link) };
+});
+vi.mock("@remotion/renderer", () => ({
+	renderMedia: vi.fn(),
+	selectComposition: vi.fn(),
+}));
+
+const output = { log: vi.fn(), error: vi.fn() };
+let temporary: string;
+let project: string;
+let directory: string;
+
+beforeEach(async () => {
+	vi.resetAllMocks();
+	temporary = await mkdtemp(join(tmpdir(), "mds-render-"));
+	project = join(temporary, "project");
+	directory = join(project, "videos", "example");
+	expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
+	output.log.mockClear();
+	const scriptPath = join(directory, "script.json");
+	const script = JSON.parse(await readFile(scriptPath, "utf8"));
+	script.scenes = script.scenes.slice(0, 1);
+	await writeFile(scriptPath, JSON.stringify(script));
+	const videoPath = join(directory, "video.json");
+	const video = JSON.parse(await readFile(videoPath, "utf8"));
+	delete video.musicBeds;
+	await writeFile(videoPath, JSON.stringify(video));
+	vi.mocked(bundle).mockResolvedValue("bundle");
+	vi.mocked(selectComposition).mockResolvedValue({
+		id: "example",
+		width: 1920,
+		height: 1080,
+		fps: 30,
+		durationInFrames: 90,
+		props: {},
+		defaultProps: {},
+		defaultCodec: null,
+		defaultOutName: null,
+		defaultVideoImageFormat: null,
+		defaultPixelFormat: null,
+		defaultProResProfile: null,
+		defaultSampleRate: null,
+	});
+	vi.mocked(renderMedia).mockImplementation(
+		async ({ onProgress, outputLocation }) => {
+			onProgress?.({
+				progress: 0.5,
+				renderedFrames: 45,
+				encodedFrames: 0,
+				encodedDoneIn: null,
+				renderedDoneIn: null,
+				renderEstimatedTime: 50,
+				stitchStage: "encoding",
+			});
+			await writeFile(String(outputLocation), "rendered video");
+			return { buffer: null, slowestFrames: [], contentType: "video/mp4" };
+		},
+	);
+});
+
+afterEach(async () => {
+	await rm(temporary, { recursive: true, force: true });
+});
+
+describe("render command", () => {
+	it("disables the persistent bundle cache for the temporary render entry", async () => {
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+		expect(bundle).toHaveBeenCalledWith(
+			expect.objectContaining({ enableCaching: false }),
+		);
+	});
+
+	it("finds the generated video, shows progress and prints its output path and duration", async () => {
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+		expect(commands.render.effects).toEqual([
+			"runs-code",
+			"write-project-files",
+		]);
+		expect(output.error).toHaveBeenCalledWith("Rendering 50%");
+		expect(output.log).toHaveBeenLastCalledWith(
+			"videos/example/out/example.mp4 (3 s)",
+		);
+		expect(await readFile(join(directory, "out", "example.mp4"), "utf8")).toBe(
+			"rendered video",
+		);
+		expect(renderMedia).toHaveBeenCalledWith(
+			expect.objectContaining({
+				codec: "h264",
+				composition: expect.objectContaining({ durationInFrames: 90, fps: 30 }),
+			}),
+		);
+	});
+
+	it("uses the GIF codec saved in the video and preserves earlier exports", async () => {
+		const file = join(directory, "video.json");
+		const video = JSON.parse(await readFile(file, "utf8"));
+		video.render.codec = "gif";
+		await writeFile(file, JSON.stringify(video));
+		const previous = join(directory, "out", "example.gif");
+		await writeFile(previous, "previous export");
+
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+		expect(output.log).toHaveBeenLastCalledWith(
+			"videos/example/out/example-2.gif (3 s)",
+		);
+		expect(renderMedia).toHaveBeenCalledWith(
+			expect.objectContaining({ codec: "gif" }),
+		);
+		expect(await readFile(previous, "utf8")).toBe("previous export");
+		expect(JSON.parse(await readFile(file, "utf8")).render).toEqual({
+			codec: "gif",
+		});
+	});
+
+	it("samples a high-frame-rate GIF and holds its last frame through the end", async () => {
+		const videoPath = join(directory, "video.json");
+		const scriptPath = join(directory, "script.json");
+		const video = JSON.parse(await readFile(videoPath, "utf8"));
+		const script = JSON.parse(await readFile(scriptPath, "utf8"));
+		video.render.codec = "gif";
+		video.fps = 120;
+		script.scenes[0].targetDurationSeconds = 13 / 120;
+		await writeFile(videoPath, JSON.stringify(video));
+		await writeFile(scriptPath, JSON.stringify(script));
+		const composition = await selectComposition({
+			serveUrl: "bundle",
+			id: "example",
+		});
+		vi.mocked(selectComposition).mockResolvedValue({
+			...composition,
+			fps: 120,
+			durationInFrames: 13,
+		});
+
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+		expect(output.log).toHaveBeenLastCalledWith(
+			"videos/example/out/example.gif (0.11 s)",
+		);
+		const [encoding] = vi.mocked(renderMedia).mock.lastCall ?? [];
+		expect(encoding).toMatchObject({ everyNthFrame: 3, frameRange: [0, 9] });
+		expect(
+			encoding?.ffmpegOverride?.({ type: "stitcher", args: ["video.gif"] }),
+		).toEqual(["-final_delay", "3", "video.gif"]);
+	});
+
+	it.each([
+		{ args: [] },
+		{ args: ["../example"] },
+		{ args: ["example", "unexpected"] },
+	])(
+		"rejects invalid arguments before running scene code ($args)",
+		async ({ args }) => {
+			expect(await runCli(["render", ...args], output, project)).toBe(2);
+			expect(bundle).not.toHaveBeenCalled();
+		},
+	);
+
+	it("reports an unknown video without running scene code", async () => {
+		expect(await runCli(["render", "missing"], output, project)).toBe(1);
+		expect(output.error).toHaveBeenLastCalledWith("Video not found.");
+		expect(bundle).not.toHaveBeenCalled();
+	});
+
+	it("rejects an output directory that points outside the project", async () => {
+		const out = join(directory, "out");
+		const outside = join(temporary, "outside");
+		await mkdir(outside);
+		await rm(out, { recursive: true });
+		await symlink(outside, out, "dir");
+
+		expect(await runCli(["render", "example"], output, project)).toBe(1);
+		expect(bundle).not.toHaveBeenCalled();
+		expect(await readdir(outside)).toEqual([]);
+	});
+
+	it.each([
+		{
+			path: "assets/images/linked.svg",
+			kind: "file",
+			message: "Assets must be regular files or directories.",
+		},
+		{
+			path: "assets",
+			kind: "dir",
+			message: "Asset roots must be local directories.",
+		},
+		{
+			path: "videos/example/scenes/intro.tsx",
+			kind: "file",
+			message: "Expected a local file at videos/example/scenes/intro.tsx.",
+		},
+		{
+			path: "theme/tokens.json",
+			kind: "file",
+			message: "Expected a local file at theme/tokens.json.",
+		},
+		{
+			path: "theme/sounds.json",
+			kind: "file",
+			message: "Expected a local file at theme/sounds.json.",
+		},
+	] as const)(
+		"refuses a symlink at $path before bundling",
+		async ({ path, kind, message }) => {
+			const outside = join(temporary, "outside");
+			if (kind === "dir") await mkdir(outside);
+			else await writeFile(outside, "outside");
+			const target = join(project, path);
+			await rm(target, { recursive: true, force: true });
+			await symlink(outside, target, kind);
+
+			expect(await runCli(["render", "example"], output, project)).toBe(1);
+			expect(output.error).toHaveBeenLastCalledWith(message);
+			expect(bundle).not.toHaveBeenCalled();
+			expect(await readdir(join(directory, "out"))).toEqual([]);
+		},
+	);
+
+	it("stages regular assets at their project-relative paths for the renderer", async () => {
+		const paths = [
+			"assets/images/icon.svg",
+			"library/sfx/pop.wav",
+			"videos/example/audio/voice.wav",
+			"videos/example/physics/body.bin",
+		];
+		for (const path of paths) await writeFile(join(project, path), path);
+		vi.mocked(bundle).mockImplementationOnce(async (...[options]) => {
+			if (typeof options === "string" || !options.publicDir)
+				throw new Error("Missing public directory");
+			for (const path of paths)
+				expect(await readFile(join(options.publicDir, path), "utf8")).toBe(
+					path,
+				);
+			return "bundle";
+		});
+
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+	});
+
+	it("announces the first browser download on stderr and emits a single JSON result", async () => {
+		const composition = await selectComposition({
+			serveUrl: "bundle",
+			id: "example",
+		});
+		vi.mocked(selectComposition).mockImplementationOnce(
+			async ({ onBrowserDownload }) => {
+				const download = onBrowserDownload?.({ chromeMode: "headless-shell" });
+				expect(download?.version).toBeNull();
+				expect(output.error).toHaveBeenLastCalledWith(
+					"Downloading Chrome Headless Shell...",
+				);
+				expect(output.log).not.toHaveBeenCalled();
+				return composition;
+			},
+		);
+
+		expect(await runCli(["render", "example", "--json"], output, project)).toBe(
+			0,
+		);
+		expect(output.log.mock.calls).toEqual([
+			[
+				JSON.stringify({
+					path: "videos/example/out/example.mp4",
+					durationSeconds: 3,
+				}),
+			],
+		]);
+	});
+
+	it("rejects duplicate JSON flags and writes a JSON error", async () => {
+		expect(
+			await runCli(["render", "example", "--json", "--json"], output, project),
+		).toBe(2);
+		expect(JSON.parse(output.error.mock.lastCall?.[0])).toMatchObject({
+			code: "invalid-input",
+		});
+		expect(output.log).not.toHaveBeenCalled();
+		expect(bundle).not.toHaveBeenCalled();
+	});
+
+	it.each(["EXDEV", "EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"])(
+		"copies a completed export without overwriting an earlier file when linking fails with %s",
+		async (code) => {
+			const previous = join(directory, "out", "example.mp4");
+			await writeFile(previous, "previous export");
+			vi.mocked(link).mockRejectedValue(
+				Object.assign(new Error("Cannot link"), { code }),
+			);
+
+			expect(await runCli(["render", "example"], output, project)).toBe(0);
+			expect(await readFile(previous, "utf8")).toBe("previous export");
+			expect(
+				await readFile(join(directory, "out", "example-2.mp4"), "utf8"),
+			).toBe("rendered video");
+			expect((await readdir(join(directory, "out"))).sort()).toEqual([
+				"example-2.mp4",
+				"example.mp4",
+			]);
+		},
+	);
+
+	it.each([
+		{
+			name: "a syntax error with a colored code frame",
+			message: [
+				"Module build failed (from builtin:swc-loader):",
+				"  ├─▶   × Syntax Error: Expression expected",
+				"\u001b[2m  │   \u001b[0m\u001b[2m1\u001b[0m │ export default function Intro() {",
+				"\u001b[2m  │   \u001b[0m\u001b[2m2\u001b[0m │ return <div>{</div>; } // private-value",
+				"\u001b[2m  │   \u001b[0m   · \u001b[35;1m          ─\u001b[0m",
+			].join("\n"),
+			reason: "Syntax error in the scene source.",
+			suffix: ":2",
+		},
+		{
+			name: "a syntax error without a location",
+			message:
+				"Module build failed (from builtin:swc-loader):\nSyntax Error: private-value",
+			reason: "Syntax error in the scene source.",
+			suffix: "",
+		},
+		{
+			name: "a missing import whose location refers to compiled code",
+			message: [
+				"Module not found: Can't resolve './private-value' in '/project'",
+				"   ╭─[41:0]",
+				'41 │ import missing from "./private-value";',
+				"   · ──────────────────────────────────────",
+			].join("\n"),
+			loc: "41:1-37",
+			reason: "A module import could not be resolved.",
+			suffix: "",
+		},
+		{
+			name: "a syntax error with a location in the code frame header",
+			message:
+				"Syntax Error: Expression expected\n   ╭─[5:7]\n 5 │ private-value",
+			reason: "Syntax error in the scene source.",
+			suffix: ":5",
+		},
+	])(
+		"reports $name without printing source or build internals",
+		async ({ message, loc, reason, suffix }) => {
+			vi.mocked(bundle).mockImplementationOnce(async (...[options]) => {
+				if (typeof options === "string")
+					throw new Error("Missing bundle options");
+				const config = await options.rspackOverride?.({});
+				const [diagnostics] = config?.plugins ?? [];
+				if (
+					!diagnostics ||
+					typeof diagnostics !== "object" ||
+					!("apply" in diagnostics) ||
+					!options.rootDir
+				) {
+					throw new Error("Missing the diagnostics plugin");
+				}
+				const stats = {
+					toJson: () => ({
+						errors: [
+							{ moduleName: "./videos/example/scenes/intro.tsx", message, loc },
+						],
+					}),
+				};
+				const compiler = {
+					context: options.rootDir,
+					hooks: {
+						done: {
+							tap: (
+								_name: string,
+								callback: (compilation: typeof stats) => void,
+							) => callback(stats),
+						},
+					},
+				};
+				diagnostics.apply(
+					compiler as unknown as ReturnType<
+						typeof BundlerInternals.createRspackCompiler
+					>,
+				);
+				throw new Error("Bundling failed");
+			});
+
+			expect(
+				await runCli(["render", "example", "--json"], output, project),
+			).toBe(1);
+			expect(output.error).toHaveBeenLastCalledWith(
+				JSON.stringify({
+					code: "check-failed",
+					message: `Could not compile videos/example/scenes/intro.tsx${suffix}. ${reason}`,
+				}),
+			);
+			expect(output.log).not.toHaveBeenCalled();
+		},
+	);
+
+	it("cleans up an interrupted export and keeps raw errors out of CLI output", async () => {
+		vi.mocked(renderMedia).mockImplementationOnce(
+			async ({ outputLocation }) => {
+				await writeFile(String(outputLocation), "partial export");
+				throw new Error("private-value");
+			},
+		);
+
+		expect(await runCli(["render", "example"], output, project)).toBe(1);
+		expect(output.error).toHaveBeenLastCalledWith(
+			"Could not encode the video.",
+		);
+		expect(await readdir(join(directory, "out"))).toEqual([]);
+		expect(output.log).not.toHaveBeenCalled();
+	});
+});

@@ -22,6 +22,10 @@
     "test:ci-scripts": "node --test \".github/scripts/*.test.js\"",
     "prepare": "lefthook install"
   },
+  "dependencies": {
+    "@remotion/bundler": "4.0.549",
+    "@remotion/renderer": "4.0.549"
+  },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
     "@commitlint/cli": "21.3.0",

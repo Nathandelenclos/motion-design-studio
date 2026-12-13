@@ -411,6 +411,21 @@ describe("video compositions", () => {
     expect(videos).toMatchObject([{ durationInFrames: expectedFrames }]);
   });
 
+  it("uses cumulative frame boundaries for the scenes of a composition", async () => {
+    await writeVideo("landscape", video(1920, 1080, 30), [0.05, 0.05, 0.05]);
+
+    const { videos } = await prepareVideoCompositions({ projectDirectory: project });
+
+    expect(videos).toMatchObject([{
+      durationInFrames: 5,
+      scenes: [
+        { id: "scene-1", from: 0, durationInFrames: 2 },
+        { id: "scene-2", from: 2, durationInFrames: 1 },
+        { id: "scene-3", from: 3, durationInFrames: 2 },
+      ],
+    }]);
+  });
+
   it("keeps valid videos available and reports errors by file and field", async () => {
     await writeVideo("bad-format", video(1081, 1080, 30));
     await writeVideo("broken-json", "{");

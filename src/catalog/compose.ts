@@ -4,8 +4,9 @@ import process from "node:process";
 import { CreateProjectUseCase, initCommand } from "../project/index.js";
 import { NodeDependencyInstaller } from "../project/infrastructure/node-dependency-installer.js";
 import { NodeProjectDirectory } from "../project/infrastructure/node-project-directory.js";
-import { PrepareVideoCompositionsUseCase } from "../render/index.js";
+import { PrepareVideoCompositionsUseCase, renderCommand, RenderVideoUseCase } from "../render/index.js";
 import { NodeVideoFiles } from "../render/infrastructure/node-video-files.js";
+import { RemotionVideoRenderer } from "../render/infrastructure/remotion-video-renderer.js";
 import { CheckScriptUseCase, scriptCommand, scriptWriteCommand } from "../script/index.js";
 import { NodeScriptReader } from "../script/infrastructure/node-script-reader.js";
 import {
@@ -40,6 +41,7 @@ export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"
   new PrepareVideoCompositionsUseCase(new NodeVideoFiles(), checkScript).execute(input);
 
 export const commands = {
+  render: renderCommand(new RenderVideoUseCase(prepareVideoCompositions, new RemotionVideoRenderer())),
   script: scriptCommand(checkScript, documents),
   "script-write": scriptWriteCommand(writeDocument),
   theme: themeCommand(documents),
