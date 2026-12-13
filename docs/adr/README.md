@@ -23,6 +23,7 @@ One file per durable decision that is costly to undo: `docs/adr/NNNN-title-in-ke
 | [0017](0017-vendor-geist-and-geist-mono-for-the-studio-ui.md) | Vendor Geist and Geist Mono for the Studio UI | Accepted |
 | [0018](0018-queue-local-renders-per-studio-launch.md) | Queue local renders per Studio launch | Accepted |
 | [0019](0019-supervise-each-studio-render-in-a-child-process.md) | Supervise each Studio render in a child process | Accepted |
+| [0020](0020-confirm-studio-voice-generation-once-per-narration-plan.md) | Confirm Studio voice generation once per narration plan | Accepted |
 
 ## Lifecycle
 
