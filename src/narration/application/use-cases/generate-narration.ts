@@ -40,6 +40,7 @@ type VoiceScope = Readonly<{
 
 type VoiceInput = Readonly<{
 	videoSlug: string;
+	sceneId?: string;
 	estimateOnly?: boolean;
 	maxCost?: number;
 }>;
@@ -83,10 +84,11 @@ function providerError(
 			: kind === "cancelled"
 				? "cancelled"
 				: "provider-failed";
-	const message =
-		kind === "missing-key" && provider === "openai"
-			? "Set OPENAI_API_KEY to generate OpenAI narration."
-			: failureMessages[kind];
+	let message = failureMessages[kind];
+	if (kind === "missing-key") {
+		if (provider === "openai") message = "Set OPENAI_API_KEY to generate OpenAI narration.";
+		if (provider === "elevenlabs") message = "Set ELEVENLABS_API_KEY to generate ElevenLabs narration.";
+	}
 	return new NarrationError(code, message);
 }
 
@@ -128,12 +130,18 @@ export class GenerateNarrationUseCase {
 		}
 	}
 
-	async prepare(videoSlug: string, scope: VoiceScope) {
+	async prepare(videoSlug: string, scope: VoiceScope, sceneId?: string) {
 		const scenes = await this.readScenes(videoSlug, scope);
+		if (sceneId && !scenes.some(({ id }) => id === sceneId))
+			throw new NarrationError("not-found", "The requested narration scene does not exist.");
 		const plan = scenes.map((scene): ScenePlan => {
 			const ref = { videoSlug, sceneId: scene.id };
 			if (!scene.narration.trim()) return { scene, ref };
 			const target = this.clips.read(ref);
+			if (sceneId && scene.id !== sceneId)
+				return target.clip?.request.narration === scene.narration
+					? { scene, ref, target }
+					: { scene, ref };
 			if (!this.synth) {
 				if (target.clip?.request.narration === scene.narration)
 					return { scene, ref, target };
@@ -167,7 +175,7 @@ export class GenerateNarrationUseCase {
 		}
 		const batch = [...jobs.values()].map((job) => ({
 			...job,
-			cached: cached.get(job.key),
+			cached: reusableClip(cached.get(job.key), job.key, job.estimate),
 		}));
 		const estimate = cost(
 			batch.reduce((sum, job) => sum + (job.cached ? 0 : job.estimate), 0),
@@ -179,6 +187,7 @@ export class GenerateNarrationUseCase {
 		const { plan, batch, estimate } = await this.prepare(
 			input.videoSlug,
 			scope,
+			input.sceneId,
 		);
 		if (input.estimateOnly) return { estimate };
 		const completed = new Map<string, NarrationClip>();
@@ -273,7 +282,7 @@ export class GenerateNarrationUseCase {
 			const clip = completed.get(scene.id);
 			const start = startSeconds;
 			startSeconds += sceneDurationSeconds(scene, clip?.durationSeconds);
-			return clip
+			return clip && (!input.sceneId || input.sceneId === scene.id)
 				? [
 						{
 							sceneId: scene.id,
@@ -457,6 +466,7 @@ export class GenerateNarrationUseCase {
 						requestVersion: synth.requestVersion,
 						generationKey: key,
 						usage: { units: usage, cost: actualCost },
+						wordTimings: result.wordTimings ?? [],
 					},
 					result.audio,
 					revision,

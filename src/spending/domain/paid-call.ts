@@ -65,6 +65,7 @@ export type Owner = Readonly<{
 export type Outcome = (typeof outcomes)[number];
 export type Usage = Readonly<{
 	characters?: number;
+	credits?: number;
 	seconds?: number;
 	inputTokens?: number;
 	outputTokens?: number;
@@ -207,7 +208,7 @@ export function readClaim(input: unknown): Claim {
 export function readUsage(input: unknown): Usage {
 	const units = record(input);
 	const usage: Record<string, number> = {};
-	for (const unit of ["characters", "seconds", "inputTokens", "outputTokens"]) {
+	for (const unit of ["characters", "credits", "seconds", "inputTokens", "outputTokens"]) {
 		const amount = units[unit];
 		if (amount === undefined) continue;
 		if (

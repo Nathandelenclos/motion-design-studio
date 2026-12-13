@@ -77,6 +77,24 @@ Set `OPENAI_API_KEY` in the environment for OpenAI Realtime narration. The comma
 text. Narration is limited to 2,000 UTF-8 bytes per scene. See [ADR-0011](docs/adr/0011-synthesize-openai-narration-over-the-realtime-api-on-nodes-built-in-websocket.md)
 for the reservation, pricing and settlement rules.
 
+For ElevenLabs, set `ELEVENLABS_API_KEY` and pass `--elevenlabs-voice <voice-id>`.
+Use an API key restricted to Text to Speech. Rotate it in the ElevenLabs dashboard
+by revoking the old key and replacing the value in your shell environment.
+The supported Infinity voices are Eldrin (`6WwXjDDEMyNmFG95zycZ`), Talia
+(`OZ0L6eISlOejga3XjDFt`) and Elara (`WQP7cQUF5aAS6Axh5yaa`). The selected
+voice applies to the whole video unless you pass `--scene <scene-id>`.
+
+```sh
+motion-design-studio voice intro --elevenlabs-voice 6WwXjDDEMyNmFG95zycZ --scene opening --estimate-only
+```
+
+Eleven Multilingual v2 accepts up to 10,000 characters per scene. The quote uses
+the public rate of $0.08 per 1,000 characters. Credit deductions depend on the plan
+and are recorded separately. ElevenLabs returns 24 kHz WAV audio and character
+timings. The JSON sidecar stores word timings in seconds from the start of the clip.
+[API reference](https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps)
+· [Pricing](https://elevenlabs.io/pricing/api)
+
 ## Connect an MCP client
 
 Run `motion-design-studio mcp` from your project, or pass its directory with `--project`.

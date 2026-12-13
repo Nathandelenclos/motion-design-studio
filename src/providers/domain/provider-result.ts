@@ -16,6 +16,7 @@ export type ReportedUsage = Readonly<{
 	cost: Cost;
 	units: Readonly<{
 		characters?: number;
+		credits?: number;
 		seconds?: number;
 		inputTokens?: number;
 		outputTokens?: number;

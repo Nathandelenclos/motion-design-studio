@@ -35,6 +35,8 @@ type HandlerInput = {
     withRevision: boolean;
     estimateOnly: boolean;
     maxCost?: string;
+    elevenlabsVoice?: string;
+    sceneId?: string;
   };
   invocation: Invocation;
   json: boolean;
@@ -190,6 +192,8 @@ const handlers = {
           ...input,
           estimateOnly: values.estimateOnly,
           maxCost: values.maxCost === undefined ? undefined : Number(values.maxCost),
+          elevenlabsVoice: values.elevenlabsVoice,
+          sceneId: values.sceneId,
         },
         { ...spendingScope(invocation), entryPoint: "cli" },
       );
@@ -378,6 +382,8 @@ export async function runCli(
         withRevision: values["with-revision"] === true,
         estimateOnly: values["estimate-only"] === true,
         maxCost: typeof values["max-cost"] === "string" ? values["max-cost"] : undefined,
+        elevenlabsVoice: typeof values["elevenlabs-voice"] === "string" ? values["elevenlabs-voice"] : undefined,
+        sceneId: typeof values.scene === "string" ? values.scene : undefined,
       },
       invocation: scope,
       json,

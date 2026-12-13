@@ -12,6 +12,8 @@ const inputSchema = z.strictObject({
 		.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
 	estimateOnly: z.boolean().optional(),
 	maxCost: usdMicros.optional(),
+	elevenlabsVoice: z.string().regex(/^[A-Za-z0-9]{20}$/).optional(),
+	sceneId: z.string().regex(/^[a-z0-9-]+$/).optional(),
 });
 const outputSchema = z.strictObject({
 	estimate: usdMicros,
@@ -34,7 +36,7 @@ function parseInput(input: unknown) {
 	if (!parsed.success) {
 		throw new CommandError(
 			"invalid-input",
-			"Provide a video slug and a non-negative --max-cost in USD micros.",
+			"Provide a video slug and valid voice, scene and cost options.",
 		);
 	}
 	return parsed.data;
@@ -51,8 +53,16 @@ function mapNarrationError(error: unknown): never {
 type Scope = Parameters<GenerateNarrationUseCase["execute"]>[1];
 
 export function voiceCommand(
-	openNarration: (scope: Scope) => GenerateNarrationUseCase,
+	openNarration: (scope: Scope, elevenlabsVoice?: string) => GenerateNarrationUseCase,
 ) {
+	function open(scope: Scope, elevenlabsVoice?: string) {
+		try {
+			return openNarration(scope, elevenlabsVoice);
+		} catch (error) {
+			return mapNarrationError(error);
+		}
+	}
+
 	return {
 		name: "voice" as const,
 		description: "Generate narration clips for a video",
@@ -62,7 +72,7 @@ export function voiceCommand(
 		cli: {
 			positional: "videoSlug",
 			usage:
-				"voice <video-slug> [--estimate-only] [--max-cost <usd-micros>] [--json]",
+				"voice <video-slug> [--elevenlabs-voice <voice-id>] [--scene <scene-id>] [--estimate-only] [--max-cost <usd-micros>] [--json]",
 			flags: {
 				"estimate-only": {
 					type: "boolean",
@@ -72,13 +82,21 @@ export function voiceCommand(
 					type: "string",
 					description: "Maximum cost in millionths of a US dollar",
 				},
+				"elevenlabs-voice": {
+					type: "string",
+					description: "Use a supported ElevenLabs Infinity voice",
+				},
+				scene: {
+					type: "string",
+					description: "Generate narration for one scene",
+				},
 			},
 			json: true,
 		} as const,
 		async prepare(input: unknown, scope: Scope) {
-			const { videoSlug } = parseInput(input);
-			const { plan, estimate } = await openNarration(scope)
-				.prepare(videoSlug, scope)
+			const { videoSlug, elevenlabsVoice, sceneId } = parseInput(input);
+			const { plan, estimate } = await open(scope, elevenlabsVoice)
+				.prepare(videoSlug, scope, sceneId)
 				.catch(mapNarrationError);
 			const overwrites = plan.flatMap(({ target, work }) =>
 				work && target && target.revision !== null
@@ -94,9 +112,10 @@ export function voiceCommand(
 			return { estimate, overwrites };
 		},
 		async run(input: unknown, scope: Scope) {
+			const parsed = parseInput(input);
 			return outputSchema.parse(
-				await openNarration(scope)
-					.execute(parseInput(input), scope)
+				await open(scope, parsed.elevenlabsVoice)
+					.execute(parsed, scope)
 					.catch(mapNarrationError),
 			);
 		},

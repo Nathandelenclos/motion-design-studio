@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cost } from "../shared/index.js";
 import { runCli } from "../cli/run.js";
+import { elevenLabsSpeechFixture, elevenLabsWaveBase64 } from "../../test/fixtures/elevenlabs.js";
 import {
 	FakeSpeechSynthesizer,
 	oneSecondWav,
@@ -78,6 +79,50 @@ afterEach(async () => {
 });
 
 describe("voice command", () => {
+	it("selects ElevenLabs for the whole video or one scene and preserves cached timings", async () => {
+		const eldrin = "6WwXjDDEMyNmFG95zycZ";
+		const talia = "OZ0L6eISlOejga3XjDFt";
+		const wordTimings = [{ word: "Hello", startSeconds: 0, endSeconds: 0.5 }];
+		const { canary, fetcher, open } = elevenLabsSpeechFixture(async () => Response.json({
+			audio_base64: elevenLabsWaveBase64(),
+			alignment: {
+				characters: [..."Hello"],
+				character_start_times_seconds: [0, 0.1, 0.2, 0.3, 0.4],
+				character_end_times_seconds: [0.1, 0.2, 0.3, 0.4, 0.5],
+			},
+		}, { headers: { "character-cost": "5" } }));
+		const voice = composeVoice(undefined, open);
+		const scope = { project, configuration, confirm: async () => true };
+		await script("Hello", "Hello");
+		await voice.run({ ...input, elevenlabsVoice: eldrin, sceneId: "scene-0" }, scope);
+		await expect(readFile(join(audio, "narration-scene-1.json"))).rejects.toMatchObject({ code: "ENOENT" });
+		await expect(voice.run({ ...input, elevenlabsVoice: eldrin }, scope)).resolves.toMatchObject({ estimate: 0 });
+		expect(fetcher).toHaveBeenCalledTimes(1);
+		await voice.run({ ...input, elevenlabsVoice: talia, sceneId: "scene-1" }, scope);
+		expect(fetcher).toHaveBeenCalledTimes(2);
+		for (const [scene, voiceId] of [eldrin, talia].entries()) {
+			const raw = await readFile(join(audio, `narration-scene-${scene}.json`), "utf8");
+			expect(raw.includes(canary)).toBe(false);
+			const metadata = JSON.parse(raw);
+			expect(metadata).toMatchObject({ provider: "elevenlabs", request: { voiceId }, wordTimings });
+		}
+		const ledger = await composeSpending(project, configuration).costs.execute();
+		expect(ledger).toMatchObject({ total: 800, reserved: 0, openCalls: [] });
+		expect(JSON.stringify(ledger).includes(canary)).toBe(false);
+	});
+
+	it("passes the ElevenLabs voice and scene options from the CLI into the quote", async () => {
+		const output = { log: vi.fn(), error: vi.fn() };
+		const status = await runCli(
+			["voice", "intro", "--elevenlabs-voice", "6WwXjDDEMyNmFG95zycZ", "--scene", "scene-0", "--estimate-only", "--json"],
+			output,
+			{ project, configuration },
+		);
+		expect(status).toBe(0);
+		expect(output.log).toHaveBeenCalledExactlyOnceWith('{"estimate":800}');
+		expect(output.error).not.toHaveBeenCalled();
+	});
+
 	it("quotes the misses without creating artifacts, claims or provider sessions", async () => {
 		const fake = new FakeSpeechSynthesizer();
 		const voice = composeVoice(fake);
