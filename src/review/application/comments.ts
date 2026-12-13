@@ -6,6 +6,7 @@ import {
 } from "../../catalog/application/use-cases/write-project-document.js";
 import { CommandError } from "../../catalog/command.js";
 import { documentRevision } from "../../catalog/document-write.js";
+import { resolveFrameComment } from "../domain/frame-comment.js";
 import { isOrderedFrameRange } from "../domain/frame-range.js";
 
 const videoSlug = z
@@ -43,8 +44,13 @@ const comment = z
     }),
   ])
   .refine(isOrderedFrameRange);
-const history = z
-  .strictObject({ videoSlug, comments: z.array(comment) })
+const commentsSchemaPath = "../../.schemas/comments.json";
+export const commentHistorySchema = z
+  .strictObject({
+    $schema: z.literal(commentsSchemaPath).optional(),
+    videoSlug,
+    comments: z.array(comment),
+  })
   .refine(
     ({ comments }) =>
       new Set(comments.map(({ id }) => id)).size === comments.length,
@@ -67,7 +73,10 @@ type Scope = {
 export class ReviewComments {
   constructor(
     private readonly files: Pick<DocumentWriter, "read">,
-    private readonly writer: Pick<WriteProjectDocumentUseCase, "execute">,
+    private readonly writer: Pick<
+      WriteProjectDocumentUseCase,
+      "prepare" | "execute"
+    >,
     private readonly newId: () => string,
   ) {}
 
@@ -80,41 +89,16 @@ export class ReviewComments {
   }
 
   async prepare(input: CommentWrite, scope: Scope) {
-    const { path, revision } = await this.readForWrite(input, scope);
-    return { path, currentRevision: revision };
+    const request = await this.writeRequest(input, scope);
+    const { path, currentRevision } = await this.writer.prepare(request);
+    if (currentRevision !== request.expectedRevision) {
+      throw revisionConflict(path, currentRevision);
+    }
+    return { path, currentRevision };
   }
 
   async write(input: CommentWrite, scope: Scope) {
-    const { data, path, revision, expected } = await this.readForWrite(
-      input,
-      scope,
-    );
-    const comments: z.output<typeof comment>[] =
-      "id" in input
-        ? data.comments.map((comment) =>
-            comment.id === input.id
-              ? { ...comment, status: "resolved", note: input.note }
-              : comment,
-          )
-        : [
-            ...data.comments,
-            {
-              id: this.newId(),
-              startFrame: input.startFrame,
-              endFrame: input.endFrame,
-              text: input.text,
-              status: "open",
-            },
-          ];
-    return this.writer.execute({
-      projectRoot: scope.projectRoot,
-      path,
-      data: { ...data, comments },
-      expectedRevision: revision,
-      confirm:
-        scope.confirm ??
-        (expected === undefined ? async () => false : undefined),
-    });
+    return this.writer.execute(await this.writeRequest(input, scope));
   }
 
   private async read(videoSlug: string, { projectRoot }: Scope) {
@@ -127,7 +111,7 @@ export class ReviewComments {
     if (!snapshot)
       return { data: { videoSlug, comments: [] }, path, revision: null };
     try {
-      const data = history.parse(JSON.parse(snapshot.contents));
+      const data = commentHistorySchema.parse(JSON.parse(snapshot.contents));
       if (data.videoSlug !== videoSlug) throw new Error("Wrong video");
       return { data, path, revision: snapshot.revision };
     } catch {
@@ -138,21 +122,51 @@ export class ReviewComments {
     }
   }
 
-  private async readForWrite(input: CommentWrite, scope: Scope) {
-    const snapshot = await this.read(input.videoSlug, scope);
+  private async writeRequest(input: CommentWrite, scope: Scope) {
+    const { data, path, revision } = await this.read(input.videoSlug, scope);
     const expected = scope.approvedRevision ?? input.expectedRevision;
-    if (expected !== undefined && expected !== snapshot.revision) {
-      throw revisionConflict(snapshot.path, snapshot.revision);
+    if (expected !== undefined && expected !== revision) {
+      throw revisionConflict(path, revision);
     }
-    if ("id" in input) {
-      const current = snapshot.data.comments.find(
-        (comment) => comment.id === input.id,
-      );
-      if (!current) throw new CommandError("not-found", "Comment not found.");
-      if (current.status === "resolved") {
-        throw new CommandError("conflict", "This comment is already resolved.");
-      }
-    }
-    return { ...snapshot, expected };
+    const comments =
+      "id" in input
+        ? this.resolve(data.comments, input)
+        : [
+            ...data.comments,
+            {
+              id: this.newId(),
+              startFrame: input.startFrame,
+              endFrame: input.endFrame,
+              text: input.text,
+              status: "open" as const,
+            },
+          ];
+    return {
+      projectRoot: scope.projectRoot,
+      path,
+      data: {
+        $schema: commentsSchemaPath,
+        videoSlug: data.videoSlug,
+        comments,
+      },
+      expectedRevision: revision,
+      confirm:
+        scope.confirm ??
+        (expected === undefined ? async () => false : undefined),
+    };
+  }
+
+  private resolve(
+    comments: z.output<typeof comment>[],
+    input: z.output<typeof resolveInput>,
+  ) {
+    const current = comments.find(({ id }) => id === input.id);
+    if (!current) throw new CommandError("not-found", "Comment not found.");
+    const resolved = resolveFrameComment(current, input.note);
+    if (!resolved)
+      throw new CommandError("conflict", "This comment is already resolved.");
+    return comments.map((comment) =>
+      comment.id === input.id ? resolved : comment,
+    );
   }
 }

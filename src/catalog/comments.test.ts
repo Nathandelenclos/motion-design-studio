@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runCli } from "../cli/run.js";
+import { maxDocumentBytes } from "./application/ports/document-writer.js";
 import { commands } from "./compose.js";
 
 let projectRoot: string;
@@ -61,6 +62,7 @@ describe("Frame comments", () => {
     expect(
       JSON.parse(await readFile(join(projectRoot, second.path), "utf8")),
     ).toEqual({
+      $schema: "../../.schemas/comments.json",
       videoSlug,
       comments: [
         {
@@ -151,6 +153,48 @@ describe("Frame comments", () => {
         scope,
       ),
     ).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("refuses a prepared write that would exceed the history size limit", async () => {
+    const scope = { projectRoot };
+    const text = "🎞".repeat(300);
+    const history = (count: number) =>
+      JSON.stringify(
+        {
+          videoSlug,
+          comments: Array.from({ length: count }, (_, index) => ({
+            ...input,
+            videoSlug: undefined,
+            id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+            status: "open",
+            text,
+          })),
+        },
+        null,
+        2,
+      );
+    const one = Buffer.byteLength(history(1));
+    const perComment = Buffer.byteLength(history(2)) - one;
+    const count = 1 + Math.floor((maxDocumentBytes - one) / perComment);
+    const file = join(projectRoot, "videos", videoSlug, "comments.json");
+    await writeFile(file, history(count));
+    const { revision } = await commands.comments.run({ videoSlug }, scope);
+    const request = { ...input, text, expectedRevision: revision };
+
+    await expect(
+      commands["comments-add"].prepare(request, scope),
+    ).rejects.toMatchObject({
+      code: "invalid-input",
+      message: "The document must be at most 1 MiB.",
+    });
+    await expect(
+      commands["comments-add"].run(request, scope),
+    ).rejects.toMatchObject({
+      code: "invalid-input",
+    });
+    await expect(
+      commands.comments.run({ videoSlug }, scope),
+    ).resolves.toMatchObject({ revision });
   });
 
   it("rejects a stale or competing write and preserves the successful comment", async () => {
