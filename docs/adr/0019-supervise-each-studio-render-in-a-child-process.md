@@ -60,6 +60,14 @@ Each job starts Node and loads the renderer. The latency and memory costs are un
 
 Before enabling the adapter on a platform, demonstrate reliable ownership and exit checks for Chromium and FFmpeg, including cancellation during launch and forced termination. Keep it disabled where those checks are unavailable. Test stale IPC, both publication races and delayed staging removal past shutdown. MDS-81 owns publication guards. The worker implementation requires `human-approved`.
 
+## Notes
+
+Maintainer decision (autonomous session, 2026-12-14), MDS-80.
+
+Step 2 describes tracking Chromium in a separate POSIX process group. In [PR #77](https://github.com/Nathandelenclos/motion-design-studio/pull/77) (MDS-80 PR 2 part 2), the worker keeps Chromium and FFmpeg in its own group. The worker wraps `child_process.spawn` and `process.kill` in `src/render/infrastructure/render-worker-process-group.ts` and refuses destructive signals to unverified groups. The supervisor's identity-verified group stop therefore covers Chromium descendants.
+
+The Studio adapter stays disabled until the Follow-up checks pass with native Chromium and FFmpeg processes, including verified forced termination on macOS and Linux.
+
 ## Links
 
 - [MDS-80 plan and stop condition](https://kaneo.delenclosnathan.fr/dashboard/workspace/hwfxg1IlIOHQipYMDYIxd4pkk31S5T5m/project/f30qtd5fos7n267fz2fbtfzl/task/xc7kyxxvpyzy8kcd7ojmuvhw)
