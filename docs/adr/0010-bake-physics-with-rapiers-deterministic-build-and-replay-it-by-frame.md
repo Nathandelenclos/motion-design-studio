@@ -22,7 +22,7 @@ Observed state:
 
 This ADR answers one question: how a scene gets the physics state of an arbitrary frame. The answer has two parts, where that state comes from and which engine computes it.
 
-Out of scope: the helper API and the bake command (MDS-36), the schema of the bake file, joints, soft bodies, 2D physics, and motion that is already a function of the frame (springs, particles without collisions), which needs no engine.
+Out of scope: the helper API and the bake command (MDS-36), the detailed bake file schema, joints, soft bodies, 2D physics, and motion that is already a function of the frame (springs, particles without collisions), which needs no engine.
 
 ## Decision criteria
 
@@ -103,7 +103,7 @@ A bake step simulates once and writes the transforms of every frame. A scene rea
 - Frame identity: by construction. The preview and every render tab read the same file, so the result does not depend on the engine, the browser or the code that prepared the simulation.
 - Reproducible result: depends on the engine and on the inputs (second grid).
 - Cost: reading a frame is an array lookup. A bake costs 102 ms for 60 bodies and 693 ms for 500, plus process start when the CLI runs it.
-- Weight: nothing in the scene bundle. One committed file per simulation, 137 KB gzipped for 60 bodies over 30 s.
+- Weight: no physics engine in the scene bundle. One committed file per simulation, 137 KB gzipped for 60 bodies over 30 s.
 - Risks: a bake can be stale after an edit. Everything the simulation depends on must be known before the render. The simulation must be described in a module that runs in Node, without React.
 
 #### Option B: simulate in the scene, from frame 0
@@ -133,7 +133,7 @@ Option B, with a snapshot every N frames so that a backward seek restores the ne
 | 900 frames, 60 and 500 bodies | 102 ms, 693 ms | 101 ms, 674 ms | 1,285 ms, 16,227 ms | 68 ms, 1,275 ms | 24 ms, 420 ms, spheres only |
 | Weight | 3.1 MB WebAssembly (1.18 MB gzipped). Package: 5.0 MB unpacked, 15.1 MB for the compat variant | About the same | 346 KB of JavaScript (75 KB gzipped) | 1.16 MB WebAssembly and 636 KB of glue | None |
 | API | Rigid bodies, colliders, joints, snapshots, TypeScript types | Same | Rigid bodies, constraints, TypeScript types | Bullet's C++ API through generated bindings, objects freed by hand | Whatever we write. Box stacking with friction means writing a contact solver. Effort unknown |
-| Maintenance | 0.21.0 published on 2026-09-25. Bindings moved to [dimforge/rapier](https://github.com/dimforge/rapier), last push 2026-11-01 | Same | Last release 2022-08-12, last commit 2024-01-06 | Upstream repository active (2026-09-22), no release. npm packages last published in 2022 (`ammo.js`) and 2023 (`ammojs3`) | Ours |
+| Maintenance | 0.21.0 published on 2026-09-25. [dimforge/rapier.js](https://github.com/dimforge/rapier.js) is archived. The bindings moved to [dimforge/rapier](https://github.com/dimforge/rapier/tree/master/typescript), last push 2026-11-01 | Same | Last release 2022-08-12, last commit 2024-01-06 | Upstream repository active (2026-09-22), no release. npm packages last published in 2022 (`ammo.js`) and 2023 (`ammojs3`) | Ours |
 | License and supply chain | Apache-2.0, no dependency, no install script, npm provenance attestation | Same | MIT, no dependency, no attestation | zlib, no dependency, no attestation | None |
 
 The Rapier documentation site says that the JavaScript version "is fully cross-platform deterministic" without naming a build, while the package README limits the guarantee to the deterministic build. We follow the README, the stricter of the two.
@@ -151,19 +151,19 @@ This confirms the "Physics" row of ADR-0001 and the `physics/` folder of ADR-000
 
 How it works:
 
-- **A bake is a function of its inputs.** The inputs are the bodies, colliders and forces of the simulation, the seed, the frame rate, the number of steps per frame, the number of frames, and the engine name and version. The timestep is fixed at `1 / (fps × steps per frame)`. Frame 0 is the initial state and frame `f` is the state after `f × steps per frame` steps.
+- **The simulation uses a fixed timestep** of `1 / (fps × steps per frame)`. Frame 0 is the initial state and frame `f` is the state after `f × steps per frame` steps.
 - **Randomness is seeded.** The code that creates bodies gets a seeded generator. It does not call `Math.random()` or read the clock.
-- **The bake step runs in Node**, in the CLI process, behind a command of the catalog. It writes the position and rotation of every body for every frame under `videos/<video-slug>/physics/`, with the inputs' hash and the engine version.
-- **A scene replays.** The state of frame `f` is the slice `f` of the bake. Scene code never loads the engine and keeps no physics state between frames.
-- **A bake is idempotent.** The same inputs' hash means the file is current and the step does nothing. A different hash marks the bake stale. The preview and the render do not draw a stale bake.
-- **A committed bake is an approved output.** Upgrading Rapier does not change it. A new bake is an explicit step that shows as a changed file in the diff.
+- **The bake step runs in Node**, in the CLI process, behind a command of the catalog. It writes the position and rotation of every body for every frame under `videos/<video-slug>/physics/`, with the replay fingerprint and generation key.
+- **Replay validity and bake generation use separate keys.** The replay fingerprint covers the simulation module, its declared dependencies and inputs, ordered body definitions, seed, frame rate, substeps and frame count. The generation key also includes the exact Rapier build and version. A Rapier upgrade alone leaves a committed bake replayable. Preview reports a missing, invalid or stale bake and render fails preflight with the same reason. Only an explicit bake command regenerates it.
+- **The bake command guards writes.** The command declares `runs-code` and `write-project-files`; prepare identifies overwrite targets without executing project code. Recheck the confirmed revision or `expectedRevision` at the write and replace the file atomically.
+- **A scene replays.** Preview and render stage the same validated, immutable bake bytes as local assets in their bundle output. The preview loads the asset from its own capability-scoped origin under the existing CSP. Each render job pins the bake it validated. Load and decode once before drawing frames, then index by frame number. MDS-36 tests this path in the preview iframe and in render workers. V1 supports integer frames only. Interpolation is deferred.
 
 ## Consequences
 
 ### Positive
 
 - The preview and the render read the same numbers. The acceptance test of MDS-36 does not depend on the engine.
-- Scenes carry no WebAssembly and no asynchronous loading for physics. The scene bundle does not grow.
+- Scenes carry no physics WebAssembly. They load the staged bake before drawing frames, so each frame can read its transforms by index.
 - A video keeps its motion when Rapier changes, and still renders if Rapier's deterministic build stops being published.
 - CI can bake a fixture on Linux and compare its hash with the committed one.
 
@@ -179,9 +179,9 @@ How it works:
 
 ### Follow-up
 
-- MDS-36 designs the helpers, the bake command and the file schema (32-bit floats, header with the inputs' hash and the engine version), pins Rapier to an exact version and chooses between the plain and the compat package after checking that tsdown bundles it.
-- MDS-36 adds two tests: a frame hash equal between a render with one tab and with several, and a fixture bake whose hash is committed and compared in CI.
-- MDS-36 decides who bakes a stale simulation (the studio's file watcher, the render command, or both) and how fractional frames interpolate between two baked frames.
+- MDS-36 designs the helpers, the bake command and the detailed file schema. V1 uses a versioned header, stable body order and little-endian Float32 transforms. Cap each bake at 16 MiB, including its header. Validate version, counts and exact payload length against that cap before allocating. Reject oversized or malformed files with a named error.
+- MDS-36 chooses between the plain and compat package by testing the packed CLI under Node 26. Pin the selected npm package and its integrity in the lockfile. Verify the signed attestation against the npm package name and tarball digest, the expected `dimforge/rapier` commit and release tag, and the GitHub Actions workflow and issuer. Reject a mismatch.
+- MDS-36 records the full SHA-256 of frame 120 and verifies that it matches between a render with one tab and a render with several. CI also compares a fixture bake with its committed hash.
 - MDS-36 documents that a body-creation module must use the seeded generator and avoid `Math` functions other than `sqrt`, or provides deterministic replacements.
 - The maintainer, when accepting this ADR, points the "Settled" line of the vision to it.
 

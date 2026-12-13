@@ -99,6 +99,6 @@ Remotion wins on render parity, effort and model familiarity (criteria 1 and 6) 
 
 - [Remotion bundlers](https://www.remotion.dev/docs/bundlers)
 - [Remotion license](https://www.remotion.dev/license)
-- [Rapier.js builds](https://github.com/dimforge/rapier.js)
+- [Rapier JavaScript bindings](https://github.com/dimforge/rapier/tree/master/typescript)
 - [Agent Client Protocol TypeScript SDK](https://github.com/agentclientprotocol/typescript-sdk)
 - [AI SDK harnesses](https://ai-sdk.dev/docs/ai-sdk-harnesses/overview)
