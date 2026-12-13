@@ -91,7 +91,7 @@ export function snapshot(pr, repository, baseSha, mergeSha, squashMetadata) {
   };
 }
 
-function patchAdditions(file) {
+export function patchAdditions(file) {
   if (typeof file.patch !== "string" || !file.patch) return null;
   let before;
   let after;
@@ -265,9 +265,9 @@ export async function hasRecordedApproval(api, current, latest, matches) {
   return false;
 }
 
-function github(repository, token) {
+export function github(repository, token, fetchImpl = fetch) {
   const call = async (path, method, data) => {
-    const response = await fetch("https://api.github.com" + path, {
+    const response = await fetchImpl("https://api.github.com" + path, {
       method,
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
@@ -330,7 +330,7 @@ function github(repository, token) {
   };
 }
 
-async function revision(api, number, deadline) {
+export async function revision(api, number, deadline = Date.now() + MERGE_VERIFICATION_BUDGET_MS) {
   const endpoint = "/pulls/" + number;
   const failure = "Could not verify the current test merge commit.";
   const expired = failure + " The run's test merge verification deadline expired.";
@@ -394,7 +394,7 @@ export function verifyReadCounts(pr, files, commits) {
   return unreadable;
 }
 
-async function evaluate(api, { pr, baseSha, mergeSha }, repository) {
+export async function evaluate(api, { pr, baseSha, mergeSha }, repository) {
   const current = snapshot(pr, repository, baseSha, mergeSha, await api.squashMetadata(pr.number));
   const endpoint = "/pulls/" + pr.number;
   const files = pr.changed_files > MAX_FILES ? null : await api.pages(endpoint + "/files", 30, { truncate: true });
