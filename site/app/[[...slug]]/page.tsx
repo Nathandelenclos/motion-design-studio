@@ -23,7 +23,7 @@ export default async function DocumentationPage({ params }: DocPageProps) {
 
   const Content = page.data.body;
   return (
-    <DocsPage toc={page.data.toc}>
+    <DocsPage toc={page.data.toc} tabIndex={-1}>
       <DocsTitle>{page.data.title}</DocsTitle>
       <DocsDescription>{page.data.description}</DocsDescription>
       <DocsBody>
