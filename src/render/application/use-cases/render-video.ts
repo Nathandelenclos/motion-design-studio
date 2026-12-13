@@ -54,10 +54,10 @@ export async function requireVideoComposition(
 	const error = errors.find(({ path }) => path === "videos" || path.startsWith(videoPrefix));
 	if (error) {
 		const summary = `Could not prepare ${error.path} (${error.code}).`;
-		throw new RenderError(
-			"check-failed",
-			includeScriptDiagnostic && error.message ? `${summary} ${error.message}` : summary,
-		);
+		const detail = includeScriptDiagnostic && error.code === "invalid-video-script"
+			? error.message
+			: undefined;
+		throw new RenderError("check-failed", detail ? `${summary} ${detail}` : summary);
 	}
 	throw new RenderError("not-found", "Video not found.");
 }
