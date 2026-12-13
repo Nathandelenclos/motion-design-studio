@@ -13,7 +13,7 @@ import {
   type StudioMessage,
 } from "../../protocol.js";
 import type { Preview, Project, StudioClient, Video } from "../client.js";
-import { CommentsPanel } from "../comments/index.js";
+import { CommentsPanel, useCommentHistory } from "../comments/index.js";
 import { VideoErrors } from "../project-home/index.js";
 import { Timeline } from "../timeline/index.js";
 import { clampFrame, frameAtTime, shortcutAction } from "./transport.js";
@@ -111,6 +111,7 @@ function PreviewArea({
   const iframe = useRef<HTMLIFrameElement>(null);
   const generation = useRef(0);
   const videoId = video.id;
+  const history = useCommentHistory(client, videoId, revision + commentsRevision);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: File revisions and Retry reload the preview.
   useEffect(() => {
@@ -370,6 +371,7 @@ function PreviewArea({
           ready={ready}
           playing={playing}
           seek={seek}
+          comments={history.snapshot?.comments}
           waveforms={waveforms && waveforms.generation === loaded.generation ? waveforms.peaks : noWaveforms}
           musicDucking={status?.musicDucking ?? 0}
         />
@@ -394,7 +396,7 @@ function PreviewArea({
         <CommentsPanel
           client={client}
           videoSlug={video.id}
-          revision={revision + commentsRevision}
+          history={history}
           frame={frame}
           duration={duration}
           seek={seek}

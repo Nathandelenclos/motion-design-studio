@@ -68,6 +68,10 @@ test("seeks from the timeline and follows the preview across the audio tracks", 
     script.scenes[0].narration = "Opening";
     script.scenes[1].targetDurationSeconds = 30;
     await writeFile(scriptPath, JSON.stringify(script));
+    const videoPath = join(root, "videos/example/video.json");
+    const video = JSON.parse(await readFile(videoPath, "utf8"));
+    video.musicBeds[1].startSeconds = 2;
+    await writeFile(videoPath, JSON.stringify(video));
 
     const request: NarrationRequest = {
       narration: "Opening",
@@ -98,7 +102,12 @@ test("seeks from the timeline and follows the preview across the audio tracks", 
     const product = timeline.getByRole("button", { name: "product-shot, frame 90" });
     await expect(product).toBeEnabled();
     await expect(timeline.getByRole("img", { name: "Waveform for intro" })).toHaveCount(1);
-    await expect(timeline.getByRole("img", { name: "Waveform for studio-loop.wav" })).toHaveCount(2);
+    const music = timeline.getByRole("img", { name: "Waveform for studio-loop.wav" });
+    await expect(music).toHaveCount(2);
+    const [upper, lower] = await music.evaluateAll((plots) =>
+      plots.map((plot) => plot.getBoundingClientRect().top),
+    );
+    expect(lower).toBeGreaterThan(upper);
     await expect(timeline.getByText("Music ducked under narration")).toBeVisible();
     expect((await new AxeBuilder({ page }).withTags(wcag).include(".timeline").analyze()).violations).toEqual([]);
     await product.press("Enter");
@@ -170,6 +179,7 @@ for (const appearance of ["Dark", "Light"]) {
         if (new URL(request.url()).pathname === "/api/commands/studio-preview") reloads.push(request.url());
       });
       const comments = page.getByRole("region", { name: "Comments" });
+      const timeline = page.getByRole("region", { name: "Timeline", exact: true });
       await expect(comments.getByText("No comments yet")).toBeVisible();
       const add = comments.getByRole("button", { name: "Add comment" });
       const frame = page.getByRole("textbox", { name: "Frame", exact: true });
@@ -186,6 +196,7 @@ for (const appearance of ["Dark", "Light"]) {
       await comments.getByRole("spinbutton", { name: "End frame" }).fill("8");
       await save.press("Enter");
       await expect(comments.getByText("Keep the title visible")).toBeVisible();
+      await expect(timeline.getByRole("button", { name: "1 comment at frame 3" })).toBeVisible();
 
       await add.press("Enter");
       await comment.fill("Review the ending");
@@ -223,6 +234,10 @@ for (const appearance of ["Dark", "Light"]) {
       await frame.fill("0");
       await frame.press("Enter");
       await pinnedRange.press("Enter");
+      await expect(frame).toHaveValue("3");
+      await frame.fill("0");
+      await frame.press("Enter");
+      await timeline.getByRole("button", { name: "2 comments at frame 3" }).press("Enter");
       await expect(frame).toHaveValue("3");
       expect((await new AxeBuilder({ page }).withTags(wcag).exclude('iframe[title="Video preview"]').analyze()).violations).toEqual([]);
       expect(reloads).toEqual([]);

@@ -102,6 +102,14 @@
   border-inline-end: 2px solid var(--color-accent);
 }
 
+.timeline-comment-marker {
+  position: relative;
+  grid-column: 1;
+  justify-self: start;
+  justify-content: center;
+  inline-size: calc(2 * var(--target));
+}
+
 .timeline-clip:focus-visible,
 .timeline-marker:focus-visible {
   z-index: 1;
