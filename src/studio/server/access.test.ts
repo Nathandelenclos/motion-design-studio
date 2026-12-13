@@ -53,6 +53,8 @@ describe("Studio render start approval", () => {
   const original = Buffer.of(0, 13, 10, 4);
   const replacement = Buffer.of(9, 0, 13, 10);
   const limits = { queued: 1, recent: 1 };
+  const issued = 1_000;
+  let time: number;
   let project: string;
   let app: ReturnType<typeof launch>;
   let release: () => void;
@@ -60,11 +62,13 @@ describe("Studio render start approval", () => {
 
   function launch() {
     const queue = composeRenderJobQueue(project, renderer, limits);
-    const command = composeRenderStart(queue);
+    const now = () => time;
+    const command = composeRenderStart(queue, now);
     const server = createStudioApp({
       origin: studio, previewOrigin: preview, token, appDirectory: project,
       changes: new EventTarget(), authenticated: async () => {},
       commands: { "render-start": command, "other-render-command": command },
+      now,
     });
     const post = (approval?: string, videoSlug = "demo", commandName = "render-start") =>
       server.request(`${studio}/api/commands/${commandName}`, {
@@ -84,6 +88,7 @@ describe("Studio render start approval", () => {
   }
 
   beforeEach(async () => {
+    time = issued;
     project = await realpath(await mkdtemp(join(tmpdir(), "mds-render-approval-")));
     directories.push(project);
     await write("videos/demo/video.json", JSON.stringify({
@@ -133,22 +138,18 @@ describe("Studio render start approval", () => {
   it.each(["forged", "expired", "wrong command", "wrong input", "foreign launch"])("refuses approval for %s without queuing a render", async (kind) => {
     await write(media);
     const { approval } = await challenge();
-    const clock = kind === "expired" ? vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120_001) : undefined;
-    try {
-      const request = kind === "foreign launch" ? launch() : app;
-      const response = await request.post(
-        kind === "forged" ? "forged-token" : approval,
-        kind === "wrong input" ? "other" : "demo",
-        kind === "wrong command" ? "other-render-command" : "render-start",
-      );
-      expect(response.status).toBe(409);
-      expect(await response.json()).toMatchObject({ code: "conflict" });
-      expect(request.queue.snapshot()).toEqual({ rendering: null, queued: [], recent: [] });
-      expect(renderer.render).not.toHaveBeenCalled();
-      expect(await readFile(join(project, media))).toEqual(original);
-    } finally {
-      clock?.mockRestore();
-    }
+    if (kind === "expired") time = issued + 120_001;
+    const request = kind === "foreign launch" ? launch() : app;
+    const response = await request.post(
+      kind === "forged" ? "forged-token" : approval,
+      kind === "wrong input" ? "other" : "demo",
+      kind === "wrong command" ? "other-render-command" : "render-start",
+    );
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "conflict" });
+    expect(request.queue.snapshot()).toEqual({ rendering: null, queued: [], recent: [] });
+    expect(renderer.render).not.toHaveBeenCalled();
+    expect(await readFile(join(project, media))).toEqual(original);
   });
 
   it("uses a confirmation only once even when both submissions arrive together", async () => {
@@ -168,35 +169,29 @@ describe("Studio render start approval", () => {
 
   it("refuses an approval that expires during render target preparation", async () => {
     await write(media);
-    const issued = Date.now();
-    const clock = vi.spyOn(Date, "now").mockReturnValue(issued);
     const prepare = app.queue.prepare.bind(app.queue);
-    try {
-      const { approval } = await challenge();
-      clock.mockReturnValue(issued + 119_999);
-      const started = Promise.withResolvers<void>();
-      const resume = Promise.withResolvers<void>();
-      vi.spyOn(app.queue, "prepare").mockImplementationOnce(async (videoSlug) => {
-        started.resolve();
-        await resume.promise;
-        return prepare(videoSlug);
-      });
+    const { approval } = await challenge();
+    time = issued + 119_999;
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    vi.spyOn(app.queue, "prepare").mockImplementationOnce(async (videoSlug) => {
+      started.resolve();
+      await resume.promise;
+      return prepare(videoSlug);
+    });
 
-      const pendingResponse = app.post(approval);
-      await started.promise;
-      clock.mockReturnValue(issued + 120_000);
-      resume.resolve();
-      const response = await pendingResponse;
+    const pendingResponse = app.post(approval);
+    await started.promise;
+    time = issued + 120_000;
+    resume.resolve();
+    const response = await pendingResponse;
 
-      expect(response.status).toBe(409);
-      expect(await response.json()).toMatchObject({ code: "conflict", message: "Approval expired or changed. Submit again." });
-      expect(app.queue.snapshot()).toEqual({ rendering: null, queued: [], recent: [] });
-      expect(renderer.render).not.toHaveBeenCalled();
-      expect(await readFile(join(project, media))).toEqual(original);
-      expect((await app.post(approval)).status).toBe(409);
-    } finally {
-      clock.mockRestore();
-    }
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "conflict", message: "Approval expired or changed. Submit again." });
+    expect(app.queue.snapshot()).toEqual({ rendering: null, queued: [], recent: [] });
+    expect(renderer.render).not.toHaveBeenCalled();
+    expect(await readFile(join(project, media))).toEqual(original);
+    expect((await app.post(approval)).status).toBe(409);
   });
 
   it("admits a first export with neither target present", async () => {

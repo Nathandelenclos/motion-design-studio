@@ -1,9 +1,12 @@
 import { hash } from "node:crypto";
-import { checkRenderApproval } from "../../domain/render-job.js";
+import { checkRenderApproval, checkRenderApprovalExpiry } from "../../domain/render-job.js";
 import type { RenderJobQueue } from "../render-job-queue.js";
 
 export class StartRenderJobUseCase {
-  constructor(private readonly queue: Pick<RenderJobQueue, "prepare" | "enqueue">) {}
+  constructor(
+    private readonly queue: Pick<RenderJobQueue, "prepare" | "enqueue">,
+    private readonly now: () => number,
+  ) {}
 
   async execute({ videoSlug, approvedRevision, approvalExpiresAt }: {
     videoSlug: string;
@@ -13,9 +16,8 @@ export class StartRenderJobUseCase {
     const expected = await this.queue.prepare(videoSlug);
     const approval = checkRenderApproval(expected, approvedRevision, (value) => hash("sha256", value));
     if (!approval.ok) return approval;
-    if (approvalExpiresAt !== undefined && approvalExpiresAt <= Date.now()) {
-      return { ok: false, reason: "expired-approval" } as const;
-    }
+    const expiry = checkRenderApprovalExpiry(approvalExpiresAt, this.now());
+    if (!expiry.ok) return expiry;
     return this.queue.enqueue(expected);
   }
 }

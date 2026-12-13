@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkRenderApproval, type RenderJobProgress, RenderQueue } from "./render-job.js";
+import { checkRenderApproval, checkRenderApprovalExpiry, type RenderJobProgress, RenderQueue } from "./render-job.js";
 
 function expected(path: string) {
   const media = { path, revision: null, parents: [] };
@@ -12,6 +12,14 @@ describe("render publication approval", () => {
 
   it("allows an unapproved first publication", () => {
     expect(checkRenderApproval(absent, undefined, digest)).toEqual({ ok: true });
+  });
+
+  it.each([
+    ["past the deadline", 101, { ok: false, reason: "expired-approval" }],
+    ["at the deadline", 100, { ok: false, reason: "expired-approval" }],
+    ["before the deadline", 99, { ok: true }],
+  ])("checks approval expiry %s", (_description, now, result) => {
+    expect(checkRenderApprovalExpiry(100, now)).toEqual(result);
   });
 
   it.each(["media", "receipt"] as const)("binds approval to both targets when %s exists", (existing) => {

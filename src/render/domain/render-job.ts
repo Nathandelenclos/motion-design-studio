@@ -36,6 +36,11 @@ export function checkRenderApproval(
   return { ok: true } as const;
 }
 
+export function checkRenderApprovalExpiry(expiresAt: number | undefined, now: number) {
+  if (expiresAt !== undefined && expiresAt <= now) return { ok: false, reason: "expired-approval" } as const;
+  return { ok: true } as const;
+}
+
 export type RenderReservation = RenderJob & Readonly<{ expected: RenderPublicationExpectation }>;
 
 export type QueuedRenderJob = RenderJob & Readonly<{ state: "queued" }>;

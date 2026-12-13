@@ -245,8 +245,8 @@ export function composeRenderJobQueue(projectDirectory: string, renderer: Guarde
   return new RenderJobQueue(projectDirectory, { renderer, publication, id: randomUUID }, limits);
 }
 
-export function composeRenderStart(queue: RenderJobQueue) {
-  return renderStartCommand(new StartRenderJobUseCase(queue), videoSlugSchema);
+export function composeRenderStart(queue: RenderJobQueue, now = Date.now) {
+  return renderStartCommand(new StartRenderJobUseCase(queue, now), videoSlugSchema);
 }
 
 export function composeInit(
