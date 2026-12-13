@@ -1,7 +1,6 @@
-import { cp, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { type ComponentProps, createElement, isValidElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -12,6 +11,7 @@ import {
   useCurrentFrame,
 } from "remotion";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createExampleMusic } from "../music/index.js";
 import {
   registerVideoCompositions,
   useTheme,
@@ -171,7 +171,18 @@ describe("video compositions", () => {
     ]);
   });
 
-  const musicLibrary = fileURLToPath(new URL("../music/test-fixtures/library", import.meta.url));
+  async function writeMusicLibrary(file = "test-tone.wav") {
+    const directory = join(project, "library", "music");
+    await mkdir(directory, { recursive: true });
+    const loop = createExampleMusic();
+    await writeFile(join(directory, file), loop.audio);
+    await writeFile(
+      join(directory, "library.json"),
+      JSON.stringify({
+        tracks: { "test-tone": { ...loop.track, file: `library/music/${file}` } },
+      }),
+    );
+  }
   const musicBed = {
     trackId: "test-tone",
     startSeconds: 0.5,
@@ -181,15 +192,15 @@ describe("video compositions", () => {
     volume: 0.8,
   };
 
-  function videoWithMusic(trackId = musicBed.trackId) {
+  function videoWithMusic(overrides: Partial<typeof musicBed> = {}) {
     return JSON.stringify({
       ...JSON.parse(video(1920, 1080, 30)),
-      musicBeds: [{ ...musicBed, trackId }],
+      musicBeds: [{ ...musicBed, ...overrides }],
     });
   }
 
   it("prepares a library track on the timeline and clips it to the video end", async () => {
-    await cp(musicLibrary, join(project, "library"), { recursive: true });
+    await writeMusicLibrary();
     await writeVideo("landscape", videoWithMusic());
 
     const { videos, errors } = await prepareVideoCompositions({
@@ -212,7 +223,7 @@ describe("video compositions", () => {
   });
 
   it("plays the bed in the composition and ducks it under its declared narration", async () => {
-    await cp(musicLibrary, join(project, "library"), { recursive: true });
+    await writeMusicLibrary();
     await writeVideo("landscape", videoWithMusic());
     const { videos } = await prepareVideoCompositions({
       projectDirectory: project,
@@ -256,8 +267,8 @@ describe("video compositions", () => {
   });
 
   it("reports an unknown music track without discarding other videos", async () => {
-    await cp(musicLibrary, join(project, "library"), { recursive: true });
-    await writeVideo("landscape", videoWithMusic("unknown"));
+    await writeMusicLibrary();
+    await writeVideo("landscape", videoWithMusic({ trackId: "unknown" }));
     await writeVideo("portrait", video(1080, 1920, 30));
 
     const { videos, errors } = await prepareVideoCompositions({
@@ -275,7 +286,7 @@ describe("video compositions", () => {
   });
 
   it("reports a missing audio file for a declared track", async () => {
-    await cp(musicLibrary, join(project, "library"), { recursive: true });
+    await writeMusicLibrary();
     await rm(join(project, "library/music/test-tone.wav"));
     await writeVideo("landscape", videoWithMusic());
 
@@ -298,7 +309,7 @@ describe("video compositions", () => {
     ["source", ""],
     ["license", ""],
   ])("rejects a track with an invalid %s", async (field, invalidValue) => {
-    await cp(musicLibrary, join(project, "library"), { recursive: true });
+    await writeMusicLibrary();
     const libraryPath = join(project, "library/music/library.json");
     const library = JSON.parse(await readFile(libraryPath, "utf8"));
     library.tracks["test-tone"][field] = invalidValue;
@@ -319,19 +330,68 @@ describe("video compositions", () => {
     ]);
   });
 
-  it("rejects an audio symlink in the library", async () => {
-    await cp(musicLibrary, join(project, "library"), { recursive: true });
-    const audio = join(project, "library/music/test-tone.wav");
-    await rm(audio);
-    await symlink(join(musicLibrary, "music/test-tone.wav"), audio);
+  it.each(["library/music/test-tone.wav", "library/music/library.json", "library"])(
+    "rejects a symlink at %s",
+    async (path) => {
+      await writeMusicLibrary();
+      const destination = join(project, path);
+      const target = join(project, "outside-library");
+      await rename(destination, target);
+      await symlink(target, destination, path === "library" ? "junction" : "file");
+      await writeVideo("landscape", videoWithMusic());
+
+      const { videos, errors } = await prepareVideoCompositions({ projectDirectory: project });
+
+      expect(videos).toEqual([]);
+      expect(errors).toMatchObject([{ code: "invalid-music-library" }]);
+    },
+  );
+
+  it.each([
+    ["missing", "Cannot read the music library file."],
+    ["malformed", "Expected valid JSON."],
+  ])("reports a %s library with a useful diagnostic", async (problem, message) => {
+    if (problem === "malformed") {
+      await writeMusicLibrary();
+      await writeFile(join(project, "library/music/library.json"), "{");
+    }
     await writeVideo("landscape", videoWithMusic());
 
     const { videos, errors } = await prepareVideoCompositions({ projectDirectory: project });
 
     expect(videos).toEqual([]);
     expect(errors).toMatchObject([
-      { code: "invalid-music-library", fields: [{ path: "tracks.test-tone.file" }] },
+      {
+        code: "invalid-music-library",
+        path: "library/music/library.json",
+        fields: [{ message }],
+      },
     ]);
+  });
+
+  it("reports a bed that starts after the end of the video", async () => {
+    await writeMusicLibrary();
+    await writeVideo("landscape", videoWithMusic({ startSeconds: 3.5 }));
+
+    const { videos, errors } = await prepareVideoCompositions({ projectDirectory: project });
+
+    expect(videos).toEqual([]);
+    expect(errors).toMatchObject([
+      {
+        code: "invalid-video-file",
+        fields: [{ path: "musicBeds.0.startSeconds" }],
+      },
+    ]);
+  });
+
+  it("finds a track whose filename has accents and an upper-case extension", async () => {
+    await writeMusicLibrary("Été.WAV");
+    await writeVideo("landscape", videoWithMusic());
+
+    const { videos, errors } = await prepareVideoCompositions({ projectDirectory: project });
+
+    expect(errors).toEqual([]);
+    expect(videos[0].musicBeds?.[0].file).toBe("library/music/Été.WAV");
   });
 
   it.each([

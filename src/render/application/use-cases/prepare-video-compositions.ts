@@ -1,4 +1,4 @@
-import type { MusicBed, NarrationInterval } from "../../../mix/index.js";
+import { type MusicBed, type NarrationInterval, placeMusicBed } from "../../../mix/index.js";
 import { musicLibraryPath, musicLibrarySchema } from "../../../music/index.js";
 import { videoFileSchema } from "../../../project/index.js";
 import {
@@ -113,8 +113,7 @@ export class PrepareVideoCompositionsUseCase {
         (total, scene) => total + sceneDurationSeconds(scene),
         0,
       );
-      const frameAt = (seconds: number) => Math.ceil(Number((seconds * fps).toFixed(6)));
-      const durationInFrames = Math.max(1, frameAt(durationInSeconds));
+      const durationInFrames = Math.max(1, Math.ceil(Number((durationInSeconds * fps).toFixed(6))));
       if (!Number.isSafeInteger(durationInFrames)) {
         errors.push({ code: "invalid-video-script", path: scriptPath });
         continue;
@@ -128,16 +127,13 @@ export class PrepareVideoCompositionsUseCase {
             errors.push({
               code: "invalid-music-library",
               path: musicLibraryPath,
-              fields: library.error.issues.map((issue) => ({
-                path: issue.path.map(String).join("."),
-                message: issue.message,
-              })),
+              fields: library.fields,
             });
           }
         }
         if (!library.success) continue;
 
-        const { tracks } = library.data;
+        const { tracks } = library;
         const previousErrors = errors.length;
         for (const [index, bed] of musicBeds.entries()) {
           if (!Object.hasOwn(tracks, bed.trackId)) {
@@ -167,18 +163,21 @@ export class PrepareVideoCompositionsUseCase {
             });
             continue;
           }
-          const startFrame = frameAt(bed.startSeconds);
-          const endFrame = Math.min(durationInFrames, frameAt(bed.endSeconds));
-          if (startFrame >= endFrame) continue;
-
-          beds.push({
-            file,
-            startFrame,
-            endFrame,
-            fadeInFrames: bed.fadeInSeconds * fps,
-            fadeOutFrames: bed.fadeOutSeconds * fps,
-            volume: bed.volume,
-          });
+          const placement = placeMusicBed(file, bed, { fps, durationInFrames });
+          if (!placement) {
+            errors.push({
+              code: "invalid-video-file",
+              path,
+              fields: [
+                {
+                  path: `musicBeds.${index}.startSeconds`,
+                  message: "Music bed does not overlap a video frame.",
+                },
+              ],
+            });
+            continue;
+          }
+          beds.push(placement);
         }
         if (errors.length !== previousErrors) continue;
       }
@@ -199,13 +198,27 @@ export class PrepareVideoCompositionsUseCase {
 
 async function loadMusicLibrary(files: VideoFiles, directory: string) {
   const contents = await files.readMusicLibrary(directory);
-  let data: unknown;
-  if (contents !== null) {
-    try {
-      data = JSON.parse(contents);
-    } catch {
-      // Invalid JSON receives the same project-file diagnostic as an unreadable library.
-    }
+  if (contents === null) {
+    return {
+      success: false,
+      fields: [{ path: "", message: "Cannot read the music library file." }],
+    } as const;
   }
-  return musicLibrarySchema.safeParse(data);
+
+  let data: unknown;
+  try {
+    data = JSON.parse(contents);
+  } catch {
+    return { success: false, fields: [{ path: "", message: "Expected valid JSON." }] } as const;
+  }
+
+  const parsed = musicLibrarySchema.safeParse(data);
+  if (parsed.success) return { success: true, tracks: parsed.data.tracks } as const;
+  return {
+    success: false,
+    fields: parsed.error.issues.map((issue) => ({
+      path: issue.path.map(String).join("."),
+      message: issue.message,
+    })),
+  } as const;
 }

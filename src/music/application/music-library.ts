@@ -13,7 +13,14 @@ export const musicLibrarySchema = z.strictObject({
     z.strictObject({
       file: z
         .string()
-        .regex(/^library\/music\/(?:[\w][\w. -]*\/)*[\w][\w. -]*\.(?:wav|mp3|ogg|m4a|aac|flac)$/),
+        .startsWith("library/music/")
+        .refine(
+          (path) =>
+            /^library\/music\/(?:[\p{L}\p{N}_][\p{L}\p{N}\p{M}_. -]*\/)*[\p{L}\p{N}_][\p{L}\p{N}\p{M}_. -]*\.(?:wav|mp3|ogg|m4a|aac|flac)$/iu.test(
+              path,
+            ),
+          { error: "Use a local audio file under library/music/." },
+        ),
       source: nonBlank,
       license: nonBlank,
       attribution: nonBlank.optional(),
