@@ -40,9 +40,9 @@ export class RspackPreviewBundler implements PreviewBundler {
       entryPoint,
       [
         `import { mountPreview } from ${JSON.stringify(this.entry)};`,
-        `import { readTheme, ThemeProvider, loadPhysicsBakes, PhysicsBakesProvider } from ${JSON.stringify(this.runtime)};`,
+        `import { readTheme, ThemeProvider, BeatGridProvider, loadPhysicsBakes, PhysicsBakesProvider } from ${JSON.stringify(this.runtime)};`,
         ...imports,
-        `mountPreview({ readTheme, ThemeProvider, loadPhysicsBakes, PhysicsBakesProvider }, new Map([${scenes.join(", ")}]), ${JSON.stringify(physicsBakes)});`,
+        `mountPreview({ readTheme, ThemeProvider, BeatGridProvider, loadPhysicsBakes, PhysicsBakesProvider }, new Map([${scenes.join(", ")}]), ${JSON.stringify(physicsBakes)});`,
       ].join("\n"),
     );
     const outDir = join(directory, "public");

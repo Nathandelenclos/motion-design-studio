@@ -1,5 +1,8 @@
 import { type LoudnessPreset, type MusicBed, type NarrationInterval, placeMusicBed } from "../../../mix/index.js";
-import { musicLibraryPath, musicLibrarySchema } from "../../../music/index.js";
+import {
+  type BeatGrid, type BeatTiming, type MusicTrack, musicFitIsCurrent, musicLibraryPath,
+  musicLibrarySchema, trackBeatTiming,
+} from "../../../music/index.js";
 import {
   type Caption,
   captionsForScene,
@@ -42,6 +45,10 @@ export type VideoComposition = Readonly<{
   warnings?: readonly string[];
   musicBeds?: readonly MusicBed[];
   soundEffects?: readonly SoundEffect[];
+  beatGrids?: readonly BeatGrid[];
+  musicFitIssues?: readonly Readonly<{
+    trackId: string; state: "stale" | "missing"; mode?: "loop" | "trim"; boundary?: "beat" | "bar";
+  }>[];
   narration?: readonly (NarrationInterval & Readonly<{ sceneId?: string; path?: string }>)[];
 }>;
 
@@ -63,7 +70,11 @@ type VideoCompositionError = Readonly<
     }
 >;
 
-type PrepareVideoCompositionsInput = Readonly<{ projectDirectory: string; videoSlug?: string }>;
+type PrepareVideoCompositionsInput = Readonly<{
+  projectDirectory: string;
+  videoSlug?: string;
+  analyzeMusic?: boolean;
+}>;
 type PrepareVideoCompositionsResult = Readonly<{
   videos: readonly VideoComposition[];
   errors: readonly VideoCompositionError[];
@@ -78,11 +89,13 @@ export class PrepareVideoCompositionsUseCase {
       sceneId: string,
       narration: string,
     ) => Pick<NarrationClip, "path" | "durationSeconds" | "wordTimings"> | undefined,
+    private readonly analyzeTrack?: (projectRoot: string, track: MusicTrack) => Promise<BeatTiming | undefined>,
   ) {}
 
   async execute({
     projectDirectory,
     videoSlug,
+    analyzeMusic,
   }: PrepareVideoCompositionsInput): Promise<PrepareVideoCompositionsResult> {
     const files = await this.videoFiles.list(projectDirectory, videoSlug);
     if (files === null) {
@@ -95,6 +108,7 @@ export class PrepareVideoCompositionsUseCase {
     const videos: VideoComposition[] = [];
     const errors: VideoCompositionError[] = [];
     let library: Awaited<ReturnType<typeof loadMusicLibrary>> | undefined;
+    const analyzedTracks = new Map<string, BeatTiming | undefined>();
     for (const { slug, contents } of files) {
       const path = `videos/${slug}/video.json`;
       if (!compositionIdPattern.test(slug)) {
@@ -180,6 +194,8 @@ export class PrepareVideoCompositionsUseCase {
       }
 
       const beds: MusicBed[] = [];
+      const beatGrids: BeatGrid[] = [];
+      const musicFitIssues: NonNullable<VideoComposition["musicFitIssues"]>[number][] = [];
       if (musicBeds.length > 0) {
         if (!library) {
           library = await loadMusicLibrary(this.videoFiles, projectDirectory);
@@ -209,8 +225,20 @@ export class PrepareVideoCompositionsUseCase {
             });
             continue;
           }
-          const { file } = tracks[bed.trackId];
+          const track = tracks[bed.trackId];
+          const { fit } = bed;
+          if (fit && !musicFitIsCurrent(fit, { fps, durationInFrames })) {
+            musicFitIssues.push({ trackId: bed.trackId, state: "stale", mode: fit.mode, boundary: fit.boundary });
+            warnings.push(`Music fit for "${bed.trackId}" is stale. Run music-fit again.`);
+            continue;
+          }
+          const file = fit?.file ?? track.file;
           if (!(await this.videoFiles.hasLocalAudioFile(projectDirectory, file))) {
+            if (fit) {
+              musicFitIssues.push({ trackId: bed.trackId, state: "missing", mode: fit.mode, boundary: fit.boundary });
+              warnings.push(`Music fit for "${bed.trackId}" is missing. Run music-fit again.`);
+              continue;
+            }
             errors.push({
               code: "invalid-music-library",
               path: musicLibraryPath,
@@ -238,6 +266,25 @@ export class PrepareVideoCompositionsUseCase {
             continue;
           }
           beds.push(placement);
+          let timing = fit
+            ? fit.bpm === undefined ? undefined : { bpm: fit.bpm, offsetSeconds: fit.firstBeatSeconds ?? 0 }
+            : trackBeatTiming(track);
+          if (fit && !timing) warnings.push(`No beat found for "${bed.trackId}". The fit uses plain trim and fade.`);
+          if (!fit && !timing && analyzeMusic && this.analyzeTrack) {
+            if (!analyzedTracks.has(bed.trackId)) {
+              const estimate = await this.analyzeTrack(projectDirectory, track).catch(() => undefined);
+              analyzedTracks.set(bed.trackId, estimate);
+              if (!estimate) warnings.push(`No beat found for "${bed.trackId}". Set BPM in the music library.`);
+            }
+            timing = analyzedTracks.get(bed.trackId);
+          }
+          if (timing) {
+            const firstFrame = placement.startFrame + timing.offsetSeconds * fps;
+            const framesPerBeat = (fps * 60) / timing.bpm;
+            if (Number.isFinite(framesPerBeat) && Math.round(firstFrame) < placement.endFrame) {
+              beatGrids.push({ firstFrame, framesPerBeat, endFrame: placement.endFrame });
+            }
+          }
         }
         if (errors.length !== previousErrors) continue;
       }
@@ -278,6 +325,8 @@ export class PrepareVideoCompositionsUseCase {
         ...(warnings.length > 0 && { warnings }),
         ...(beds.length > 0 && { musicBeds: beds }),
         ...(effects.length > 0 && { soundEffects: effects }),
+        ...(beatGrids.length > 0 && { beatGrids }),
+        ...(musicFitIssues.length > 0 && { musicFitIssues }),
         ...(narration.length > 0 && { narration }),
       });
     }

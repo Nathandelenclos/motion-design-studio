@@ -52,3 +52,13 @@ export default function PlaceholderScene() {
 ```
 
 Writing placeholders costs nothing.
+
+## Snap a scene cut to a beat
+
+Run `motion-design-studio beat-grid <video> --frame <frame> --json` to get the closest
+beat frame when a grid is available. Use `snappedFrame` as the cut frame when editing a silent scene's target
+duration. Keep enough frames for the full narration clip when a neighboring scene has
+narration. In a Remotion scene, import `useBeatGrid` and `snapToBeat` from
+`motion-design-studio/runtime`. The grid and snapping function use absolute video frames. Add the scene's
+`sceneStartFrame` prop to a local frame before snapping, then subtract it from the result.
+In Studio, use **Snap playhead to beat** before adding a comment marker.

@@ -102,8 +102,20 @@ export class ReadVideoStatusUseCase {
       composition?.errors.some((error) =>
         error.code === "invalid-video-file" && error.fields.some(({ path }) => path.startsWith("musicBeds")));
     const hasMusicBeds = Boolean(video?.musicBeds?.length);
-    const music = musicFreshness(Boolean(video), hasMusicBeds, Boolean(musicError));
-    steps.push(pipelineStep("music", music.state, music.reason, script ? null : scriptCommand));
+    const fitIssues = video?.musicFitIssues ?? [];
+    if (fitIssues.length > 0) {
+      for (const issue of fitIssues) {
+        const music = musicFreshness(true, hasMusicBeds, false, issue);
+        const refit = ["music-fit", "--track", issue.trackId, "--json",
+          ...(issue.mode ? ["--mode", issue.mode] : []),
+          ...(issue.boundary ? ["--boundary", issue.boundary] : []),
+          ...target];
+        steps.push(pipelineStep("music", music.state, music.reason, refit));
+      }
+    } else {
+      const music = musicFreshness(Boolean(video), hasMusicBeds, Boolean(musicError));
+      steps.push(pipelineStep("music", music.state, music.reason, script ? null : scriptCommand));
+    }
     const narrationUnready = steps.find((step) => step.step === "voice" && step.state !== "fresh");
     const themeValid = !hasMusicBeds || await this.checkTheme(projectDirectory);
     const ducking = duckingFreshness(Boolean(video), hasMusicBeds, themeValid, !narrationUnready);

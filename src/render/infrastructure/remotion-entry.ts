@@ -22,7 +22,7 @@ export async function createRemotionEntry(
 	for await (const { index, absolutePath, from, durationInFrames } of remotionSceneFiles(project, video)) {
 		imports.push(`import Scene${index} from ${JSON.stringify(absolutePath)};`);
 		sequences.push(
-			`<Sequence from={${from}} durationInFrames={${durationInFrames}}><Scene${index} {...props} wordTimings={props.video.scenes[${index}].wordTimings ?? []} /></Sequence>`,
+			`<Sequence from={${from}} durationInFrames={${durationInFrames}}><Scene${index} {...props} wordTimings={props.video.scenes[${index}].wordTimings ?? []} sceneStartFrame={${from}} /></Sequence>`,
 		);
 	}
 

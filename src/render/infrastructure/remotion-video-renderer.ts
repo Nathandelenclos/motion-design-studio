@@ -16,6 +16,7 @@ import { stripVTControlCharacters } from "node:util";
 import type { BundlerInternals } from "@remotion/bundler";
 import type { RenderInternals, RenderMediaOptions } from "@remotion/renderer";
 import { defaultLoudnessPreset } from "../../mix/index.js";
+import { musicFitFilePattern } from "../../music/index.js";
 import {
 	RenderError,
 	type ReportRenderProgress,
@@ -340,8 +341,9 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 		const root = await realpath(projectDirectory);
 		const publicDir = join(work, "public");
 		await mkdir(publicDir);
+		const fitFiles = new Set(video.musicBeds?.map(({ file }) => file));
 		for (const asset of renderAssetPaths(video.id)) {
-			await stageAssets(root, asset, publicDir);
+			await stageAssets(root, asset, publicDir, fitFiles);
 		}
 
 		const entryPoint = join(work, "entry.jsx");
@@ -472,7 +474,7 @@ async function assertLocalDirectory(directory: string) {
 	}
 }
 
-async function stageAssets(root: string, asset: string, publicDir: string) {
+async function stageAssets(root: string, asset: string, publicDir: string, fitFiles: ReadonlySet<string>) {
 	const source = join(root, asset);
 	const info = await lstat(source).catch((error: NodeJS.ErrnoException) => {
 		if (error.code !== "ENOENT") throw error;
@@ -486,6 +488,8 @@ async function stageAssets(root: string, asset: string, publicDir: string) {
 	await cp(source, join(publicDir, asset), {
 		recursive: true,
 		async filter(path) {
+			const projectPath = relative(root, path).split(sep).join("/");
+			if (musicFitFilePattern.test(projectPath) && !fitFiles.has(projectPath)) return false;
 			const entry = await lstat(path);
 			const [folder, collection] = relative(root, path).split(sep);
 			const soundEffect = folder.toLowerCase() === "library" && collection?.toLowerCase() === "sfx";

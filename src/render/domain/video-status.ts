@@ -1,6 +1,15 @@
-export function musicFreshness(validVideo: boolean, hasMusicBeds: boolean, invalidMusic: boolean) {
+export function musicFreshness(
+  validVideo: boolean,
+  hasMusicBeds: boolean,
+  invalidMusic: boolean,
+  fitIssue?: { state: "stale" | "missing"; trackId: string },
+) {
   if (invalidMusic) return { state: "stale", reason: "Fix the music bed or its track in the library." } as const;
   if (!validVideo) return { state: "missing", reason: "Music placement needs valid video settings and script." } as const;
+  if (fitIssue) return {
+    state: fitIssue.state,
+    reason: `The fit for "${fitIssue.trackId}" is ${fitIssue.state}. Fit the track again and update the music bed.`,
+  };
   return {
     state: "fresh",
     reason: hasMusicBeds ? "The music beds passed placement and library checks." : "This video has no music beds.",

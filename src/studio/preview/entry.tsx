@@ -21,30 +21,32 @@ import {
 } from "../protocol.js";
 import { readWaveforms } from "./waveform.js";
 
-type ThemeRuntime = Pick<typeof Runtime, "readTheme" | "ThemeProvider">;
+type ThemeRuntime = Pick<typeof Runtime, "readTheme" | "ThemeProvider" | "BeatGridProvider">;
 type ScenesContext = {
   runtime: ThemeRuntime;
   components: Map<string, ComponentType<Runtime.SceneTimingProps>>;
 };
-type SceneProps = Pick<LoadPreview, "scenes"> & { theme: Runtime.Theme };
+type SceneProps = Pick<LoadPreview, "scenes" | "beatGrids"> & { theme: Runtime.Theme };
 
 const context = createContext<ScenesContext | null>(null);
 
-function Scenes({ scenes, theme }: SceneProps) {
+function Scenes({ scenes, theme, beatGrids }: SceneProps) {
   const sources = useContext(context);
   if (!sources) throw new Error("Missing video scenes");
   const { runtime, components } = sources;
   return (
     <runtime.ThemeProvider theme={theme}>
-      {scenes.map(({ id, from, duration, wordTimings }) => {
-        const Scene = components.get(id);
-        if (!Scene || duration === 0) return null;
-        return (
-          <Sequence key={id} from={from} durationInFrames={duration}>
-            <Scene wordTimings={wordTimings ?? []} />
-          </Sequence>
-        );
-      })}
+      <runtime.BeatGridProvider grids={beatGrids}>
+        {scenes.map(({ id, from, duration, wordTimings }) => {
+          const Scene = components.get(id);
+          if (!Scene || duration === 0) return null;
+          return (
+            <Sequence key={id} from={from} durationInFrames={duration}>
+              <Scene wordTimings={wordTimings ?? []} sceneStartFrame={from} />
+            </Sequence>
+          );
+        })}
+      </runtime.BeatGridProvider>
     </runtime.ThemeProvider>
   );
 }
@@ -147,7 +149,7 @@ function PreviewPlayer({
     <Player
       ref={player}
       component={Scenes}
-      inputProps={{ scenes: video.scenes, theme: video.theme }}
+      inputProps={{ scenes: video.scenes, theme: video.theme, beatGrids: video.beatGrids }}
       fps={video.fps}
       compositionWidth={video.width}
       compositionHeight={video.height}
