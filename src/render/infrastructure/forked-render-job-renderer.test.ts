@@ -372,9 +372,18 @@ describe("forked render job renderer", () => {
 
 	it("holds the queue past shutdown until exit, group disappearance and staging removal", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-		const { renderer, started, exit, gone, signalGroup } = fakeRenderer();
-		const queue = new RenderJobQueue(tmpdir(), { renderer, id: () => "studio" }, { queued: 1, recent: 1 });
-		queue.enqueue(target);
+		const { renderer, started, exit, gone, signalGroup, publish } = fakeRenderer();
+		const expected = {
+			videoSlug: "intro",
+			media: { path: target, revision: null, parents: [] },
+			receipt: { path: "videos/intro/render-receipts/intro.mp4.json", revision: null, parents: [] },
+		};
+		const queue = new RenderJobQueue(tmpdir(), {
+			renderer: { async render(input) { await renderer.render(input); } },
+			publication: { prepare: async () => expected, verify: async () => {}, publish: vi.fn() },
+			id: () => "studio",
+		}, { queued: 1, recent: 1 });
+		queue.enqueue(expected);
 		const { cwd } = await started;
 		const removing = Promise.withResolvers<void>();
 		const removed = Promise.withResolvers<void>();
@@ -401,6 +410,7 @@ describe("forked render job renderer", () => {
 		removed.resolve();
 		await vi.waitFor(() => expect(queue.snapshot().recent[0]?.state).toBe("canceled"));
 		await expect(lstat(cwd)).rejects.toMatchObject({ code: "ENOENT" });
+		expect(publish).not.toHaveBeenCalled();
 	});
 
 	it("publishes a tiny worker's output over real fork IPC", async () => {

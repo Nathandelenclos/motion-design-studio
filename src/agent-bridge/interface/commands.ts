@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CommandError, studioCommand } from "../../catalog/command.js";
+import { CommandError, type StudioApproval, studioCommand } from "../../catalog/command.js";
 import type { RunAgentUseCase } from "../application/use-cases/run-agent-use-case.js";
 import { AgentSessionError } from "../application/use-cases/run-agent-use-case.js";
 
@@ -8,10 +8,7 @@ const session = { ...controller, session: z.uuid() };
 const text = z.string().trim().min(1).max(2000);
 const done = z.strictObject({});
 
-export type AgentApproval = {
-  approvedRevision?: string;
-  confirm?: (message: string, preview?: unknown) => Promise<boolean>;
-};
+export type AgentApproval = StudioApproval;
 
 async function execute<T>(operation: () => T | Promise<T>) {
   try {

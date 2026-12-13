@@ -2,6 +2,12 @@ import type { z } from "zod";
 
 export type DispatchErrorCode = CommandError["code"] | "budget-exceeded" | "unknown-command";
 
+export type StudioApproval = {
+  approvedRevision?: string;
+  expiresAt?: number;
+  confirm?: (message: string, preview?: unknown) => Promise<boolean>;
+};
+
 export type McpProjectScope = Readonly<{ project: string; projectRoot: string; entryPoint: "mcp" }>;
 
 export type McpReadCommand = {

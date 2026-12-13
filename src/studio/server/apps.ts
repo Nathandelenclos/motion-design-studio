@@ -50,6 +50,7 @@ export function createStudioApp({
   authenticated,
   trace,
   subscribeAgent,
+  now = () => Date.now(),
 }: {
   origin: string;
   previewOrigin: string;
@@ -60,6 +61,7 @@ export function createStudioApp({
   authenticated(): Promise<void>;
   subscribeAgent?(send: (event: AgentEvent) => void): (() => void) | undefined;
   trace?(command: string, decision: "accepted" | "refused", outcome: number): Promise<void>;
+  now?: () => number;
 }) {
   const app = loopbackApp(origin);
   app.use("*", async (c, next) => {
@@ -135,7 +137,7 @@ export function createStudioApp({
         ? createHash("sha256").update(JSON.stringify([name, input.data])).digest("hex")
         : "";
       if (approval) {
-        if (!confirms || pending?.request !== request || pending.expires <= Date.now()) {
+        if (!confirms || pending?.request !== request || pending.expires <= now()) {
           return c.json({ code: "conflict", message: "Approval expired or changed. Submit again." }, 409);
         }
       }
@@ -145,6 +147,7 @@ export function createStudioApp({
         if (!confirms) return Response.json(await command.run(input.data));
         return Response.json(await command.run(input.data, {
           approvedRevision: pending?.revision,
+          expiresAt: pending?.expires,
           confirm: async (message, details) => {
             summary = message;
             preview = details;
@@ -174,7 +177,7 @@ export function createStudioApp({
             const approval = randomBytes(32).toString("base64url");
             const oldest = approvals.keys().next().value;
             if (approvals.size >= 32 && oldest) approvals.delete(oldest);
-            approvals.set(approval, { request, revision, expires: Date.now() + 120_000 });
+            approvals.set(approval, { request, revision, expires: now() + 120_000 });
             return c.json({ code: error.code, message: summary, approval, preview }, 409);
           }
           return c.json({ code: error.code, message: error.message }, status[error.code]);

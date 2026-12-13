@@ -5,15 +5,17 @@ export {
   type VideoComposition,
 } from "./application/use-cases/prepare-video-compositions.js";
 export { RenderVideoUseCase } from "./application/use-cases/render-video.js";
+export { StartRenderJobUseCase } from "./application/use-cases/start-render-job.js";
 export { RenderJobQueue, type RenderQueueShutdown } from "./application/render-job-queue.js";
-export { RenderJobError, type RenderJobRenderer } from "./application/ports/render-job-renderer.js";
-export type { RenderPublication, RenderPublicationExpectation, RenderPublicationResult, StagedRender } from "./application/ports/render-publication.js";
+export { type GuardedRenderJobRenderer, RenderJobError, type RenderJobRenderer } from "./application/ports/render-job-renderer.js";
+export type { RenderPublication, RenderPublicationResult, StagedRender } from "./application/ports/render-publication.js";
 export type {
   RenderAdmission,
   RenderCancelResult,
   RenderJobId,
   RenderJobPhase,
   RenderJobProgress,
+  RenderPublicationExpectation,
   RenderQueueLimits,
   RenderQueueSnapshot,
 } from "./domain/render-job.js";

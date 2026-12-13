@@ -1,16 +1,5 @@
+import type { RenderPublicationExpectation } from "../../domain/render-job.js";
 import type { VideoRenderer } from "./video-renderer.js";
-
-export type RenderTargetExpectation = Readonly<{
-  path: string;
-  revision: string | null;
-  parents: readonly (string | null)[];
-}>;
-
-export type RenderPublicationExpectation = Readonly<{
-  videoSlug: string;
-  media: RenderTargetExpectation;
-  receipt: RenderTargetExpectation;
-}>;
 
 export type StagedRender = Readonly<{
   path: string;
@@ -24,6 +13,7 @@ export type RenderPublicationResult =
 
 export interface RenderPublication {
   prepare(projectDirectory: string, videoSlug: string): Promise<RenderPublicationExpectation>;
+  verify(projectDirectory: string, expected: RenderPublicationExpectation): Promise<void>;
   /** Called by the parent only after verifying the staged file and entering publication. */
   publish(projectDirectory: string, expected: RenderPublicationExpectation, staged: StagedRender): Promise<RenderPublicationResult>;
 }
