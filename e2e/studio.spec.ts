@@ -49,7 +49,7 @@ async function fixture(page: Page, empty = false) {
     session = await startStudio(project, join(root, "config")) as Session;
     await page.goto(pathToFileURL(session.startFile).href, { waitUntil: "commit" });
     await expect(page.getByRole("heading", { name: "Videos", exact: true })).toBeVisible();
-    return { close, project, scene, tokens, directory: project };
+    return { close, scene, tokens, directory: project };
   } catch (error) {
     await close();
     throw error;
@@ -314,7 +314,7 @@ const physicsDimensions = { width: 320, height: 180 };
 async function physicsFixture(page: Page) {
   const fixtureProject = await fixture(page);
   try {
-    const { project, scene } = fixtureProject;
+    const { directory: project, scene } = fixtureProject;
     const videoFile = join(project, "videos/example/video.json");
     const scriptFile = join(project, "videos/example/script.json");
     const video = JSON.parse(await readFile(videoFile, "utf8"));
@@ -364,7 +364,7 @@ test("matches baked physics PNGs in the preview iframe and short renders", async
   try {
     const fixtureProject = await physicsFixture(page);
     try {
-      const { project } = fixtureProject;
+      const { directory: project } = fixtureProject;
       const { width, height } = physicsDimensions;
       const { videos } = await prepareVideoCompositions({ projectDirectory: project });
       expect(videos).toHaveLength(1);
@@ -388,6 +388,7 @@ test("matches baked physics PNGs in the preview iframe and short renders", async
       for (const frame of frames) {
         expect(pngHash(parallel.get(frame)!)).toBe(pngHash(serial.get(frame)!));
       }
+      expect(pngHash(serial.get(0)!)).not.toBe(pngHash(serial.get(120)!));
       console.log(`Physics render frame 120 SHA-256 ${pngHash(serial.get(120)!)}`);
 
       await page.getByRole("link", { name: "Open video Hello, motion" }).click();

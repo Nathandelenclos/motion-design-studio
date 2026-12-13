@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Run from the repository root after pnpm build.
-package_dir=$(mktemp -d)
-trap 'rm -rf "$package_dir"' EXIT
-archive=$(npm pack --offline --ignore-scripts --pack-destination "$package_dir")
-cd "$package_dir"
-npm install --ignore-scripts --no-audit --no-fund "./$archive"
+# Run from the repository root after pnpm build, or from the packed CLI fixture in CI.
+if [[ "${1:-}" != --installed ]]; then
+  package_dir=$(mktemp -d)
+  trap 'rm -rf "$package_dir"' EXIT
+  archive=$(npm pack --offline --ignore-scripts --pack-destination "$package_dir")
+  cd "$package_dir"
+  npm install --ignore-scripts --no-audit --no-fund "./$archive"
+fi
+test -x ./node_modules/.bin/motion-design-studio
 mkdir -p videos/demo/physics
 cat > videos/demo/physics/main.json <<'JSON'
 {"source":"scene.mjs","seed":42,"fps":30,"stepsPerFrame":2,"frameCount":3}
