@@ -6,6 +6,8 @@ Date: 2026-12-12
 
 Accepted (Nathan Delenclos, autonomous V1 session delegated to the coordinator agent, 2026-12-12)
 
+Amended by [ADR-0012](0012-tighten-risk-gate-controls-before-rollout.md).
+
 ## Context and problem
 
 Coding agents write most changes. In the [delivery workflow](../development/workflow.md), a human approves the plan of a ticket and the acceptance of an ADR, and everything after that should run without a human. Some changes can still do harm that CI checks do not see, for example a workflow edit that exposes a secret, or a lint configuration edit that turns a check off.

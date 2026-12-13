@@ -1,5 +1,6 @@
 // Fails when a change deletes, skips or weakens tests. Usage: node test-guard.js <base-sha> <head-sha>
 import { execFileSync } from "node:child_process";
+import { verifyApproval } from "./risk-gate.js";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
@@ -15,10 +16,6 @@ const DISABLED = [
 const TEST_CASE = /(?<![.\w$])(?:it|test)(?:\s*\.\s*(?:each|for|concurrent|sequential))*\s*[(`]/g;
 const THRESHOLD = /\b(lines|functions|branches|statements)\s*:\s*(\d+(?:\.\d+)?)/g;
 
-// MDS-4 hook-in point: return true when the protected `risk-gate` workflow has recorded
-// a valid approval for this revision. No such record exists yet.
-const hasRecordedApproval = (_headSha) => false;
-
 const [baseSha, headSha] = process.argv.slice(2);
 if (![baseSha, headSha].every((sha) => /^[0-9a-f]{40}$/.test(sha ?? ""))) {
   throw new Error("usage: test-guard.js <base-sha> <head-sha>");
@@ -30,10 +27,8 @@ const files = (revision) => git("ls-tree", "-r", "-z", "--name-only", revision).
 const read = (revision, path) =>
   git("show", `${revision}:${path}`).replace(/^\s*\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
 const isTest = (path) => TEST_FILE.test(path) && !FIXTURES.test(path);
-const countCases = (revision) =>
-  files(revision)
-    .filter(isTest)
-    .reduce((total, path) => total + (read(revision, path).match(TEST_CASE)?.length ?? 0), 0);
+const countCases = (revision, tests) =>
+  tests.reduce((total, path) => total + (read(revision, path).match(TEST_CASE)?.length ?? 0), 0);
 const thresholds = (revision) => {
   const found = new Map();
   for (const path of files(revision).filter((file) => VITEST_CONFIG.test(file))) {
@@ -45,6 +40,7 @@ const thresholds = (revision) => {
 };
 
 const problems = [];
+const deletedTests = [];
 
 const changes = git("diff", "-M", "--name-status", "-z", base, headSha).split("\0");
 for (let index = 0; changes[index]; ) {
@@ -52,7 +48,7 @@ for (let index = 0; changes[index]; ) {
   const from = changes[index++];
   const to = status.startsWith("R") || status.startsWith("C") ? changes[index++] : from;
   if (!isTest(from)) continue;
-  if (status === "D") problems.push(`deleted test file: ${from}`);
+  if (status === "D") deletedTests.push(from);
   if (status.startsWith("R") && (!isTest(to) || (RUN_BY_A_RUNNER.test(from) && !RUN_BY_A_RUNNER.test(to)))) {
     problems.push(`test file no longer run: ${from} renamed to ${to}`);
   }
@@ -65,7 +61,8 @@ for (const path of files(headSha).filter(isTest)) {
   }
 }
 
-const [before, after] = [countCases(base), countCases(headSha)];
+const before = countCases(base, files(base).filter((path) => isTest(path) && !deletedTests.includes(path)));
+const after = countCases(headSha, files(headSha).filter(isTest));
 if (after < before) problems.push(`fewer test cases: ${before} to ${after}`);
 
 const lowered = thresholds(headSha);
@@ -75,11 +72,16 @@ for (const [key, value] of thresholds(base)) {
   }
 }
 
-if (problems.length === 0) {
+if (problems.length === 0 && deletedTests.length === 0) {
   console.log("test-guard: no deleted, skipped or weakened test.");
-} else if (hasRecordedApproval(headSha)) {
-  console.log(`test-guard: approved by the maintainer:\n${problems.join("\n")}`);
+} else if (problems.length === 0 && await verifyApproval({
+  ...process.env,
+  VERIFY_BASE_SHA: baseSha,
+  VERIFY_HEAD_SHA: headSha,
+})) {
+  console.log("test-guard: test file deletion approved by the maintainer.");
 } else {
-  console.log(`test-guard failed:\n${problems.join("\n")}\nThe maintainer must approve this change.`);
+  const diagnostics = [...deletedTests.map((path) => `deleted test file: ${path}`), ...problems];
+  console.log(`test-guard failed:\n${diagnostics.join("\n")}\nThe maintainer must approve test file deletions. Restore other weakened tests.`);
   process.exitCode = 1;
 }
