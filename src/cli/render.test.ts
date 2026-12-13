@@ -10,7 +10,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bundle } from "@remotion/bundler";
+import { type BundlerInternals, bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands } from "../catalog/compose.js";
@@ -311,31 +311,79 @@ describe("render command", () => {
 
 	it.each([
 		{
-			source:
-				"export default function Intro() { return <div>{</div>; } // private-value",
+			name: "a syntax error with a colored code frame",
+			message: [
+				"Module build failed (from builtin:swc-loader):",
+				"  ├─▶   × Syntax Error: Expression expected",
+				"\u001b[2m  │   \u001b[0m\u001b[2m1\u001b[0m │ export default function Intro() {",
+				"\u001b[2m  │   \u001b[0m\u001b[2m2\u001b[0m │ return <div>{</div>; } // private-value",
+				"\u001b[2m  │   \u001b[0m   · \u001b[35;1m          ─\u001b[0m",
+			].join("\n"),
 			reason: "Syntax error in the scene source.",
+			suffix: ":2",
 		},
 		{
-			source: 'import missing from "./private-value"; export default missing;',
+			name: "a syntax error without a location",
+			message:
+				"Module build failed (from builtin:swc-loader):\nSyntax Error: private-value",
+			reason: "Syntax error in the scene source.",
+			suffix: "",
+		},
+		{
+			name: "a missing import with a structured location",
+			message:
+				"Module not found: Can't resolve './private-value' in '/project'",
+			loc: "3:1-37",
 			reason: "A module import could not be resolved.",
+			suffix: ":3",
+		},
+		{
+			name: "a syntax error with a location in the code frame header",
+			message:
+				"Syntax Error: Expression expected\n   ╭─[5:7]\n 5 │ private-value",
+			reason: "Syntax error in the scene source.",
+			suffix: ":5",
 		},
 	])(
-		"reports $reason without printing source or build internals",
-		async ({ source, reason }) => {
-			const { bundle: realBundle } =
-				await vi.importActual<typeof import("@remotion/bundler")>(
-					"@remotion/bundler",
-				);
-			const scenePath = join(directory, "scenes", "intro.tsx");
-			await writeFile(scenePath, source);
+		"reports $name without printing source or build internals",
+		async ({ message, loc, reason, suffix }) => {
 			vi.mocked(bundle).mockImplementationOnce(async (...[options]) => {
 				if (typeof options === "string")
 					throw new Error("Missing bundle options");
-				return realBundle({
-					...options,
-					entryPoint: scenePath,
-					enableCaching: false,
-				});
+				const config = await options.rspackOverride?.({});
+				const [diagnostics] = config?.plugins ?? [];
+				if (
+					!diagnostics ||
+					typeof diagnostics !== "object" ||
+					!("apply" in diagnostics) ||
+					!options.rootDir
+				) {
+					throw new Error("Missing the diagnostics plugin");
+				}
+				const stats = {
+					toJson: () => ({
+						errors: [
+							{ moduleName: "./videos/example/scenes/intro.tsx", message, loc },
+						],
+					}),
+				};
+				const compiler = {
+					context: options.rootDir,
+					hooks: {
+						done: {
+							tap: (
+								_name: string,
+								callback: (compilation: typeof stats) => void,
+							) => callback(stats),
+						},
+					},
+				};
+				diagnostics.apply(
+					compiler as unknown as ReturnType<
+						typeof BundlerInternals.createRspackCompiler
+					>,
+				);
+				throw new Error("Bundling failed");
 			});
 
 			expect(
@@ -344,7 +392,7 @@ describe("render command", () => {
 			expect(output.error).toHaveBeenLastCalledWith(
 				JSON.stringify({
 					code: "check-failed",
-					message: `Could not compile videos/example/scenes/intro.tsx:1. ${reason}`,
+					message: `Could not compile videos/example/scenes/intro.tsx${suffix}. ${reason}`,
 				}),
 			);
 			expect(output.log).not.toHaveBeenCalled();

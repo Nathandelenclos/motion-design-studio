@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import type { BundlerInternals } from "@remotion/bundler";
 import type { RenderMediaOptions } from "@remotion/renderer";
 import {
@@ -162,9 +163,10 @@ function describeCompilationError(
 	error: { moduleName?: string; loc?: string; message: string },
 ) {
 	const file = relative(root, resolve(context, error.moduleName ?? ""));
-	const reason = error.message.includes("Syntax Error:")
+	const message = stripVTControlCharacters(error.message);
+	const reason = message.includes("Syntax Error:")
 		? "Syntax error in the scene source."
-		: error.message.includes("Module not found:")
+		: message.includes("Module not found:")
 			? "A module import could not be resolved."
 			: "The source could not be compiled.";
 	if (
@@ -176,8 +178,9 @@ function describeCompilationError(
 		return `Could not bundle the video scenes. ${reason}`;
 	}
 	const line =
-		error.loc?.match(/^\d{1,9}/)?.[0] ??
-		error.message.match(/(?:^|\n)[│ ]*(\d{1,9}) *│[^\n]*\n[│ ]*·/u)?.[1];
+		error.loc?.match(/^[1-9]\d{0,8}/)?.[0] ??
+		message.match(/^[│ ]*╭─\[(?:[^\n\]]+:)?([1-9]\d{0,8}):\d{1,9}\]/mu)?.[1] ??
+		message.match(/^[│ ]*([1-9]\d{0,8}) *│[^\n]*\n[│ ]*·/mu)?.[1];
 	const location = file.split(sep).join("/");
 	return `Could not compile ${location}${line ? `:${line}` : ""}. ${reason}`;
 }
