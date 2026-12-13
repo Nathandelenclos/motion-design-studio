@@ -87,6 +87,13 @@ const scene = z.strictObject({
   from: z.int().nonnegative(),
   duration: z.int().nonnegative(),
 });
+const audioClip = z.strictObject({
+  track: z.enum(["narration", "music"]),
+  label: z.string(),
+  path: z.string(),
+  from: z.int().nonnegative(),
+  duration: z.int().positive(),
+});
 const manifest = z.object({ name: z.string().regex(/\S/) });
 
 export function studioVideoCommands({
@@ -130,6 +137,7 @@ export function studioVideoCommands({
         video,
         url: z.url(),
         scenes: z.array(scene),
+        audio: z.array(audioClip),
         tokens: z.unknown(),
         sounds: z.unknown(),
       }),
@@ -153,6 +161,24 @@ export function studioVideoCommands({
             from,
             duration: durationInFrames,
           })),
+          audio: [
+            ...(selected.narration ?? []).flatMap(({ sceneId, path, startFrame, durationInFrames }) =>
+              path ? [{
+                track: "narration" as const,
+                label: sceneId ?? path,
+                path,
+                from: startFrame,
+                duration: durationInFrames,
+              }] : [],
+            ),
+            ...(selected.musicBeds ?? []).map(({ file, startFrame, endFrame }) => ({
+              track: "music" as const,
+              label: file.split("/").at(-1) ?? file,
+              path: file,
+              from: startFrame,
+              duration: endFrame - startFrame,
+            })),
+          ],
           ...theme,
         };
       },

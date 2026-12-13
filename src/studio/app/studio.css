@@ -162,6 +162,7 @@ a.primary {
   border-color: var(--color-accent);
   color: var(--color-on-accent);
   font-weight: var(--weight-strong);
+  transition-property: border-color;
 }
 .primary:where(:hover:not(:disabled)),
 a.primary:where(:hover) {

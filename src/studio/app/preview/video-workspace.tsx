@@ -15,6 +15,7 @@ import {
 import type { Preview, Project, StudioClient, Video } from "../client.js";
 import { CommentsPanel } from "../comments/index.js";
 import { VideoErrors } from "../project-home/index.js";
+import { Timeline } from "../timeline/index.js";
 import { clampFrame, frameAtTime, shortcutAction } from "./transport.js";
 
 function SeekField({
@@ -78,7 +79,10 @@ type Playback = {
   ready: boolean;
   playing: boolean;
   failed: boolean;
+  musicDucking?: number;
 };
+
+const noWaveforms = {};
 
 function PreviewArea({
   video,
@@ -99,6 +103,10 @@ function PreviewArea({
   const [retry, setRetry] = useState(0);
   const [frame, setFrame] = useState(0);
   const [playback, setPlayback] = useState<Playback>();
+  const [waveforms, setWaveforms] = useState<{
+    generation: number;
+    peaks: Partial<Record<number, readonly number[] | null>>;
+  }>();
   const currentFrame = useRef(0);
   const iframe = useRef<HTMLIFrameElement>(null);
   const generation = useRef(0);
@@ -152,6 +160,7 @@ function PreviewArea({
             fps: data.video.fps,
             durationInFrames: duration,
             scenes: data.scenes,
+            audio: data.audio.map(({ path, duration }) => ({ path, duration })),
             tokens: data.tokens,
             sounds: data.sounds,
             frame: start,
@@ -166,6 +175,7 @@ function PreviewArea({
             ready: true,
             playing: false,
             failed: false,
+            musicDucking: message.musicDucking,
           });
           break;
         case "frame": {
@@ -178,6 +188,16 @@ function PreviewArea({
           setPlayback((state) =>
             state?.generation === generation ? { ...state, playing: message.playing } : state,
           );
+          break;
+        case "waveform":
+          if (message.clip >= data.audio.length) break;
+          setWaveforms((previous) => ({
+            generation,
+            peaks: {
+              ...(previous?.generation === generation ? previous.peaks : noWaveforms),
+              [message.clip]: message.peaks,
+            },
+          }));
           break;
         case "error":
           clearTimeout(timeout);
@@ -343,6 +363,17 @@ function PreviewArea({
                 : "Loading preview…"}
         </p>
       </section>
+      {loaded && (
+        <Timeline
+          preview={loaded.data}
+          frame={frame}
+          ready={ready}
+          playing={playing}
+          seek={seek}
+          waveforms={waveforms && waveforms.generation === loaded.generation ? waveforms.peaks : noWaveforms}
+          musicDucking={status?.musicDucking ?? 0}
+        />
+      )}
     </section>
   );
   return (
