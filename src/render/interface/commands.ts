@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { musicDuckingRanges } from "../../mix/index.js";
+import { loudnessPresets, musicDuckingRanges } from "../../mix/index.js";
 import { soundEffectFilePattern } from "../../shared/index.js";
 import { CommandError, studioCommand } from "../../catalog/command.js";
 import { pipelineStates } from "../../project/index.js";
@@ -17,6 +17,7 @@ import type { RenderVideoUseCase } from "../application/use-cases/render-video.j
 const inputSchema = z.strictObject({
   videoSlug: z.string().max(255).regex(compositionIdPattern),
   subtitles: z.enum(["burn", "srt", "both"]).optional(),
+  loudnessPreset: z.enum(loudnessPresets).optional(),
 });
 const outputSchema = z.strictObject({
   path: z.string(),
@@ -68,8 +69,11 @@ export function renderCommand(renderVideo: RenderVideoUseCase) {
     effects: ["runs-code", "write-project-files"] as const,
     cli: {
       positional: "videoSlug",
-      usage: "render <video> [--subtitles burn|srt|both] [--json]",
-      flags: { subtitles: { type: "string" as const } },
+      usage: `render <video> [--subtitles burn|srt|both] [--loudness-preset ${loudnessPresets.join("|")}] [--json]`,
+      flags: {
+        subtitles: { type: "string" as const },
+        "loudness-preset": { type: "string" as const },
+      },
       json: true,
     },
     async run(
@@ -81,6 +85,9 @@ export function renderCommand(renderVideo: RenderVideoUseCase) {
     ) {
       const parsed = inputSchema.safeParse(input);
       if (!parsed.success) {
+        if (parsed.error.issues[0]?.path[0] === "loudnessPreset") {
+          throw new CommandError("invalid-input", `Choose ${loudnessPresets.join(", ")} for --loudness-preset.`);
+        }
         throw new CommandError(
           "invalid-input",
           parsed.error.issues[0]?.path[0] === "subtitles"

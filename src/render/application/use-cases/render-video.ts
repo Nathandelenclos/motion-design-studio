@@ -1,3 +1,4 @@
+import { defaultLoudnessPreset, type LoudnessPreset } from "../../../mix/index.js";
 import {
 	RenderError,
 	type ReportRenderProgress,
@@ -18,24 +19,31 @@ export class RenderVideoUseCase {
 		projectDirectory: string;
 		videoSlug: string;
 		subtitles?: SubtitleMode;
+		loudnessPreset?: LoudnessPreset;
 		reportProgress?: ReportRenderProgress;
 	}) {
-		const { projectDirectory, videoSlug, subtitles, reportProgress } = input;
+		const { projectDirectory, videoSlug, subtitles, loudnessPreset, reportProgress } = input;
 		const fingerprint = await this.artifacts.fingerprint(projectDirectory, videoSlug);
 		const video = await requireVideoComposition(this.prepareVideoCompositions, { projectDirectory, videoSlug });
-		const { sources, ...output } = await this.renderer.render({
+		const configuredPreset = video.loudnessPreset ?? defaultLoudnessPreset;
+		const effectivePreset = loudnessPreset ?? configuredPreset;
+		const { sources, warnings: renderWarnings, ...output } = await this.renderer.render({
 			projectDirectory,
-			video: subtitles === "burn" || subtitles === "both"
-				? { ...video, burnSubtitles: true }
-				: video,
+			video: {
+				...video,
+				loudnessPreset: effectivePreset,
+				...((subtitles === "burn" || subtitles === "both") && { burnSubtitles: true }),
+			},
 			writeSubtitles: subtitles === "srt" || subtitles === "both",
 			reportProgress,
 		});
-		if (fingerprint !== null && fingerprint === await this.artifacts.fingerprint(projectDirectory, videoSlug)) {
+		const matchesSettings = video.codec === "gif" || effectivePreset === configuredPreset;
+		if (matchesSettings && fingerprint !== null && fingerprint === await this.artifacts.fingerprint(projectDirectory, videoSlug)) {
 			// A receipt is optional for exports that cannot be fingerprinted or recorded.
 			await this.artifacts.record(projectDirectory, output.path, fingerprint, sources).catch(() => undefined);
 		}
-		return { ...output, ...(video.warnings && { warnings: [...video.warnings] }) };
+		const warnings = [...(video.warnings ?? []), ...(renderWarnings ?? [])];
+		return { ...output, ...(warnings.length > 0 && { warnings }) };
 	}
 }
 

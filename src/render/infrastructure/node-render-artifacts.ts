@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, rm, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { z } from "zod";
 import type { RenderArtifacts } from "../application/ports/render-artifacts.js";
 import { renderAssetPaths, renderOutputIndex, renderReceiptDirectory, renderReceiptPath } from "../domain/render-fingerprint.js";
@@ -22,6 +22,13 @@ const receiptSchema = z.strictObject({
   media: digest,
   imports: z.strictObject({ paths: z.array(sourcePath).max(maxEntries), fingerprint: digest }),
 });
+
+function receiptInputs(fingerprint: string, extension: string) {
+  // Distinguish normalized MP4s from exports made with the same project before this gain stage.
+  return extension === ".mp4"
+    ? createHash("sha256").update("motion-design-studio/normalized-mp4/v1\n").update(fingerprint).digest("hex")
+    : fingerprint;
+}
 
 async function localEntry(path: string) {
   const entry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
@@ -149,7 +156,7 @@ export class NodeRenderArtifacts implements RenderArtifacts {
       if (!receipt) continue;
       verified = true;
       if (inputs === undefined) inputs = await this.fingerprint(root, videoSlug);
-      if (receipt.inputs !== inputs) continue;
+      if (inputs === null || receipt.inputs !== receiptInputs(inputs, `.${extension}`)) continue;
       const imports = await fingerprintImports(root, receipt.imports.paths).catch(() => null);
       if (imports !== receipt.imports.fingerprint) continue;
       const media = await fileDigest(join(out, name), maxFingerprintBytes).catch(() => null);
@@ -171,7 +178,7 @@ export class NodeRenderArtifacts implements RenderArtifacts {
     const imports = await fingerprintImports(root, paths, sources.readStartedAt);
     const media = await fileDigest(join(root, output), maxFingerprintBytes);
     const receipt = JSON.stringify({
-      version: 1, inputs: fingerprint, media: media.digest, imports: { paths, fingerprint: imports },
+      version: 1, inputs: receiptInputs(fingerprint, extname(output)), media: media.digest, imports: { paths, fingerprint: imports },
     });
     if (Buffer.byteLength(receipt) >= maxDocumentBytes) return;
     const stage = join(directory, `.${randomUUID()}.tmp`);

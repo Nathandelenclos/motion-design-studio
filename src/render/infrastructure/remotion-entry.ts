@@ -9,6 +9,7 @@ export async function createRemotionEntry(
 	video: VideoComposition,
 	physicsBakes: readonly BakedPhysicsAsset[],
 ) {
+	const { loudnessPreset: _loudnessPreset, ...runtimeVideo } = video;
 	const imports = [
 		'import { Sequence } from "remotion";',
 		'import { registerVideoCompositions } from "motion-design-studio/runtime";',
@@ -29,7 +30,7 @@ export async function createRemotionEntry(
 function Video(props) {
   return <>${sequences.join("\n")}</>;
 }
-registerVideoCompositions([${JSON.stringify(video)}], Video, { tokens${sounds ? ", sounds" : ""}, physicsBakes: ${JSON.stringify(physicsBakes)} });
+registerVideoCompositions([${JSON.stringify(runtimeVideo)}], Video, { tokens${sounds ? ", sounds" : ""}, physicsBakes: ${JSON.stringify(physicsBakes)} });
 `;
 }
 

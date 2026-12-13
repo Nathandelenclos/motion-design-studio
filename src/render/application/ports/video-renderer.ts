@@ -25,6 +25,7 @@ export interface VideoRenderer {
 		path: string;
 		durationSeconds: number;
 		subtitlesPath?: string;
+		warnings?: readonly string[];
 		sources: { paths: readonly string[]; readStartedAt: number };
 	}>;
 }

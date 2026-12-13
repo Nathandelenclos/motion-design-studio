@@ -10,7 +10,7 @@ const maxWaveBytes =
 	checkAudioBatchSeconds * checkAudioSampleRate * bytesPerSampleFrame +
 	64 * 1024;
 
-async function ffmpeg(args: string[]) {
+export async function runRenderFfmpeg(args: string[]) {
 	const { RenderInternals } = await import("@remotion/renderer");
 	return RenderInternals.callFf({
 		bin: "ffmpeg",
@@ -70,23 +70,21 @@ async function readPcm(path: string) {
 }
 
 export async function measureLoudness(
-	chunks: AsyncIterable<string> | Iterable<string>,
+	source: string | AsyncIterable<string> | Iterable<string>,
 ) {
 	const { RenderInternals } = await import("@remotion/renderer");
+	const inputArgs = typeof source === "string"
+		? ["-protocol_whitelist", "file", "-i", source]
+		: ["-f", "s16le", "-ar", String(checkAudioSampleRate), "-ac", "2", "-i", "pipe:0"];
 	const analyzer = RenderInternals.callFf({
 		bin: "ffmpeg",
 		args: [
 			"-nostdin",
 			"-hide_banner",
 			"-nostats",
-			"-f",
-			"s16le",
-			"-ar",
-			String(checkAudioSampleRate),
-			"-ac",
-			"2",
-			"-i",
-			"pipe:0",
+			...inputArgs,
+			"-map",
+			"0:a:0",
 			"-af",
 			"loudnorm=print_format=json",
 			"-f",
@@ -98,20 +96,22 @@ export async function measureLoudness(
 		binariesDirectory: null,
 		cancelSignal: undefined,
 	});
-	async function* samples() {
+	async function* samples(chunks: AsyncIterable<string> | Iterable<string>) {
 		for await (const path of chunks) yield await readPcm(path);
 	}
 
-	const stdin = analyzer.stdin;
-	if (!stdin) {
-		analyzer.kill();
-		await Promise.allSettled([analyzer]);
-		throw new Error("Audio analysis input is unavailable.");
+	let input: Promise<void> | undefined;
+	if (typeof source !== "string") {
+		if (!analyzer.stdin) {
+			analyzer.kill();
+			await Promise.allSettled([analyzer]);
+			throw new Error("Audio analysis input is unavailable.");
+		}
+		input = pipeline(
+			Readable.from(samples(source), { objectMode: false, highWaterMark: 64 * 1024 }),
+			analyzer.stdin,
+		);
 	}
-	const input = pipeline(
-		Readable.from(samples(), { objectMode: false, highWaterMark: 64 * 1024 }),
-		stdin,
-	);
 	try {
 		const [{ stderr }] = await Promise.all([analyzer, input]);
 		const level = numberOrSilence(
@@ -130,9 +130,10 @@ export async function measureLoudness(
 
 function numberOrSilence(value: string | undefined) {
 	if (value === "-inf") return null;
-	if (value === undefined || !/^-?\d+(?:\.\d+)?$/.test(value))
+	const measurement = Number(value);
+	if (value === undefined || !/^-?\d+(?:\.\d+)?$/.test(value) || !Number.isFinite(measurement))
 		throw new Error("Missing audio measurement.");
-	return Number(value);
+	return measurement;
 }
 
 export async function writeContactSheet(
@@ -152,7 +153,7 @@ export async function writeContactSheet(
   const tileFile = join(work, "tile.rgb");
   let index = 0;
   for await (const path of stills) {
-    await ffmpeg(["-y", "-loglevel", "error", "-i", path, "-vf", `scale=${tileWidth}:${tileHeight}`,
+    await runRenderFfmpeg(["-y", "-loglevel", "error", "-i", path, "-vf", `scale=${tileWidth}:${tileHeight}`,
       "-frames:v", "1", "-threads", "1", "-pix_fmt", "rgb24", "-c:v", "rawvideo", "-f", "image2", "-update", "1", tileFile]);
     const tile = await readFile(tileFile);
     if (tile.length !== stride * tileHeight) throw new Error("Unexpected still dimensions.");
@@ -165,7 +166,7 @@ export async function writeContactSheet(
   }
   const sheetFile = join(work, "sheet.rgb");
   await writeFile(sheetFile, sheet);
-  await ffmpeg(["-loglevel", "error", "-f", "image2", "-pixel_format", "rgb24",
+  await runRenderFfmpeg(["-loglevel", "error", "-f", "image2", "-pixel_format", "rgb24",
     "-video_size", `${columns * tileWidth}x${rows * tileHeight}`, "-c:v", "rawvideo", "-i", sheetFile,
     "-frames:v", "1", "-threads", "1", "-update", "1", output]);
 }
