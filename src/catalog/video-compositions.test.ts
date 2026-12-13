@@ -156,6 +156,23 @@ describe("video compositions", () => {
     ]);
   });
 
+  it.each([
+    { durations: [1.1, 2.2], expectedFrames: 99 },
+    { durations: [1e-9], expectedFrames: 1 },
+  ])("prepares $expectedFrames frames at 30 fps for scene durations $durations", async ({
+    durations,
+    expectedFrames,
+  }) => {
+    await writeVideo("landscape", video(1920, 1080, 30), durations);
+
+    const { videos, errors } = await prepareVideoCompositions({
+      projectDirectory: project,
+    });
+
+    expect(errors).toEqual([]);
+    expect(videos).toMatchObject([{ durationInFrames: expectedFrames }]);
+  });
+
   it("keeps valid videos available and reports errors by file and field", async () => {
     await writeVideo("bad-format", video(1081, 1080, 30));
     await writeVideo("broken-json", "{");

@@ -108,7 +108,7 @@ export class PrepareVideoCompositionsUseCase {
         (total, scene) => total + sceneDurationSeconds(scene),
         0,
       );
-      const durationInFrames = Math.ceil(durationInSeconds * fps);
+      const durationInFrames = Math.max(1, Math.ceil(Number((durationInSeconds * fps).toFixed(6))));
       if (!Number.isSafeInteger(durationInFrames)) {
         errors.push({ code: "invalid-video-script", path: scriptPath });
         continue;
