@@ -1,0 +1,14 @@
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: #f3f5fa;
+  background: #111318;
+}
+
+#root > div {
+  margin: auto;
+}

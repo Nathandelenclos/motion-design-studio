@@ -1,3 +1,5 @@
+import type { z } from "zod";
+
 export class CommandError extends Error {
   constructor(
     readonly code:
@@ -16,4 +18,24 @@ export class CommandError extends Error {
   ) {
     super(message);
   }
+}
+
+export function studioCommand<Input extends z.ZodType, Output extends z.ZodType>(
+  description: string,
+  effects: readonly ("read" | "runs-code")[],
+  inputSchema: Input,
+  outputSchema: Output,
+  execute: (input: z.output<Input>) => Promise<z.input<Output>>,
+) {
+  return {
+    description,
+    effects,
+    inputSchema,
+    outputSchema,
+    async run(value: unknown): Promise<z.output<Output>> {
+      const input = inputSchema.safeParse(value);
+      if (!input.success) throw new CommandError("invalid-input", "Invalid command input.");
+      return outputSchema.parse(await execute(input.data));
+    },
+  };
 }

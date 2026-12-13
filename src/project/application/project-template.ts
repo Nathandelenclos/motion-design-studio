@@ -176,8 +176,14 @@ export function projectTemplate(
         name: "motion-project",
         private: true,
         type: "module",
+        scripts: { dev: "motion-design-studio studio" },
         dependencies: {
-          ...(release.private ? {} : { [release.name]: release.version }),
+          ...(release.private
+            ? {}
+            : {
+                [release.name]: release.version,
+                "@remotion/player": studioPackage.devDependencies["@remotion/player"],
+              }),
           "@react-three/fiber": studioPackage.devDependencies["@react-three/fiber"],
           "@remotion/three": studioPackage.devDependencies["@remotion/three"],
           remotion: studioPackage.devDependencies.remotion,

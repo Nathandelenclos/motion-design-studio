@@ -1,0 +1,122 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { copyFile, mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { serve, type ServerType } from "@hono/node-server";
+import { composeStudio, previewBundler } from "../../catalog/compose.js";
+import { createPreviewApp, createStudioApp } from "./apps.js";
+import { PreviewBundles } from "./preview-bundles.js";
+import { createStartFile } from "./start-file.js";
+
+type Fetch = (request: Request) => Response | Promise<Response>;
+const beside = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+
+async function listen() {
+  let fetch: Fetch = () => new Response(null, { status: 503 });
+  let server: ServerType;
+  const port = await new Promise<number>((resolve, reject) => {
+    server = serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => fetch(request) }, (info) =>
+      resolve(info.port),
+    );
+    server.once("error", reject);
+  });
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    route(handler: Fetch) {
+      fetch = handler;
+    },
+    close() {
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+      if ("closeAllConnections" in server) server.closeAllConnections();
+      return closed;
+    },
+  };
+}
+
+export async function startStudio(
+  project: string,
+  configuration = join(homedir(), ".motion-design-studio"),
+) {
+  const root = await realpath(project);
+  if (!(await stat(join(root, "motion.json")).catch(() => undefined))?.isFile()) {
+    throw new Error("Run Studio from a motion-design-studio project.");
+  }
+  const work = await mkdtemp(join(tmpdir(), "mds-studio-"));
+  const controller = new AbortController();
+  const changes = new EventTarget();
+  const invocation = randomUUID();
+  const token = randomBytes(32).toString("base64url");
+  const capability = randomBytes(32).toString("base64url");
+  let studio: Awaited<ReturnType<typeof listen>> | undefined;
+  let preview: Awaited<ReturnType<typeof listen>> | undefined;
+  let start: Awaited<ReturnType<typeof createStartFile>> | undefined;
+  let bundles: PreviewBundles | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let closing: Promise<void> | undefined;
+
+  const close = () =>
+    (closing ??= (async () => {
+      clearTimeout(timer);
+      controller.abort();
+      await Promise.all([studio?.close(), preview?.close()]);
+      await bundles?.settled();
+      await Promise.all([start?.remove(), rm(work, { recursive: true, force: true })]);
+    })());
+
+  try {
+    studio = await listen();
+    preview = await listen();
+    const bundler = previewBundler(root, work, beside("./preview.mjs"), beside("./runtime.mjs"));
+    bundles = new PreviewBundles(
+      work,
+      `${preview.origin}/${capability}`,
+      async (video, scenes, directory) => {
+        await bundler.build(video, scenes, directory);
+        await copyFile(beside("./preview.css"), join(directory, "public", "preview.css"));
+      },
+    );
+    const { commands, watch, record } = composeStudio(
+      root,
+      configuration,
+      bundles.prepare.bind(bundles),
+    );
+    start = await createStartFile(studio.origin, token);
+    const { Internals } = await import("remotion");
+    // Match the exact stylesheet injected by the pinned Player.
+    const playerStyleHash = createHash("sha256")
+      .update(Internals.CSSUtils.makeDefaultPreviewCSS(".__remotion-player", "#fff"))
+      .digest("base64");
+    preview.route(
+      createPreviewApp({
+        origin: preview.origin,
+        studioOrigin: studio.origin,
+        project: root,
+        capability,
+        playerStyleHash,
+        bundle: bundles.directory.bind(bundles),
+      }).fetch,
+    );
+    studio.route(
+      createStudioApp({
+        origin: studio.origin,
+        previewOrigin: preview.origin,
+        token,
+        commands,
+        changes,
+        appDirectory: beside("./studio"),
+        authenticated: start.remove,
+        trace: (command, decision, outcome) => record({ invocation, command, decision, outcome }),
+      }).fetch,
+    );
+    watch((change) => {
+      if (change === "scene") bundles?.invalidate();
+      clearTimeout(timer);
+      timer = setTimeout(() => changes.dispatchEvent(new Event("change")), 80);
+    }, controller.signal);
+    return { origin: studio.origin, startFile: start.path, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}

@@ -11,31 +11,40 @@
   "bin": {
     "motion-design-studio": "dist/main.mjs"
   },
-  "files": ["dist/", "THIRD_PARTY_NOTICES.md"],
+  "files": [
+    "dist/",
+    "THIRD_PARTY_NOTICES.md"
+  ],
   "scripts": {
-    "build": "tsdown",
+    "build": "tsdown && vite build src/studio/app --outDir ../../../dist/studio --emptyOutDir",
     "test": "vitest run",
     "lint": "biome lint .",
     "typecheck": "tsc --noEmit",
     "lint:architecture": "node scripts/lint-architecture.js",
     "test:architecture": "node --test \"test/architecture/*.test.js\"",
     "test:ci-scripts": "node --test \".github/scripts/*.test.js\"",
-    "prepare": "lefthook install"
+    "prepare": "lefthook install",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@remotion/bundler": "4.0.549",
     "@remotion/renderer": "4.0.549"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@biomejs/biome": "2.6.10",
     "@commitlint/cli": "21.3.0",
     "@commitlint/config-conventional": "21.3.0",
+    "@hono/node-server": "2.1.11",
+    "@playwright/test": "1.66.0",
     "@react-three/fiber": "9.8.2",
+    "@remotion/player": "4.0.549",
     "@remotion/three": "4.0.549",
     "@types/node": "26.6.12",
     "@types/react": "19.1.17",
     "@types/react-dom": "19.1.11",
     "dependency-cruiser": "18.9.1",
+    "hono": "5.0.1",
     "lefthook": "2.3.2",
     "react": "19.1.10",
     "react-dom": "19.1.10",
@@ -55,16 +64,34 @@
   },
   "peerDependencies": {
     "@react-three/fiber": "^9.8.2",
+    "@remotion/player": "4.0.549",
     "@remotion/three": ">=4.0.549 <5",
     "react": "^19",
+    "react-dom": "^19",
     "remotion": ">=4.0.549 <5",
     "three": "^0.187.0"
   },
   "peerDependenciesMeta": {
-    "@react-three/fiber": { "optional": true },
-    "@remotion/three": { "optional": true },
-    "react": { "optional": true },
-    "remotion": { "optional": true },
-    "three": { "optional": true }
+    "@react-three/fiber": {
+      "optional": true
+    },
+    "@remotion/player": {
+      "optional": true
+    },
+    "@remotion/three": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    },
+    "remotion": {
+      "optional": true
+    },
+    "three": {
+      "optional": true
+    }
   }
 }

@@ -78,6 +78,20 @@ jobs:
           grep -Fx 'Usage: motion-design-studio [--help]' <<< "$usage"
           bash "$fixture_test"
 
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm run build
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm run test:e2e
+
   test-guard:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -118,7 +132,7 @@ jobs:
 
   gate:
     if: always()
-    needs: [lint, typecheck, unit, build, test-guard]
+    needs: [lint, typecheck, unit, build, e2e, test-guard]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -131,5 +145,5 @@ jobs:
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           # Every needed job must report; a missing key would otherwise pass.
           echo "$NEEDS" | jq -e '
-            (keys | sort) == (["build", "lint", "test-guard", "typecheck", "unit"])
+            (keys | sort) == (["build", "e2e", "lint", "test-guard", "typecheck", "unit"])
             and all(.[]; .result == "success" or .result == "skipped")'

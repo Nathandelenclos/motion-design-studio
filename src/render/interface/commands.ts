@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { CommandError } from "../../catalog/command.js";
+import { CommandError, studioCommand } from "../../catalog/command.js";
 import {
 	RenderError,
 	type ReportRenderProgress,
 } from "../application/ports/video-renderer.js";
-import { compositionIdPattern } from "../application/use-cases/prepare-video-compositions.js";
+import { compositionIdPattern, type PrepareVideoCompositionsUseCase, type VideoComposition } from "../application/use-cases/prepare-video-compositions.js";
 import type { RenderVideoUseCase } from "../application/use-cases/render-video.js";
 
 const inputSchema = z.strictObject({
@@ -53,4 +53,98 @@ export function renderCommand(renderVideo: RenderVideoUseCase) {
 			}
 		},
 	};
+}
+
+const video = z.strictObject({
+  id: z.string(),
+  title: z.string(),
+  format: z.strictObject({
+    width: z.int().positive(),
+    height: z.int().positive(),
+  }),
+  fps: z.int().positive(),
+  codec: z.enum(["h264", "gif"]),
+  durationInFrames: z.int().positive(),
+});
+const fileError = z.strictObject({
+  code: z.enum([
+    "unreadable-videos-directory",
+    "unreadable-video-file",
+    "invalid-video-slug",
+    "invalid-video-json",
+    "invalid-video-file",
+    "invalid-music-library",
+    "invalid-video-script",
+  ]),
+  path: z.string(),
+  fields: z.array(z.strictObject({ path: z.string(), message: z.string() })).optional(),
+});
+function videoMetadata({ id, title, format, fps, codec, durationInFrames }: VideoComposition) {
+  return { id, title, format, fps, codec, durationInFrames };
+}
+
+const scene = z.strictObject({
+  id: z.string(),
+  from: z.int().nonnegative(),
+  duration: z.int().nonnegative(),
+});
+const manifest = z.object({ name: z.string().regex(/\S/) });
+
+export function studioVideoCommands({
+  prepare,
+  readManifest,
+  readThemeFiles,
+  prepareBundle,
+}: {
+  prepare(): ReturnType<PrepareVideoCompositionsUseCase["execute"]>;
+  readManifest(): Promise<unknown>;
+  readThemeFiles(): Promise<{ tokens: unknown; sounds: unknown }>;
+  prepareBundle(video: string, sceneIds: readonly string[]): Promise<string>;
+}) {
+  return {
+    "studio-project": studioCommand(
+      "List project videos and video file diagnostics",
+      ["read"],
+      z.strictObject({}),
+      z.strictObject({
+        name: z.string(),
+        videos: z.array(video),
+        errors: z.array(fileError),
+      }),
+      async () => {
+        const { videos, errors } = await prepare();
+        const parsed = manifest.safeParse(await readManifest().catch(() => undefined));
+        return {
+          name: parsed.success ? parsed.data.name : "Project",
+          videos: videos.map(videoMetadata),
+          errors: errors.map((error) =>
+            "fields" in error ? { ...error, fields: [...error.fields] } : error,
+          ),
+        };
+      },
+    ),
+    "studio-preview": studioCommand(
+      "Prepare the selected video to run in the preview iframe",
+      ["runs-code"],
+      z.strictObject({ video: z.string().max(255).regex(compositionIdPattern) }),
+      z.strictObject({
+        video,
+        url: z.url(),
+        scenes: z.array(scene),
+        tokens: z.unknown(),
+        sounds: z.unknown(),
+      }),
+      async ({ video: id }) => {
+        const project = await prepare();
+        const selected = project.videos.find((video) => video.id === id);
+        if (!selected) throw new CommandError("not-found", "Video is unavailable.");
+        const theme = await readThemeFiles();
+        const url = await prepareBundle(
+          id,
+          selected.scenes.map((scene) => scene.id),
+        );
+        return { video: videoMetadata(selected), url, scenes: selected.scenes.map(({ id, from, durationInFrames }) => ({ id, from, duration: durationInFrames })), ...theme };
+      },
+    ),
+  };
 }

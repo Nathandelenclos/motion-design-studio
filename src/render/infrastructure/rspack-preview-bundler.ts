@@ -1,0 +1,90 @@
+import { realpath, stat, writeFile } from "node:fs/promises";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { CommandError } from "../../catalog/command.js";
+import type { PreviewBundler } from "../application/ports/preview-bundler.js";
+
+export class RspackPreviewBundler implements PreviewBundler {
+  constructor(
+    private readonly project: string,
+    private readonly work: string,
+    private readonly entry: string,
+    private readonly runtime: string,
+  ) {}
+
+  async build(video: string, sceneIds: readonly string[], directory: string): Promise<void> {
+    const { bundle } = await import("@remotion/bundler");
+    const imports: string[] = [];
+    const scenes: string[] = [];
+    const root = await realpath(this.project);
+    for (const [index, scene] of sceneIds.entries()) {
+      const file = `videos/${video}/scenes/${scene}.tsx`;
+      const path = await realpath(join(root, file)).catch(() => undefined);
+      const suffix = path && relative(root, path);
+      if (
+        !path ||
+        !suffix ||
+        isAbsolute(suffix) ||
+        suffix === ".." ||
+        suffix.startsWith(`..${sep}`) ||
+        !(await stat(path)).isFile()
+      ) {
+        throw new CommandError("check-failed", `Could not load ${file}.`);
+      }
+      imports.push(`import Scene${index} from ${JSON.stringify(path)};`);
+      scenes.push(`[${JSON.stringify(scene)}, Scene${index}]`);
+    }
+    const entryPoint = join(directory, "entry.mjs");
+    await writeFile(
+      entryPoint,
+      [
+        `import { mountPreview } from ${JSON.stringify(this.entry)};`,
+        `import { readTheme, ThemeProvider } from ${JSON.stringify(this.runtime)};`,
+        ...imports,
+        `mountPreview({ readTheme, ThemeProvider }, new Map([${scenes.join(", ")}]));`,
+      ].join("\n"),
+    );
+    const outDir = join(directory, "public");
+    try {
+      await bundle({
+        entryPoint,
+        outDir,
+        rootDir: this.project,
+        rspack: true,
+        ignoreRegisterRootWarning: true,
+        publicDir: join(this.work, "no-public-directory"),
+        bundlerOverride: (config) => ({
+          ...config,
+          entry: entryPoint,
+          devtool: false,
+          resolve: {
+            ...config.resolve,
+            alias: {
+              ...config.resolve?.alias,
+              "motion-design-studio/runtime$": this.runtime,
+            },
+          },
+          module: {
+            ...config.module,
+            rules: config.module?.rules?.map((rule) => {
+              if (rule && typeof rule === "object" && String(rule.test) === String(/\.css$/i)) {
+                return {
+                  test: /\.css$/i,
+                  type: "css/auto",
+                  generator: { exportsConvention: "as-is" },
+                };
+              }
+              return rule;
+            }),
+          },
+          experiments: { ...config.experiments, css: true },
+          output: { ...config.output, cssFilename: "bundle.css" },
+        }),
+      });
+    } catch {
+      throw new CommandError(
+        "check-failed",
+        "Could not compile this video. Check its scene files, then retry.",
+      );
+    }
+  }
+}

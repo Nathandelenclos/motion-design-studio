@@ -9,10 +9,18 @@ import {
 import { OpenAiSpeechSynthesizer } from "../narration/infrastructure/openai-speech-synthesizer.js";
 import { openAiRealtimeTransport } from "../providers/infrastructure/guarded-openai-realtime.js";
 import { NodeNarrationClips } from "../narration/infrastructure/node-narration-clips.js";
-import { CreateProjectUseCase, initCommand } from "../project/index.js";
+import {
+  appearanceCommand,
+  ConfigureAppearanceUseCase,
+  CreateProjectUseCase,
+  initCommand,
+} from "../project/index.js";
+import { FileAppearanceSettings } from "../project/infrastructure/file-appearance-settings.js";
+import { NodeStudioProjectFiles } from "../project/infrastructure/node-studio-project-files.js";
 import { NodeDependencyInstaller } from "../project/infrastructure/node-dependency-installer.js";
 import { NodeProjectDirectory } from "../project/infrastructure/node-project-directory.js";
-import { PrepareVideoCompositionsUseCase, renderCommand, RenderVideoUseCase } from "../render/index.js";
+import { PrepareVideoCompositionsUseCase, renderCommand, RenderVideoUseCase, studioVideoCommands } from "../render/index.js";
+import { RspackPreviewBundler } from "../render/infrastructure/rspack-preview-bundler.js";
 import { NodeVideoFiles } from "../render/infrastructure/node-video-files.js";
 import { RemotionVideoRenderer } from "../render/infrastructure/remotion-video-renderer.js";
 import { CheckScriptUseCase, scriptCommand, scriptWriteCommand } from "../script/index.js";
@@ -29,6 +37,8 @@ import { FileSpendingStore } from "../spending/infrastructure/file-spending-stor
 import { themeCommand, themeWriteCommand } from "../theme/index.js";
 import { WriteProjectDocumentUseCase } from "./application/use-cases/write-project-document.js";
 import { NodeDocumentWriter } from "./infrastructure/node-document-writer.js";
+
+import { CommandError } from "./command.js";
 
 export function composeSpending(
   project: string,
@@ -124,3 +134,41 @@ export {
   readPaidCall,
   SpendingError,
 } from "../spending/index.js";
+
+export function composeStudio(
+  projectDirectory: string,
+  configuration: string,
+  prepareBundle: (video: string, sceneIds: readonly string[]) => Promise<string>,
+) {
+  const files = new NodeStudioProjectFiles(projectDirectory);
+  const commands = {
+    ...studioVideoCommands({
+      prepare: () => prepareVideoCompositions({ projectDirectory }),
+      readManifest: () => files.read("motion.json"),
+      async readThemeFiles() {
+        const load = (path: "theme/tokens.json" | "theme/sounds.json") =>
+          files.read(path).catch(() => {
+            throw new CommandError("check-failed", `Could not read ${path}.`);
+          });
+        const [tokens, sounds] = await Promise.all([
+          load("theme/tokens.json"),
+          load("theme/sounds.json"),
+        ]);
+        return { tokens, sounds };
+      },
+      prepareBundle,
+    }),
+    appearance: appearanceCommand(
+      new ConfigureAppearanceUseCase(new FileAppearanceSettings(configuration)),
+    ),
+  };
+  return {
+    commands,
+    watch: files.watch.bind(files),
+    record: files.record.bind(files),
+  };
+}
+
+export function previewBundler(project: string, work: string, entry: string, runtime: string) {
+  return new RspackPreviewBundler(project, work, entry, runtime);
+}

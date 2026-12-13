@@ -313,15 +313,20 @@ export async function runCli(
   const scope =
     typeof invocation === "string" ? { project: invocation } : invocation;
   const [name, ...commandArgs] = args;
+  if (name === "studio") {
+    const { runStudio } = await import("./studio.js");
+    return runStudio(commandArgs, output, scope.project, scope.configuration);
+  }
   const catalog = Object.values(commands);
   const command = catalog.find((entry) => entry.name === name);
   if (!command) {
     return runHelp(
       args,
       output,
-      catalog
-        .map((entry) => `  ${entry.name}  ${entry.description}`)
-        .join("\n"),
+      [
+        ...catalog.map((entry) => `  ${entry.name}  ${entry.description}`),
+        "  studio  Open the local Studio",
+      ].join("\n"),
     );
   }
 

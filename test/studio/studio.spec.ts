@@ -1,0 +1,187 @@
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
+
+const projectRoot = fileURLToPath(new URL("../../", import.meta.url));
+const cli = fileURLToPath(new URL("../../dist/main.mjs", import.meta.url));
+const server = new URL("../../dist/studio-server.mjs", import.meta.url);
+type Session = { origin: string; startFile: string; close(): Promise<void> };
+
+const intro = (text: string) => `import { AbsoluteFill } from "remotion";
+import { useTheme } from "motion-design-studio/runtime";
+export default function Scene() {
+  const { tokens } = useTheme();
+  return <AbsoluteFill style={{ color: tokens.color.text.$value.hex, backgroundColor: tokens.color.background.$value.hex }}>
+    <p>${text}</p>
+  </AbsoluteFill>;
+}
+`;
+
+async function fixture(page: Page, empty = false) {
+  const root = await mkdtemp(join(tmpdir(), "mds-e2e-"));
+  const project = join(root, "studio-fixture");
+  let session: Session | undefined;
+  const close = async () => {
+    await session?.close();
+    await rm(root, { force: true, recursive: true });
+  };
+  try {
+    await promisify(execFile)(process.execPath, [cli, "init", project, "--no-install"]);
+    await symlink(join(projectRoot, "node_modules"), join(project, "node_modules"), "junction");
+    const scene = join(project, "videos/example/scenes/intro.tsx");
+    const tokens = join(project, "theme/tokens.json");
+    if (empty) {
+      await rm(join(project, "videos", "example"), { recursive: true });
+    } else {
+      await writeFile(scene, intro("First cut"));
+      await mkdir(join(project, "videos", "invalid"));
+      await writeFile(join(project, "videos", "invalid", "video.json"), "{");
+    }
+    const { startStudio } = await import(server.href);
+    session = await startStudio(project, join(root, "config")) as Session;
+    const html = await readFile(session.startFile, "utf8");
+    const url = /url=([^"]+)/.exec(html)?.[1];
+    if (!url) throw new Error("Missing start URL in the fixture");
+    await page.goto(session.origin);
+    await page.evaluate((token) => sessionStorage.setItem("studio-token", token), new URL(url).hash.slice(1));
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Videos" })).toBeVisible();
+    return { close, scene, tokens };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+
+for (const appearance of ["Dark", "Light"]) {
+  test(`audits Studio and its preview in ${appearance} appearance`, async ({ page }) => {
+    const project = await fixture(page);
+    try {
+      await page.getByLabel("Appearance").selectOption({ label: appearance });
+      await expect(page.locator("html")).toHaveAttribute("data-appearance", appearance.toLowerCase());
+      await expect(page.getByText("videos/invalid/video.json")).toBeVisible();
+      const home = await new AxeBuilder({ page }).withTags(wcag).analyze();
+      expect(home.violations).toEqual([]);
+
+      await page.getByRole("button", { name: "Shortcuts" }).click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      expect((await new AxeBuilder({ page }).withTags(wcag).analyze()).violations).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("button", { name: "Shortcuts" })).toBeFocused();
+      await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+      const preview = page.frameLocator('iframe[title="Video preview"]');
+      await expect(preview.getByText("First cut")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
+      expect((await new AxeBuilder({ page }).withTags(wcag).exclude('iframe[title="Video preview"]').analyze()).violations).toEqual([]);
+      expect((await new AxeBuilder({ page }).withTags(wcag).include(['iframe[title="Video preview"]', "main"]).analyze()).violations).toEqual([]);
+    } finally {
+      await project.close();
+    }
+  });
+
+  test(`audits the empty project in ${appearance} appearance`, async ({ page }) => {
+    const project = await fixture(page, true);
+    try {
+      await page.getByLabel("Appearance").selectOption({ label: appearance });
+      await expect(page.locator("html")).toHaveAttribute("data-appearance", appearance.toLowerCase());
+      await expect(page.getByRole("heading", { name: "No videos yet" })).toBeVisible();
+      expect((await new AxeBuilder({ page }).withTags(wcag).analyze()).violations).toEqual([]);
+    } finally {
+      await project.close();
+    }
+  });
+}
+
+test("steps, seeks and restores the current frame across theme and scene changes", async ({ page }) => {
+  const project = await fixture(page);
+  try {
+    await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    const transport = page.getByRole("region", { name: "Preview transport" });
+    const frame = page.getByRole("textbox", { name: "Frame" });
+    const preview = page.frameLocator('iframe[title="Video preview"]');
+    await expect(preview.getByText("First cut")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
+    await transport.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(frame).toHaveValue("1");
+    await page.keyboard.press("ArrowLeft");
+    await expect(frame).toHaveValue("0");
+    await page.keyboard.press("Space");
+    await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeEnabled();
+    await page.keyboard.press("Space");
+    await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
+
+    await frame.fill("35");
+    await frame.press("Enter");
+    await expect(frame).toHaveValue("35");
+    const time = page.getByRole("textbox", { name: "Time" });
+    await time.fill("1.37");
+    await time.press("Enter");
+    await expect(frame).toHaveValue("41");
+    await transport.focus();
+
+    const theme = JSON.parse(await readFile(project.tokens, "utf8"));
+    theme.color.background.$value.hex = "#ff0000";
+    theme.color.background.$value.components = [1, 0, 0];
+    await writeFile(project.tokens, JSON.stringify(theme));
+    await expect(preview.getByText("First cut").locator("..")).toHaveCSS("background-color", "rgb(255, 0, 0)");
+    await expect(frame).toHaveValue("41");
+    await expect(transport).toBeFocused();
+
+    await writeFile(project.scene, intro("Updated cut"));
+    await expect(preview.getByText("Updated cut")).toBeVisible();
+    await expect(frame).toHaveValue("41");
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 320, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    await expect(page.getByRole("button", { name: "Play", exact: true })).toHaveCSS("transition-duration", "0s");
+  } finally {
+    await project.close();
+  }
+});
+
+test("keeps scene requests inside the preview origin and ignores foreign messages", async ({ page }) => {
+  const project = await fixture(page);
+  try {
+    await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    const iframe = page.locator('iframe[title="Video preview"]');
+    await expect(iframe).toHaveAttribute("sandbox", "allow-scripts allow-same-origin");
+    const appearance = page.getByLabel("Appearance");
+    const frame = page.getByRole("textbox", { name: "Frame" });
+    await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
+
+    await page.evaluate(() => {
+      window.postMessage({ type: "frame", frame: 99 }, window.location.origin);
+    });
+    await expect(frame).toHaveValue("0");
+    const child = await iframe.elementHandle().then((element) => element.contentFrame());
+    if (!child) throw new Error("Preview iframe is missing");
+    const foreign = new URL("/unauthorized-preview-request", page.url()).href;
+    let requests = 0;
+    await page.route(foreign, (route) => {
+      requests++;
+      return route.fulfill({ status: 200, body: "outside the preview" });
+    });
+    const fetched = await child.evaluate(async (url) => {
+      try {
+        await fetch(url);
+        return true;
+      } catch {
+        return false;
+      }
+    }, foreign);
+    expect(fetched).toBe(false);
+    expect(requests).toBe(0);
+    await expect(appearance).toBeEnabled();
+  } finally {
+    await project.close();
+  }
+});
