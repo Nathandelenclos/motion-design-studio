@@ -1,0 +1,33 @@
+# Match a leading label flag. The separate value can be a comma-separated list.
+prefix_rule(
+    pattern = ["gh", ["pr", "issue"], "edit", ["--add-label", "--add-label=human-approved"]],
+    decision = "prompt",
+    justification = "Confirm this label edit. Applying human-approved requires an explicit request from the maintainer in this session.",
+    match = [
+        "gh pr edit --add-label human-approved 42",
+        "gh pr edit --add-label=human-approved 42",
+        "gh issue edit --add-label needs-human,human-approved 42",
+    ],
+    not_match = [
+        "gh pr edit 42 --title Example",
+        "gh issue edit 42 --body Example",
+    ],
+)
+
+# REST endpoints vary by repository and issue number. Match leading write options.
+prefix_rule(
+    pattern = ["gh", "api", ["--method", "-X"], ["POST", "PUT", "PATCH"]],
+    decision = "prompt",
+    justification = "Confirm this GitHub API write. Applying human-approved requires an explicit request from the maintainer in this session.",
+    match = ["gh api --method POST repos/owner/repo/issues/42/labels -f labels[]=human-approved"],
+    not_match = ["gh api --method GET repos/owner/repo/pulls/42"],
+)
+
+# Leading payload options can imply POST, and GraphQL can carry mutations.
+prefix_rule(
+    pattern = ["gh", "api", ["graphql", "--input", "--field", "-F", "--raw-field", "-f"]],
+    decision = "prompt",
+    justification = "Confirm this GitHub API request. Applying human-approved requires an explicit request from the maintainer in this session.",
+    match = ["gh api graphql --input request.json", "gh api --input request.json repos/owner/repo/issues/42/labels"],
+    not_match = ["gh api repos/owner/repo/pulls/42"],
+)

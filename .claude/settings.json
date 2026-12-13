@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "ask": [
+      "Bash(gh pr edit *--add-label*human-approved*)",
+      "Bash(gh issue edit *--add-label*human-approved*)",
+      "Bash(gh api *)"
+    ]
+  }
+}

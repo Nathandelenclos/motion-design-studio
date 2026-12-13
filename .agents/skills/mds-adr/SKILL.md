@@ -7,7 +7,7 @@ description: Write a motion-design-studio architecture decision record from the 
 
 When an ADR is needed and how it is approved: [docs/development/workflow.md](../../../docs/development/workflow.md#adr). Format, lifecycle and writing rules: [docs/adr/README.md](../../../docs/adr/README.md). Read both before writing.
 
-1. Take the next number: the highest `docs/adr/NNNN-*.md` plus one, on four digits.
+1. Check the local `docs/adr/NNNN-*.md` files and the changed paths of all open PRs, including drafts. Start with `gh pr list --state open --limit 1000 --json number,files` and look for the same path pattern. If a PR's file list is incomplete, check it with `gh pr diff <number> --name-only`. Resolve any incomplete results before choosing a number. Take the highest number in either source plus one, on four digits.
 2. Create `docs/adr/NNNN-<decision-as-an-action-in-kebab-case>.md` from the template in the README. One decision per ADR.
 3. Fill it:
    - `Date`: today;
