@@ -4,7 +4,7 @@ Date: 2026-12-13
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and problem
 
