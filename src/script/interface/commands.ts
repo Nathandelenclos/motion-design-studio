@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { CommandError } from "../../catalog/command.js";
+import { type DocumentWriter, documentWriteCommand, expectedRevision } from "../../catalog/document-write.js";
 import { ScriptError } from "../application/ports/script-reader.js";
 import { scriptSchema } from "../application/script-document.js";
-import type { CheckScriptUseCase } from "../application/use-cases/check-script.js";
+import { type CheckScriptUseCase, validateScriptDocument } from "../application/use-cases/check-script.js";
 
 const inputSchema = z.strictObject({
   videoSlug: z
@@ -44,4 +45,23 @@ export function scriptCommand(checkScript: CheckScriptUseCase) {
       return `Script is valid (${count} ${count === 1 ? "scene" : "scenes"}).`;
     },
   };
+}
+
+const writeInputSchema = inputSchema.extend({ data: scriptSchema, expectedRevision });
+
+export function scriptWriteCommand(writer: DocumentWriter) {
+  return documentWriteCommand(
+    "script-write",
+    "Write a video's validated script",
+    writeInputSchema,
+    ({ videoSlug, data }) => {
+      try {
+        return { path: `videos/${videoSlug}/script.json`, data: validateScriptDocument(data) };
+      } catch (error) {
+        if (error instanceof ScriptError) throw new CommandError("invalid-input", error.message);
+        throw error;
+      }
+    },
+    writer,
+  );
 }

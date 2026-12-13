@@ -6,7 +6,7 @@ import { NodeDependencyInstaller } from "../project/infrastructure/node-dependen
 import { NodeProjectDirectory } from "../project/infrastructure/node-project-directory.js";
 import { PrepareVideoCompositionsUseCase } from "../render/index.js";
 import { NodeVideoFiles } from "../render/infrastructure/node-video-files.js";
-import { CheckScriptUseCase, scriptCommand } from "../script/index.js";
+import { CheckScriptUseCase, scriptCommand, scriptWriteCommand } from "../script/index.js";
 import { NodeScriptReader } from "../script/infrastructure/node-script-reader.js";
 import {
   costsCommand,
@@ -29,6 +29,10 @@ export function composeSpending(
 const openSpending = (scope: { project: string; configuration?: string }) =>
   composeSpending(scope.project, scope.configuration);
 
+import { themeWriteCommand } from "../theme/index.js";
+import { NodeDocumentWriter } from "./node-document-writer.js";
+
+const documents = new NodeDocumentWriter();
 const checkScript = new CheckScriptUseCase(new NodeScriptReader());
 
 export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"] = (input) =>
@@ -36,6 +40,8 @@ export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"
 
 export const commands = {
   script: scriptCommand(checkScript),
+  "script-write": scriptWriteCommand(documents),
+  "theme-write": themeWriteCommand(documents),
   init: initCommand(
     new CreateProjectUseCase(
       new NodeProjectDirectory(),
