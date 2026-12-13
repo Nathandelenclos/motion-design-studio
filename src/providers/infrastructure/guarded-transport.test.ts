@@ -1,151 +1,123 @@
 import { randomUUID } from "node:crypto";
-import { inspect } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import { readGenerationKey } from "../../shared/index.js";
+import { openAiRealtimeModel } from "../application/openai-realtime.js";
 import { ProviderKey } from "../domain/provider-key.js";
-import { createGuardedTransport } from "./guarded-transport.js";
+import { createGuardedOpenAiRealtime } from "./guarded-openai-realtime.js";
 
 const key = readGenerationKey("a".repeat(64));
+const request = {
+	model: openAiRealtimeModel,
+	voice: "marin",
+	instructions: "Read the text verbatim.",
+	narration: "Test audio.",
+	maxOutputTokens: 300,
+};
 const permit = (signal = new AbortController().signal) => ({
 	callId: randomUUID(),
 	provider: "openai" as const,
 	generationKey: key,
 	signal,
-	consume: vi
-		.fn()
-		.mockResolvedValueOnce(undefined)
-		.mockRejectedValue(new Error()),
+	consume: vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new Error()),
 });
 
+function harness({ failHandshake = false, missingKey = false } = {}) {
+	const canary = randomUUID();
+	const readKey = vi.fn(() => missingKey ? undefined : new ProviderKey(canary));
+	const dial = vi.fn();
+	const close = vi.fn();
+	const fetchModel = vi.fn<typeof fetch>(async () => {
+		throw new Error(canary);
+	});
+	class Socket extends EventTarget {
+		readonly readyState = 1;
+		constructor(url: string, options: { headers: Record<string, string> }) {
+			super();
+			dial(url, options);
+			queueMicrotask(() => {
+				if (failHandshake) {
+					this.dispatchEvent(new Event("error"));
+					this.dispatchEvent(new Event("close"));
+					return;
+				}
+				this.dispatchEvent(new Event("open"));
+				this.dispatchEvent(new MessageEvent("message", {
+					data: JSON.stringify({ type: "session.created" }),
+				}));
+			});
+		}
+		send() {}
+		close = close;
+	}
+	const send = createGuardedOpenAiRealtime(() => Socket, fetchModel, readKey, 25);
+	return { send, readKey, dial, close, fetchModel, canary };
+}
+
 describe("guarded provider transport", () => {
-	it("binds the destination and request before looking up a credential or consuming a permit", async () => {
-		const connect = vi.fn();
-		const readKey = vi.fn();
-		const send = createGuardedTransport("openai", readKey, 100, connect);
+	it("validates the provider, generation key and fixed model before reading a key or consuming the permit", async () => {
+		const { send, readKey, dial } = harness();
+		const receive = vi.fn();
 		const approval = permit();
 		const wrongKey = readGenerationKey("b".repeat(64));
-		await expect(
-			send(approval, wrongKey, "/v1/realtime", null),
-		).resolves.toEqual({
-			kind: "refused-request",
-		});
-		await expect(
-			send(approval, key, "//example.invalid/v1/realtime", null),
-		).resolves.toEqual({
-			kind: "refused-request",
-		});
-		await expect(
-			send({ ...approval, provider: "elevenlabs" }, key, "/v1/realtime", null),
-		).resolves.toEqual({
-			kind: "refused-request",
-		});
+		await expect(send(approval, wrongKey, request, receive)).resolves.toEqual({ kind: "refused-request" });
+		await expect(send({ ...approval, provider: "elevenlabs" }, key, request, receive)).resolves.toEqual({ kind: "refused-request" });
+		await expect(send(approval, key, { ...request, model: "//example.invalid" }, receive)).resolves.toEqual({ kind: "refused-request" });
 		expect(approval.consume).not.toHaveBeenCalled();
 		expect(readKey).not.toHaveBeenCalled();
-		expect(connect).not.toHaveBeenCalled();
+		expect(dial).not.toHaveBeenCalled();
 	});
 
-	it("uses a single authenticated session and refuses redirects without leaking a canary", async () => {
-		const canary = randomUUID();
-		const credential = new ProviderKey(canary);
-		expect(
-			[
-				String(credential),
-				JSON.stringify(credential),
-				inspect(credential),
-			].join(),
-		).not.toContain(canary);
-		const connect = vi.fn(async () => {
-			throw new Error(canary);
-		});
-		const send = createGuardedTransport(
-			"openai",
-			() => credential,
-			100,
-			connect,
-		);
+	it("authorizes one socket and gives the adapter only the parsed event and narrow controls", async () => {
+		const { send, dial, canary, close } = harness();
+		const receive = vi.fn(() => ({ done: true }));
 		const approval = permit();
-		const result = await send(approval, key, "/v1/realtime", null);
-		expect(result).toEqual({ kind: "uncertain" });
+		await expect(send(approval, key, request, receive)).resolves.toEqual({ done: true });
+		expect(dial).toHaveBeenCalledWith(
+			`wss://api.openai.com/v1/realtime?model=${openAiRealtimeModel}`,
+			{ headers: { Authorization: `Bearer ${canary}`, "X-Client-Request-Id": approval.callId } },
+		);
+		expect(receive.mock.calls).toEqual([
+			[{ type: "session.created" }, { send: expect.any(Function), start: expect.any(Function) }],
+		]);
+		expect(JSON.stringify(receive.mock.calls)).not.toContain(canary);
+		await expect(send(approval, key, request, receive)).resolves.toEqual({ kind: "refused-request" });
+		expect(dial).toHaveBeenCalledTimes(1);
+		expect(close).toHaveBeenCalledTimes(1);
+	});
+
+	it("owns the redirect-free probe under the same permit and strips thrown details", async () => {
+		const { send, dial, fetchModel, canary } = harness({ failHandshake: true });
+		const approval = permit();
+		const result = await send(approval, key, request, vi.fn());
+		expect(result).toEqual({ kind: "unreachable" });
 		expect(JSON.stringify(result)).not.toContain(canary);
-		expect(connect).toHaveBeenCalledWith(
-			new URL("https://api.openai.com/v1/realtime"),
+		expect(fetchModel).toHaveBeenCalledExactlyOnceWith(
+			`https://api.openai.com/v1/models/${openAiRealtimeModel}`,
 			expect.objectContaining({
-				authorization: `Bearer ${canary}`,
 				redirect: "error",
+				headers: { Authorization: `Bearer ${canary}`, "X-Client-Request-Id": approval.callId },
 			}),
-			null,
 		);
-		await expect(send(approval, key, "/v1/realtime", null)).resolves.toEqual({
-			kind: "refused-request",
-		});
-		expect(connect).toHaveBeenCalledTimes(1);
+		expect(approval.consume).toHaveBeenCalledTimes(1);
+		expect(dial).toHaveBeenCalledTimes(1);
 	});
 
-	it("uses the registered HTTPS origin and strips remote failure details", async () => {
-		const canary = randomUUID();
-		const connect = vi.fn(async () => ({
-			kind: "uncertain" as const,
-			body: canary,
-			headers: { echo: canary },
-		}));
-		const send = createGuardedTransport(
-			"openai",
-			() => new ProviderKey(canary),
-			100,
-			connect,
-		);
-		expect(await send(permit(), key, "/v1/realtime", null)).toEqual({
-			kind: "uncertain",
-		});
-		expect(connect).toHaveBeenCalledWith(
-			new URL("https://api.openai.com/v1/realtime"),
-			expect.objectContaining({ redirect: "error" }),
-			null,
-		);
-		expect(connect).toHaveBeenCalledTimes(1);
-	});
-
-	it("bounds a stalled session and cancels an active session via its signal", async () => {
-		const connect = vi.fn(
-			async (_url: URL, { signal }: { signal: AbortSignal }) =>
-				new Promise<never>((_, reject) => {
-					signal.addEventListener("abort", () => reject(signal.reason), {
-						once: true,
-					});
-				}),
-		);
-		const send = createGuardedTransport(
-			"openai",
-			() => new ProviderKey(randomUUID()),
-			10,
-			connect,
-		);
-		await expect(send(permit(), key, "/v1/realtime", null)).resolves.toEqual({
-			kind: "uncertain",
-		});
+	it("closes a stalled socket at the deadline and cancels an active setup", async () => {
+		const { send, close } = harness();
+		await expect(send(permit(), key, request, () => undefined)).resolves.toEqual({ kind: "unreachable" });
 		const controller = new AbortController();
-		const active = send(permit(controller.signal), key, "/v1/realtime", null);
-		await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(2), {
-			interval: 1,
+		const active = send(permit(controller.signal), key, request, () => {
+			controller.abort(new Error(randomUUID()));
 		});
-		controller.abort(new Error(randomUUID()));
-		await expect(active).resolves.toEqual({ kind: "uncertain" });
+		await expect(active).resolves.toEqual({ kind: "cancelled" });
+		expect(close).toHaveBeenCalledTimes(2);
 	});
 
 	it("reports missing credentials and preflight cancellation without a connection", async () => {
-		const connect = vi.fn();
-		const send = createGuardedTransport(
-			"openai",
-			() => undefined,
-			100,
-			connect,
-		);
-		await expect(send(permit(), key, "/v1/realtime", null)).resolves.toEqual({
-			kind: "missing-key",
-		});
-		await expect(
-			send(permit(AbortSignal.abort()), key, "/v1/realtime", null),
-		).resolves.toEqual({ kind: "cancelled" });
-		expect(connect).not.toHaveBeenCalled();
+		const { send, dial, readKey } = harness({ missingKey: true });
+		await expect(send(permit(), key, request, vi.fn())).resolves.toEqual({ kind: "missing-key" });
+		await expect(send(permit(AbortSignal.abort()), key, request, vi.fn())).resolves.toEqual({ kind: "cancelled" });
+		expect(readKey).toHaveBeenCalledTimes(1);
+		expect(dial).not.toHaveBeenCalled();
 	});
 });

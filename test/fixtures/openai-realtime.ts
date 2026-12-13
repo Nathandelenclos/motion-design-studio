@@ -19,6 +19,7 @@ export function openAiSpeechFixture(options: {
 	probeCode?: string;
 	handshakeFailure?: boolean;
 	badSession?: boolean;
+	duplicateSessionUpdate?: boolean;
 	stopBeforeStart?: boolean;
 	stopAfterStart?: boolean;
 	stopAfterAudio?: boolean;
@@ -71,12 +72,16 @@ export function openAiSpeechFixture(options: {
 				cancels.push(event);
 			} else if (event.type === "session.update") {
 				updates.push(event);
-				queueMicrotask(() => this.emit({
+				const updated = {
 					type: "session.updated",
 					session: {
 						...event.session, model: options.badSession ? "wrong" : "gpt-realtime-2.1-mini",
 					},
-				}));
+				};
+				queueMicrotask(() => {
+					this.emit(updated);
+					if (options.duplicateSessionUpdate) this.emit(updated);
+				});
 			} else if (event.type === "response.create") {
 				starts.push(event);
 				if (options.failStart) throw new Error(canary);

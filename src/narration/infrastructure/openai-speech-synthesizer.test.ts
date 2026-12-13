@@ -126,6 +126,25 @@ describe("OpenAI Realtime narration", () => {
 		},
 	);
 
+	it("ignores a repeated session acknowledgement after the one permitted start", async () => {
+		const fixture = openAiSpeechFixture({ duplicateSessionUpdate: true });
+		const { request, permit } = invocation(fixture);
+		await expect(fixture.synthesizer.synthesize(request, permit)).resolves.toMatchObject({
+			kind: "succeeded",
+		});
+		expect(fixture.starts).toHaveLength(1);
+	});
+
+	it("keeps the charge uncertain when streamed audio has no matching audio usage", async () => {
+		const fixture = openAiSpeechFixture({
+			receipt: { ...usage, output_token_details: { text_tokens: 4, audio_tokens: 0 } },
+		});
+		const { request, permit } = invocation(fixture);
+		await expect(fixture.synthesizer.synthesize(request, permit)).resolves.toEqual({
+			kind: "uncertain",
+		});
+	});
+
 	it("cannot synthesize with a refused permit or invalid model and voice", async () => {
 		const fixture = openAiSpeechFixture();
 		const { request, permit } = invocation(fixture);

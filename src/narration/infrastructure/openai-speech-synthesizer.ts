@@ -60,7 +60,7 @@ const audioPart = z.looseObject({
 	content_index: z.literal(0),
 });
 
-function reportedUsage(raw: unknown): ReportedUsage | undefined {
+function reportedUsage(raw: unknown, hasAudio: boolean): ReportedUsage | undefined {
 	const parsed = tokenUsage.safeParse(raw);
 	if (!parsed.success) return;
 	const {
@@ -84,6 +84,7 @@ function reportedUsage(raw: unknown): ReportedUsage | undefined {
 		(input.cached_tokens_details?.audio_tokens ?? 0) > 0 ||
 		(input.cached_tokens_details?.image_tokens ?? 0) > 0 ||
 		BigInt(outputText) + BigInt(outputAudio) !== BigInt(output_tokens) ||
+		(hasAudio && outputAudio === 0) ||
 		(output.reasoning_tokens ?? 0) > outputText
 	)
 		return;
@@ -205,8 +206,10 @@ export class OpenAiSpeechSynthesizer implements SpeechSynthesizer {
 						session.send();
 						break;
 					case "session.updated":
-						session.start();
-						started = true;
+						if (!started) {
+							session.start();
+							started = true;
+						}
 						break;
 					case "error":
 						if (!started) return setupFailure(event.error);
@@ -258,7 +261,7 @@ export class OpenAiSpeechSynthesizer implements SpeechSynthesizer {
 					case "response.done": {
 						const done = terminalResponse.safeParse(event.response);
 						if (!response || !done.success || done.data.id !== response) break;
-						const usage = reportedUsage(done.data.usage);
+						const usage = reportedUsage(done.data.usage, length > 0);
 						if (!usage) return { kind: "uncertain" };
 						if (
 							done.data.status !== "completed" ||
