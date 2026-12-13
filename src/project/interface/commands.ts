@@ -1,0 +1,44 @@
+import { basename, resolve } from "node:path";
+import { z } from "zod";
+import type { CreateProjectUseCase } from "../application/use-cases/create-project.js";
+
+const inputSchema = z.strictObject({
+  directory: z.string().refine((path) => path.trim().length > 0 && !path.includes("\0")),
+  force: z.boolean().default(false),
+  install: z.boolean().default(true),
+});
+const outputSchema = z.strictObject({ created: z.literal(true) });
+
+export function initCommand(createProject: CreateProjectUseCase) {
+  return {
+    name: "init",
+    description: "Create a motion-design-studio project",
+    inputSchema,
+    outputSchema,
+    effects: ["write-project-files", "runs-code"] as const,
+    confirmation: { overwrite: "force", execute: "install" } as const,
+    cli: {
+      usage: "init <dir> [--force] [--no-install]",
+      flags: {
+        force: {
+          type: "boolean",
+          description: "Replace generated files in a non-empty directory",
+        },
+        install: {
+          type: "boolean",
+          description: "Install project dependencies",
+          default: true,
+        },
+      } as const,
+    },
+    async run(input: unknown) {
+      const result = inputSchema.safeParse(input);
+      if (!result.success) {
+        throw new Error("Provide a project directory and valid init options.");
+      }
+      const directory = resolve(result.data.directory);
+      await createProject.execute({ ...result.data, directory, name: basename(directory) });
+      return outputSchema.parse({ created: true });
+    },
+  };
+}

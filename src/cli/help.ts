@@ -2,7 +2,11 @@ import { parseArgs } from "node:util";
 
 const usage = "Usage: motion-design-studio [--help]\n\n  -h, --help  Show help";
 
-export function runHelp(args: string[], output: Pick<Console, "log" | "error">): number {
+export function runHelp(
+  args: string[],
+  output: Pick<Console, "log" | "error">,
+  commands?: string,
+): number {
   let showHelp: boolean;
   try {
     const { values } = parseArgs({
@@ -15,7 +19,7 @@ export function runHelp(args: string[], output: Pick<Console, "log" | "error">):
   }
 
   if (showHelp) {
-    output.log(usage);
+    output.log(commands ? `${usage}\n\nCommands:\n${commands}` : usage);
     return 0;
   }
 

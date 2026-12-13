@@ -4,7 +4,7 @@
 
 Make motion design videos with your coding agent. You describe the video; Claude Code, Codex or another agent writes the theme, the script and the scenes as code, generates the voice-over and the music, and renders an MP4. A local studio shows the result on a timeline, and you leave comments on frames for the agent to apply.
 
-> **Status: pre-alpha.** Nothing is usable yet. The scope is in [docs/product/vision.md](docs/product/vision.md) and the work is tracked in the issues.
+> **Status: pre-alpha.** The CLI can create projects from a local build. The scope is in [docs/product/vision.md](docs/product/vision.md) and the work is tracked in the issues.
 
 ## Planned features
 
@@ -26,3 +26,19 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents read [AGENTS.md](AGENTS.m
 ## License
 
 [Apache-2.0](LICENSE)
+
+## Create a project
+
+Build the CLI as described in [Contributing](CONTRIBUTING.md#development). Run
+`node dist/main.mjs init my-videos` to create a project with a default theme, a silent 2D example,
+and agent instructions. The CLI uses the invoking package manager (npm, pnpm, Yarn, or Bun)
+and defaults to npm.
+
+Use `--no-install` to write the files offline. The project directory must be empty unless you pass
+`--force`. With `--force`, files with the same names as the generated files are replaced.
+
+Private development builds omit the unpublished CLI from the generated dependencies.
+Release builds pin the generated project to their own CLI version.
+
+The example scene is in `videos/example/scenes/intro.tsx`. Project composition discovery and the
+CLI render command are planned separately.
