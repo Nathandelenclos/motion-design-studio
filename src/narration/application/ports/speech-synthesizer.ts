@@ -16,8 +16,6 @@ export type Voice = Readonly<{
 export type NarrationRequest = Voice &
 	Readonly<{
 		narration: string;
-		videoSlug: string;
-		sceneId: string;
 		format: "wav";
 		take: number;
 	}>;
@@ -28,8 +26,10 @@ export type Synthesis =
 			audio: Uint8Array;
 			usage: ReportedUsage;
 	  }>
-	| Readonly<{ kind: "incomplete"; usage: ReportedUsage }>
+	| Readonly<{ kind: "refused-request"; usage: ReportedUsage }>
 	| ProviderFailure;
+
+export class NarrationRequestError extends Error {}
 
 export interface SpeechSynthesizer {
 	readonly provider: ProviderId;

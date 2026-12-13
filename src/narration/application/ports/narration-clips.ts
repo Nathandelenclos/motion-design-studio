@@ -5,10 +5,12 @@ import type { NarrationRequest } from "./speech-synthesizer.js";
 export type NarrationScene = Readonly<{ videoSlug: string; sceneId: string }>;
 
 export type NarrationClip = Readonly<{
+	scene: NarrationScene;
 	path: string;
 	durationSeconds: number;
 	generationKey: GenerationKey;
 	provider: ProviderId;
+	requestVersion: string;
 	request: NarrationRequest;
 	callId: string;
 	usage: ReportedUsage;
@@ -23,7 +25,7 @@ export interface NarrationClips {
 	};
 	publish(
 		clip: Omit<NarrationClip, "path" | "durationSeconds">,
-		audio: Uint8Array,
+		audio: Uint8Array | NarrationClip,
 		revision: string | null,
 	): Promise<NarrationClip>;
 }

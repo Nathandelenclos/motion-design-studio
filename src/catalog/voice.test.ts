@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
 import {
 	mkdir,
 	mkdtemp,
 	readFile,
 	readdir,
+	rename,
 	rm,
 	symlink,
 	writeFile,
@@ -13,8 +15,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cost } from "../shared/index.js";
 import { runCli } from "../cli/run.js";
-import { FakeSpeechSynthesizer } from "../../test/fixtures/fake-speech-synthesizer.js";
 import {
+	FakeSpeechSynthesizer,
+	oneSecondWav,
+} from "../../test/fixtures/fake-speech-synthesizer.js";
+import { openAiSpeechFixture } from "../../test/fixtures/openai-realtime.js";
+import {
+	commands,
 	composeSpending,
 	composeVoice,
 	prepareVideoCompositions,
@@ -66,6 +73,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	vi.restoreAllMocks();
 	await rm(root, { force: true, recursive: true });
 });
 
@@ -250,44 +258,333 @@ describe("voice command", () => {
 		await expect(readdir(audio)).rejects.toMatchObject({ code: "ENOENT" });
 	});
 
-	it("recovers a complete clip and settles its recorded cost after the owner dies", async () => {
-		await script("First line");
+	it("pays once for repeated lines and reuses their clips after renaming the video folder", async () => {
+		await script("First line", "First line");
 		const fake = new FakeSpeechSynthesizer();
 		const voice = composeVoice(fake);
 		const scope = { project, configuration, confirm: async () => true };
-		await voice.run(input, scope);
-		const path = join(project, ".mds/costs.jsonl");
-		const line = JSON.parse(await readFile(path, "utf8"));
-		await rm(path);
-		const batch = join(project, ".mds/paid-calls", line.callId);
-		await mkdir(batch, { recursive: true });
-		await writeFile(
-			join(batch, line.generationKey),
-			JSON.stringify({
-				...line,
-				status: "started",
-				owner: {
-					host: hostname().replace(/[^\w.-]/g, "-"),
-					pid: 2_147_483_647,
-					runId: randomUUID(),
-				},
-			}),
+		await expect(voice.run(input, scope)).resolves.toMatchObject({
+			estimate: 20,
+			result: {
+				clips: [
+					{ sceneId: "scene-0", startSeconds: 0 },
+					{ sceneId: "scene-1", startSeconds: 1 },
+				],
+			},
+		});
+		await rm(join(audio, "narration-scene-1.wav"));
+		await rm(join(audio, "narration-scene-1.json"));
+		await expect(voice.run(input, scope)).resolves.toMatchObject({
+			estimate: 0,
+			result: { clips: [{ sceneId: "scene-0" }, { sceneId: "scene-1" }] },
+		});
+		await rename(
+			join(project, "videos/intro"),
+			join(project, "videos/renamed"),
 		);
-		expect(await voice.run(input, scope)).toMatchObject({ estimate: 0 });
-		expect(
-			await composeSpending(project, configuration).costs.execute(),
-		).toMatchObject({
-			total: 10,
-			reserved: 0,
-			openCalls: [],
+		await expect(
+			voice.run({ videoSlug: "renamed" }, scope),
+		).resolves.toMatchObject({
+			estimate: 0,
+			result: {
+				clips: [
+					{ path: "videos/renamed/audio/narration-scene-0.wav" },
+					{ sceneId: "scene-1" },
+				],
+			},
 		});
 		expect(fake.attempts).toBe(1);
 	});
 
+	it("keeps the transport canaries out of CLI JSON, errors, claims, ledger and project files", async () => {
+		await script("First line");
+		await writeFile(
+			join(project, "motion.json"),
+			'{"budget":{"usdMicros":1000000}}',
+		);
+		const success = openAiSpeechFixture();
+		const uncertain = openAiSpeechFixture({ receipt: undefined });
+		const output = { log: vi.fn(), error: vi.fn() };
+		const scope = {
+			project,
+			configuration,
+			terminal: {
+				stdinIsTTY: true,
+				stdoutIsTTY: true,
+				confirm: async () => true,
+			},
+		};
+		const cli = vi
+			.spyOn(commands.voice, "run")
+			.mockImplementation(composeVoice(success.synthesizer).run);
+		expect(await runCli(["voice", "intro", "--json"], output, scope)).toBe(0);
+		await script("Second line");
+		cli.mockImplementation(composeVoice(uncertain.synthesizer).run);
+		expect(await runCli(["voice", "intro", "--json"], output, scope)).toBe(1);
+		expect(output.error).toHaveBeenCalledWith(
+			expect.stringContaining("provider-outcome-uncertain"),
+		);
+		const ledger = join(project, ".mds/costs.jsonl");
+		expect(JSON.parse(await readFile(ledger, "utf8"))).toMatchObject({
+			actualCost: 50,
+			outcome: "succeeded",
+		});
+		expect(
+			(await composeSpending(project, configuration).costs.execute()).openCalls,
+		).toHaveLength(1);
+		for (const fixture of [success, uncertain]) {
+			expect(fixture.handshakes[0].headers.Authorization).toBe(
+				`Bearer ${fixture.canary}`,
+			);
+			expect(
+				JSON.stringify([output.log.mock.calls, output.error.mock.calls]),
+			).not.toContain(fixture.canary);
+			for (const path of await readdir(project, {
+				recursive: true,
+				withFileTypes: true,
+			})) {
+				if (path.isFile()) {
+					expect(
+						(await readFile(join(path.parentPath, path.name))).includes(
+							fixture.canary,
+						),
+					).toBe(false);
+				}
+			}
+		}
+	});
+
+	it("ignores an MCP confirmation and asks for a real grant", async () => {
+		const fake = new FakeSpeechSynthesizer();
+		const confirm = vi.fn(async () => true);
+		await expect(
+			composeVoice(fake).run(
+				{ ...input, maxCost: 42 },
+				{
+					project,
+					configuration,
+					entryPoint: "mcp",
+					confirm,
+				},
+			),
+		).rejects.toMatchObject({ code: "confirmation-required" });
+		expect(confirm).not.toHaveBeenCalled();
+		expect(fake.attempts).toBe(0);
+	});
+
+	it("requires an actual terminal before the studio can replace a clip", async () => {
+		await script("First line");
+		const fake = new FakeSpeechSynthesizer();
+		const voice = composeVoice(fake);
+		await voice.run(input, {
+			project,
+			configuration,
+			confirm: async () => true,
+		});
+		await script("Changed line");
+		const confirm = vi.fn(async () => true);
+		await expect(
+			voice.run(input, {
+				project,
+				configuration,
+				entryPoint: "studio",
+				confirm,
+			}),
+		).rejects.toMatchObject({ code: "confirmation-required" });
+		expect(confirm).not.toHaveBeenCalled();
+		expect(fake.attempts).toBe(1);
+	});
+
+	it.each(["unreachable", "refused-request", "quota-exhausted"] as const)(
+		"settles a known %s before generation at zero and refunds the grant",
+		async (kind) => {
+			await script("First line");
+			const spending = composeSpending(project, configuration);
+			await spending.grant.execute(20);
+			const fixture = new FakeSpeechSynthesizer(() => ({ kind }));
+			const scope = { project, configuration };
+			await expect(
+				composeVoice(fixture).run({ ...input, maxCost: 20 }, scope),
+			).rejects.toMatchObject({ code: "provider-failed" });
+			expect(
+				JSON.parse(await readFile(join(project, ".mds/costs.jsonl"), "utf8")),
+			).toMatchObject({ outcome: kind, estimate: 20, actualCost: 0 });
+			await expect(
+				composeVoice(new FakeSpeechSynthesizer()).run(
+					{ ...input, maxCost: 20 },
+					scope,
+				),
+			).resolves.toMatchObject({ estimate: 20 });
+		},
+	);
+
+	it("releases a consumed permit and restores the grant when cancellation precedes generation", async () => {
+		await script("First line");
+		const spending = composeSpending(project, configuration);
+		await spending.grant.execute(20);
+		const controller = new AbortController();
+		const fake = new FakeSpeechSynthesizer(() => {
+			controller.abort();
+			return { kind: "cancelled" };
+		});
+		const scope = { project, configuration };
+		await expect(
+			composeVoice(fake).run(
+				{ ...input, maxCost: 20 },
+				{ ...scope, signal: controller.signal },
+			),
+		).rejects.toMatchObject({ code: "cancelled" });
+		await expect(
+			readFile(join(project, ".mds/costs.jsonl")),
+		).rejects.toMatchObject({ code: "ENOENT" });
+		await expect(
+			composeVoice(new FakeSpeechSynthesizer()).run(
+				{ ...input, maxCost: 20 },
+				scope,
+			),
+		).resolves.toMatchObject({ estimate: 20 });
+	});
+
+	it.each([
+		{ name: "cost overrun", amount: 25, audio: oneSecondWav() },
+		{ name: "invalid audio", amount: 7, audio: new Uint8Array([0]) },
+	])(
+		"records the full charge for $name and discards the clip",
+		async ({ amount, audio: bytes }) => {
+			await script("First line");
+			const fake = new FakeSpeechSynthesizer(() => ({
+				kind: "succeeded",
+				audio: bytes,
+				usage: { units: { outputTokens: 2 }, cost: cost(amount) },
+			}));
+			await expect(
+				composeVoice(fake).run(input, {
+					project,
+					configuration,
+					confirm: async () => true,
+				}),
+			).rejects.toMatchObject({ code: "provider-failed" });
+			await expect(readdir(audio)).rejects.toMatchObject({ code: "ENOENT" });
+			expect(
+				JSON.parse(await readFile(join(project, ".mds/costs.jsonl"), "utf8")),
+			).toMatchObject({
+				outcome: "refused-request",
+				estimate: 20,
+				actualCost: amount,
+			});
+			expect(
+				await composeSpending(project, configuration).costs.execute(),
+			).toMatchObject({
+				total: amount,
+				reserved: 0,
+				openCalls: [],
+			});
+		},
+	);
+
+	it.each(["conflict", "check-failed"] as const)(
+		"settles a charge when publication reports %s",
+		async (code) => {
+			await script("First line");
+			const fake = new FakeSpeechSynthesizer(() => {
+				if (code === "conflict") {
+					mkdirSync(audio);
+					writeFileSync(join(audio, "narration-scene-0.wav"), "another writer");
+				} else {
+					writeFileSync(audio, "blocks the intended audio directory");
+				}
+				return {
+					kind: "succeeded",
+					audio: oneSecondWav(),
+					usage: { units: { outputTokens: 2 }, cost: cost(7) },
+				};
+			});
+			await expect(
+				composeVoice(fake).run(input, {
+					project,
+					configuration,
+					confirm: async () => true,
+				}),
+			).rejects.toMatchObject({ code });
+			expect(
+				await composeSpending(project, configuration).costs.execute(),
+			).toMatchObject({
+				total: 7,
+				reserved: 0,
+				openCalls: [],
+			});
+		},
+	);
+
+	it.each(["complete", "incomplete", "overrun"] as const)(
+		"recovers a dead owner's %s narration artifact without paying twice",
+		async (scenario) => {
+			await script("First line");
+			const fake = new FakeSpeechSynthesizer();
+			const voice = composeVoice(fake);
+			const scope = { project, configuration, confirm: async () => true };
+			await voice.run(input, scope);
+			const path = join(project, ".mds/costs.jsonl");
+			const line = JSON.parse(await readFile(path, "utf8"));
+			await rm(path);
+			if (scenario === "overrun") line.estimate = 7;
+			if (scenario === "incomplete")
+				await rm(join(audio, "narration-scene-0.json"));
+			const batch = join(project, ".mds/paid-calls", line.callId);
+			await mkdir(batch, { recursive: true });
+			await writeFile(
+				join(batch, line.generationKey),
+				JSON.stringify({
+					...line,
+					status: "started",
+					owner: {
+						host: hostname().replace(/[^\w.-]/g, "-"),
+						pid: 2_147_483_647,
+						runId: randomUUID(),
+					},
+				}),
+			);
+
+			if (scenario === "incomplete") {
+				await expect(voice.run(input, scope)).rejects.toMatchObject({
+					code: "conflict",
+				});
+				expect(
+					await composeSpending(project, configuration).costs.execute(),
+				).toMatchObject({
+					total: 0,
+					reserved: 20,
+					openCalls: [{ status: "uncertain" }],
+				});
+			} else {
+				if (scenario === "overrun") {
+					await expect(voice.run(input, scope)).rejects.toMatchObject({
+						code: "provider-failed",
+					});
+				} else
+					await expect(voice.run(input, scope)).resolves.toMatchObject({
+						estimate: 0,
+					});
+				expect(
+					await composeSpending(project, configuration).costs.execute(),
+				).toMatchObject({
+					total: 10,
+					reserved: 0,
+					openCalls: [],
+				});
+				expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
+					outcome: scenario === "overrun" ? "refused-request" : "succeeded",
+					actualCost: 10,
+				});
+			}
+			expect(fake.attempts).toBe(1);
+		},
+	);
+
 	it("settles reported usage when a provider finishes without a playable clip", async () => {
 		await script("First line");
 		const fake = new FakeSpeechSynthesizer(() => ({
-			kind: "incomplete",
+			kind: "refused-request",
 			usage: { units: { outputTokens: 2 }, cost: cost(8) },
 		}));
 		await expect(

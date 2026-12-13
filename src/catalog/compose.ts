@@ -7,6 +7,8 @@ import {
   type SpeechSynthesizer,
   voiceCommand,
 } from "../narration/index.js";
+import { OpenAiSpeechSynthesizer } from "../narration/infrastructure/openai-speech-synthesizer.js";
+import { openAiRealtimeTransport } from "../providers/infrastructure/guarded-openai-realtime.js";
 import { NodeNarrationClips } from "../narration/infrastructure/node-narration-clips.js";
 import { CreateProjectUseCase, initCommand } from "../project/index.js";
 import { NodeDependencyInstaller } from "../project/infrastructure/node-dependency-installer.js";
@@ -70,7 +72,7 @@ export function composeVoice(synthesizer?: SpeechSynthesizer) {
         read: clips.read,
         async publish(clip, audio, revision) {
           const published = await projectStore().withProjectLock(() =>
-            clips.publish(clip, audio, revision, synthesizer?.requestVersion ?? ""),
+            clips.publish(clip, audio, revision),
           );
           if (!published)
             throw new CommandError("conflict", "A narration artifact changed before publication.");
@@ -106,7 +108,7 @@ export const commands = {
   "script-write": scriptWriteCommand(writeDocument),
   theme: themeCommand(documents),
   "theme-write": themeWriteCommand(writeDocument),
-  voice: composeVoice(),
+  voice: composeVoice(new OpenAiSpeechSynthesizer(openAiRealtimeTransport)),
   init: initCommand(
     new CreateProjectUseCase(
       new NodeProjectDirectory(),

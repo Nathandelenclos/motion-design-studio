@@ -13,7 +13,7 @@ export class FakeSpeechSynthesizer implements SpeechSynthesizer {
   readonly voice = { model: "fake-speech", voiceId: "fake-voice", language: "en", settings: {} };
   attempts = 0;
 
-  constructor(private readonly respond: (request: NarrationRequest) => Synthesis = (request) => ({
+  constructor(private readonly respond: (request: NarrationRequest, signal: AbortSignal) => Synthesis | Promise<Synthesis> = (request) => ({
     kind: "succeeded",
     audio: oneSecondWav(),
     usage: { units: { characters: request.narration.length }, cost: cost(request.narration.length) },
@@ -35,11 +35,11 @@ export class FakeSpeechSynthesizer implements SpeechSynthesizer {
     }
     if (permit.signal.aborted) return { kind: "cancelled" };
     this.attempts++;
-    return this.respond(request);
+    return this.respond(request, permit.signal);
   }
 }
 
-function oneSecondWav(): Uint8Array {
+export function oneSecondWav(): Uint8Array {
   const rate = 8000;
   const bytes = Buffer.alloc(44 + rate, 128);
   bytes.write("RIFF", 0);

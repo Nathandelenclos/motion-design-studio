@@ -81,7 +81,7 @@ describe("guarded provider transport", () => {
 		expect(connect).toHaveBeenCalledTimes(1);
 	});
 
-	it("uses the registered secure WebSocket origin and strips remote failure details", async () => {
+	it("uses the registered HTTPS origin and strips remote failure details", async () => {
 		const canary = randomUUID();
 		const connect = vi.fn(async () => ({
 			kind: "uncertain" as const,
@@ -93,13 +93,12 @@ describe("guarded provider transport", () => {
 			() => new ProviderKey(canary),
 			100,
 			connect,
-			"wss",
 		);
 		expect(await send(permit(), key, "/v1/realtime", null)).toEqual({
 			kind: "uncertain",
 		});
 		expect(connect).toHaveBeenCalledWith(
-			new URL("wss://api.openai.com/v1/realtime"),
+			new URL("https://api.openai.com/v1/realtime"),
 			expect.objectContaining({ redirect: "error" }),
 			null,
 		);

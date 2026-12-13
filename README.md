@@ -72,5 +72,7 @@ The command writes `narration-<scene-id>.wav` and matching JSON records under
 The composition uses those project-relative paths as bundled Remotion assets.
 If billing is uncertain, use `costs` to find the call and `costs-settle <call-id>` to reconcile it.
 
-Paid generation needs a configured synthesizer. The OpenAI Realtime adapter is being
-implemented separately.
+Set `OPENAI_API_KEY` in the environment for OpenAI Realtime narration. The command uses
+`gpt-realtime-2.1-mini` with the Marin voice and reads each scene in the language of its
+text. Narration is limited to 2,000 UTF-8 bytes per scene. See [ADR-0011](docs/adr/0011-synthesize-openai-narration-over-the-realtime-api-on-nodes-built-in-websocket.md)
+for the reservation, pricing and settlement rules.

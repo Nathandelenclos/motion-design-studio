@@ -29,7 +29,6 @@ export function createGuardedTransport<Request, Result extends SessionResult>(
 		options: SessionOptions,
 		request: Request,
 	) => Promise<Result>,
-	protocol: "https" | "wss" = "https",
 ) {
 	if (
 		!Number.isSafeInteger(timeoutMs) ||
@@ -44,7 +43,7 @@ export function createGuardedTransport<Request, Result extends SessionResult>(
 		path: string,
 		request: Request,
 	): Promise<Result | ProviderFailure> => {
-		const origin = origins[provider].replace(/^https:/, `${protocol}:`);
+		const origin = origins[provider];
 		if (
 			!/^\/(?!\/)/.test(path) ||
 			!/^[!-~]+$/.test(path) ||

@@ -6,3 +6,10 @@ export type {
 	ReportedUsage,
 } from "./domain/provider-result.js";
 export { ProviderKey } from "./domain/provider-key.js";
+export {
+	acceptsOpenAiVoice,
+	openAiRealtimeModel,
+	type OpenAiRealtimeRequest,
+	type OpenAiRealtimeTransport,
+	type RealtimeEvent,
+} from "./application/openai-realtime.js";

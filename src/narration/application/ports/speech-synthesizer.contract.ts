@@ -7,7 +7,10 @@ import { narrationKey, type SpeechSynthesizer } from "./speech-synthesizer.js";
 
 export function speechSynthesizerContract(
 	name: string,
-	setup: () => { synthesizer: SpeechSynthesizer; attempts: () => number },
+	setup: (mode?: "stall") => {
+		synthesizer: SpeechSynthesizer;
+		attempts: () => number;
+	},
 ) {
 	describe(name, () => {
 		const request = (synthesizer: SpeechSynthesizer) => ({
@@ -62,6 +65,18 @@ export function speechSynthesizerContract(
 				(await synthesizer.synthesize(request(synthesizer), cancelled)).kind,
 			).toBe("cancelled");
 			expect(attempts()).toBe(0);
+		});
+
+		it("reports uncertainty after cancelling an in-flight generation", async () => {
+			const { synthesizer, attempts } = setup("stall");
+			const controller = new AbortController();
+			const pending = synthesizer.synthesize(
+				request(synthesizer),
+				permit(synthesizer, controller.signal),
+			);
+			await vi.waitFor(() => expect(attempts()).toBe(1), { interval: 1 });
+			controller.abort();
+			await expect(pending).resolves.toEqual({ kind: "uncertain" });
 		});
 
 		it("returns playable WAV audio with reported usage and consumes the permit once", async () => {

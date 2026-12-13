@@ -40,8 +40,6 @@ const metadataSchema = z.strictObject({
 	generationKey: z.string(),
 	callId: z.uuid(),
 	request: z.strictObject({
-		videoSlug: z.string().regex(safeVideoSlug),
-		sceneId: z.string().regex(safeSceneId),
 		narration: z.string(),
 		model: z.string().min(1),
 		voiceId: z.string().min(1),
@@ -142,8 +140,6 @@ function readClip(
 		const providerId = readProviderId(provider);
 		const key = readGenerationKey(metadata.generationKey);
 		if (
-			request.sceneId !== scene.sceneId ||
-			request.videoSlug !== scene.videoSlug ||
 			key !== narrationKey({ provider: providerId, requestVersion }, request) ||
 			size !== audio.bytes.length ||
 			sha256 !== audio.revision
@@ -152,11 +148,13 @@ function readClip(
 		const durationSeconds = wavDurationSeconds(audio.bytes);
 		if (durationSeconds !== metadata.durationSeconds) return;
 		return {
+			scene,
 			path,
 			durationSeconds,
 			generationKey: key,
 			provider: providerId,
 			request,
+			requestVersion,
 			callId,
 			usage: { cost: cost(usage.cost), units: readUsage(usage.units) },
 		};
@@ -165,7 +163,7 @@ function readClip(
 	}
 }
 
-export class NodeNarrationClips {
+export class NodeNarrationClips implements Pick<NarrationClips, "read"> {
 	constructor(private readonly project: string) {}
 
 	#directory(videoSlug: string): string {
@@ -179,7 +177,9 @@ export class NodeNarrationClips {
 		return path;
 	}
 
-	read: NarrationClips["read"] = (scene) => {
+	read: NarrationClips["read"] = (scene) => this.#snapshot(scene);
+
+	#snapshot(scene: NarrationScene) {
 		if (!safeSceneId.test(scene.sceneId) || /\s/.test(scene.sceneId))
 			throw blocked();
 		const directory = this.#directory(scene.videoSlug);
@@ -202,24 +202,37 @@ export class NodeNarrationClips {
 					? JSON.stringify([audio?.revision, record?.revision])
 					: null,
 			clip: readClip(scene, path, audio, record),
+			audio: audio?.bytes,
 		};
-	};
+	}
 
 	publish(
 		clip: Omit<NarrationClip, "path" | "durationSeconds">,
-		audio: Uint8Array,
+		source: Uint8Array | NarrationClip,
 		revision: string | null,
-		requestVersion: string,
 	): NarrationClip | undefined {
-		const scene = clip.request;
+		const { scene, ...receipt } = clip;
 		const current = this.read(scene);
+		let audio: Uint8Array;
+		if (source instanceof Uint8Array) {
+			audio = source;
+		} else {
+			const cached = this.#snapshot(source.scene);
+			if (
+				!cached.clip ||
+				cached.clip.callId !== source.callId ||
+				cached.clip.generationKey !== clip.generationKey ||
+				!cached.audio
+			)
+				return;
+			audio = cached.audio;
+		}
 		if (current.revision !== revision) return;
 		const durationSeconds = wavDurationSeconds(audio);
 		const metadata = JSON.stringify(
 			metadataSchema.parse({
-				...clip,
+				...receipt,
 				version: 1,
-				requestVersion,
 				durationSeconds,
 				wordTimings: [],
 				size: audio.byteLength,

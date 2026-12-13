@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CommandError } from "../../catalog/command.js";
+import { NarrationRequestError } from "../application/ports/speech-synthesizer.js";
 import type { GenerateNarrationUseCase } from "../application/use-cases/generate-narration.js";
 
 const usdMicros = z.int().nonnegative();
@@ -38,6 +39,12 @@ function parseInput(input: unknown) {
 	return parsed.data;
 }
 
+function mapRequestError(error: unknown): never {
+	if (error instanceof NarrationRequestError)
+		throw new CommandError("invalid-input", error.message);
+	throw error;
+}
+
 type Scope = Parameters<GenerateNarrationUseCase["execute"]>[1];
 
 export function voiceCommand(
@@ -67,12 +74,11 @@ export function voiceCommand(
 		} as const,
 		async prepare(input: unknown, scope: Scope) {
 			const { videoSlug } = parseInput(input);
-			const { plan, estimate } = await openNarration(scope).prepare(
-				videoSlug,
-				scope,
-			);
+			const { plan, estimate } = await openNarration(scope)
+				.prepare(videoSlug, scope)
+				.catch(mapRequestError);
 			const overwrites = plan.flatMap(({ target, work }) =>
-				work && target.revision !== null
+				work && target && target.revision !== null
 					? [
 							{
 								path: target.path,
@@ -86,7 +92,9 @@ export function voiceCommand(
 		},
 		async run(input: unknown, scope: Scope) {
 			return outputSchema.parse(
-				await openNarration(scope).execute(parseInput(input), scope),
+				await openNarration(scope)
+					.execute(parseInput(input), scope)
+					.catch(mapRequestError),
 			);
 		},
 	};
