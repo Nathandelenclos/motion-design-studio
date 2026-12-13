@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(gh pr edit *--add-label*human-approved*)",
+      "Bash(gh api *)"
+    ]
+  }
+}

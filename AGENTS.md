@@ -33,6 +33,7 @@ Board commands (`kaneo`) read `KANEO_PROFILE` and `KANEO_WORKSPACE` from `mise.t
 - Never weaken tests: no deleted test, no `.skip` or `.only`, no lowered threshold.
 - No new dependency, migration of the project file format, CI change or environment file change unless the approved plan says so.
 - Changes hitting the [risk gate](docs/development/workflow.md#risk-gate) need the maintainer's `human-approved` label. Say so in the plan.
+- Agents must never apply `human-approved` unless the maintainer explicitly asks them to apply it in the current session.
 - Parallelism: up to 4 implementation agents at once, each in its own git worktree. Full renders and end-to-end suites run only in CI; locally, run targeted tests and short renders only.
 - Never commit, print or log secrets, including provider API keys in fixtures, renders or snapshots. Tests use fake providers, never real API calls.
 - Rebase on `main`; never merge `main` into a branch. Force-push only your own branch, with `--force-with-lease`.

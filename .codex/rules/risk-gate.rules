@@ -1,0 +1,22 @@
+# Prefix rules cannot match a flag after an arbitrary PR argument.
+prefix_rule(
+    pattern = ["gh", "pr", "edit"],
+    decision = "forbidden",
+    justification = "Ask the maintainer to apply human-approved when the risk gate requires it.",
+    match = [
+        "gh pr edit 42 --add-label human-approved",
+        "gh pr edit --add-label=human-approved 42",
+    ],
+    not_match = ["gh pr view 42", "gh pr list --state open"],
+)
+
+# API requests can carry labels in the body, including in an input file.
+prefix_rule(
+    pattern = ["gh", "api"],
+    decision = "forbidden",
+    justification = "Direct GitHub API calls can change risk-gate labels. Use a dedicated read command to inspect PRs.",
+    match = [
+        "gh api repos/owner/repo/issues/42/labels --method POST -f labels[]=human-approved",
+        "gh api graphql --input request.json",
+    ],
+)
