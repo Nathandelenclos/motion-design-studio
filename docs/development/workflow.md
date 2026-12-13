@@ -114,6 +114,10 @@ Verify these platform assumptions first, with the permissions and events used in
 
 GitHub documents that auto-merge uses defaults when the headline and body are omitted. Two active squash requests for public Dependabot PRs returned `null` for both fields in GraphQL and REST. The trial with this repository's Dependabot workflow remains open. [GitHub GraphQL input](https://docs.github.com/en/graphql/reference/pulls#enablepullrequestautomergeinput) · [Observed request](https://github.com/arkanwolfshade/mc-fd-dist/pull/122)
 
+**Dry-run finding 2 (2026-12-13).** The gate on `bc0b0fc` exhausted its three one-second waits for PR #28 and the sweep that included PRs #32 and #33. The logs show the verification failure without the underlying REST state. A later run classified PR #35 as `provider-keys`. After `main` advanced to `36da28f`, the PR API and merge ref for #35 still returned a test merge with `7088997` as its base parent. GitHub calculates mergeability asynchronously, and the merge ref can lag. The gate now makes up to five reads of the PR with waits of one, two, four and eight seconds. It blocks immediately on a reported conflict and blocks when the last read still cannot prove that the test merge has the exact live base and head as parents. Final status and approval still require that verified revision. [PR #28 job](https://github.com/Nathandelenclos/motion-design-studio/actions/runs/49096952848/job/151026055187) · [Sweep job](https://github.com/Nathandelenclos/motion-design-studio/actions/runs/49096885664/job/151025839378) · [PR #35 run](https://github.com/Nathandelenclos/motion-design-studio/actions/runs/49097954487) · [GitHub mergeability](https://docs.github.com/en/rest/guides/using-the-rest-api-to-interact-with-your-git-database#checking-mergeability-of-pull-requests)
+
+A four-minute deadline covers test merge verification across the entire run, including rechecks. When it expires during a sweep, each remaining PR gets a verification failure without another poll.
+
 Check the ruleset and the result GitHub uses.
 
 ```sh

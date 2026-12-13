@@ -488,6 +488,115 @@ function gateFixture(file, {
 
 const env = { GITHUB_SHA: base, GITHUB_RUN_ID: "55", GITHUB_REPOSITORY: "owner/repo" };
 
+async function advanceTestMergeWait(t) {
+  for (const wait of [1_000, 2_000, 4_000, 8_000]) {
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(wait);
+  }
+}
+
+for (const [description, pending] of [
+  ["GitHub is still computing mergeability", { mergeable: null, merge_commit_sha: null }],
+  ["GitHub still reports a test merge from the previous base", { mergeable: true, merge_commit_sha: "4".repeat(40) }],
+]) {
+  test("publishes only on the current test merge after " + description, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+    const { api, writes } = gateFixture(changed("docs/readme.md"), { subject: { ...pr, labels: [] } });
+    const read = api.read;
+    const previousMerge = "4".repeat(40);
+    const readTimes = [];
+    api.read = async (path) => {
+      if (path === "/git/commits/" + previousMerge) {
+        return { sha: previousMerge, parents: [{ sha: "5".repeat(40) }, { sha: head }] };
+      }
+      const result = await read(path);
+      if (path !== "/pulls/12") return result;
+      readTimes.push(Date.now());
+      return readTimes.length < 5 ? { ...result, ...pending } : result;
+    };
+
+    const evaluation = runForPr(api, 12, {}, env, "evaluate", false);
+    await advanceTestMergeWait(t);
+
+    assert.equal(await evaluation, true);
+    assert.deepEqual(readTimes, [0, 1_000, 3_000, 7_000, 15_000, 15_000]);
+    assert.deepEqual(writes.map(([path, , data]) => [path, data.state]), [
+      ["/statuses/" + merge, "pending"],
+      ["/statuses/" + merge, "success"],
+    ]);
+  });
+}
+
+for (const [description, change] of [
+  ["mergeability is still unknown", { mergeable: null, merge_commit_sha: null }],
+  ["the test merge still has a stale head", { head: { ...pr.head, sha: "5".repeat(40) } }],
+]) {
+  test("fails closed after the retry window when " + description, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { api, writes } = gateFixture(changed("docs/readme.md"), { subject: { ...pr, labels: [] } });
+    const read = api.read;
+    let reads = 0;
+    api.read = async (path) => {
+      const result = await read(path);
+      if (path !== "/pulls/12") return result;
+      reads += 1;
+      return { ...result, ...change };
+    };
+
+    const rejected = assert.rejects(runForPr(api, 12, {}, env, "evaluate", false), /Could not verify the current test merge commit/);
+    await advanceTestMergeWait(t);
+
+    await rejected;
+    assert.equal(reads, 5);
+    assert.deepEqual(writes, []);
+  });
+}
+
+test("fails closed immediately when GitHub reports a merge conflict", async () => {
+  const { api, writes } = gateFixture(changed("docs/readme.md"));
+  const read = api.read;
+  api.read = async (path) => {
+    assert.equal(path, "/pulls/12");
+    return { ...await read(path), mergeable: false, merge_commit_sha: null };
+  };
+
+  await assert.rejects(runForPr(api, 12, {}, env, "evaluate", false), /GitHub reports a merge conflict/);
+  assert.deepEqual(writes, []);
+});
+
+test("a sweep reports each remaining PR when the shared merge verification deadline expires", async (t) => {
+  const { main } = await import("./risk-gate.js");
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  const errors = t.mock.method(console, "error", () => {});
+  const previousExitCode = process.exitCode;
+  t.after(() => { process.exitCode = previousExitCode; });
+  const numbers = Array.from({ length: 33 }, (_, index) => index + 1);
+  const reads = new Map();
+  t.mock.method(globalThis, "fetch", async (input, { method }) => {
+    assert.equal(method, "GET");
+    const url = new URL(input);
+    assert.ok(url.pathname.startsWith("/repos/owner/repo/pulls"));
+    if (url.pathname === "/repos/owner/repo/pulls") {
+      return Response.json(numbers.map((number) => ({ number })));
+    }
+    const number = Number(url.pathname.split("/").at(-1));
+    reads.set(number, (reads.get(number) ?? 0) + 1);
+    return Response.json({ ...pr, number, mergeable: null, merge_commit_sha: null });
+  });
+
+  const sweep = main({ ...env, GH_TOKEN: "fake-token", GITHUB_EVENT_NAME: "push" }, "evaluate")
+    .then(() => Date.now());
+  for (const _ of numbers) await advanceTestMergeWait(t);
+
+  assert.equal(await sweep, 240_000);
+  assert.equal(process.exitCode, 1);
+  assert.deepEqual([...reads.keys()], numbers.slice(0, 16));
+  assert.equal(reads.get(16), 4);
+  assert.deepEqual(errors.mock.calls.map(({ arguments: [message] }) => message), numbers.map((number) =>
+    "PR #" + number + ": Could not verify the current test merge commit. " +
+    (number < 16 ? "GitHub is still computing mergeability." : "The run's test merge verification deadline expired.")));
+});
+
 for (const recorded of [true, false]) {
   test(recorded ? "publishes approved status on the verified merge SHA" : "blocks and removes a stale label", async () => {
     const file = changed(".github/workflows/ci.yml");

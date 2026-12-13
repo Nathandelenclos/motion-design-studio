@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import timers from "node:timers/promises";
 
 const APPROVAL_LABEL = "human-approved";
 const WORKFLOW_PATH = ".github/workflows/risk-gate.yml";
 const BASE_REF = "main";
 const SHA = /^[0-9a-f]{40}$/;
+const MERGE_POLL_DELAYS_MS = [0, 1_000, 2_000, 4_000, 8_000];
+const MERGE_VERIFICATION_BUDGET_MS = 240_000;
 const COUNT = (value) => Number.isSafeInteger(value) && value >= 0;
 const ID = (value) => COUNT(value) && value > 0;
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -328,25 +330,36 @@ function github(repository, token) {
   };
 }
 
-async function revision(api, number) {
+async function revision(api, number, deadline) {
   const endpoint = "/pulls/" + number;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
+  const failure = "Could not verify the current test merge commit.";
+  const expired = failure + " The run's test merge verification deadline expired.";
+  let reason;
+  for (const wait of MERGE_POLL_DELAYS_MS) {
+    const remaining = deadline - Date.now();
+    if (wait && remaining > 0) await timers.setTimeout(Math.min(wait, remaining));
+    requireInput(Date.now() < deadline, expired);
     const pr = await api.read(endpoint);
     if (pr.state !== "open" || pr.base?.ref !== BASE_REF) return null;
     requireInput(pr.number === number && SHA.test(pr.head?.sha), "Could not verify pull request revision.");
+    requireInput(pr.mergeable !== false, failure + " GitHub reports a merge conflict.");
+    if (pr.mergeable !== true || !SHA.test(pr.merge_commit_sha)) {
+      reason = pr.mergeable === null ? "GitHub is still computing mergeability." : "GitHub did not supply a valid test merge SHA.";
+      continue;
+    }
+
     const baseSha = (await api.read("/git/ref/heads/" + BASE_REF)).object?.sha;
     requireInput(SHA.test(baseSha), "Could not read protected base SHA.");
-    if (pr.mergeable === true && SHA.test(pr.merge_commit_sha)) {
-      const mergeSha = pr.merge_commit_sha;
-      const commit = await api.read("/git/commits/" + mergeSha);
-      if (commit.sha === mergeSha && commit.parents?.length === 2 &&
-          commit.parents[0].sha === baseSha && commit.parents[1].sha === pr.head.sha) {
-        return { pr, baseSha, mergeSha };
-      }
+    const mergeSha = pr.merge_commit_sha;
+    const commit = await api.read("/git/commits/" + mergeSha);
+    if (commit.sha === mergeSha && commit.parents?.length === 2 &&
+        commit.parents[0]?.sha === baseSha && commit.parents[1]?.sha === pr.head.sha) {
+      requireInput(Date.now() < deadline, expired);
+      return { pr, baseSha, mergeSha };
     }
-    if (attempt < 3) await delay(1_000);
+    reason = "The test merge does not match the live base and head.";
   }
-  throw new UnverifiedInput("Could not verify the current test merge commit.");
+  throw new UnverifiedInput(failure + " " + reason);
 }
 
 async function latestLabel(api, number) {
@@ -406,8 +419,8 @@ async function evaluate(api, { pr, baseSha, mergeSha }, repository) {
   return { current, latest, matches };
 }
 
-async function stillCurrent(api, target, approval) {
-  const next = await revision(api, target.pr.number);
+async function stillCurrent(api, target, deadline, approval) {
+  const next = await revision(api, target.pr.number, deadline);
   if (!next || next.baseSha !== target.baseSha || next.mergeSha !== target.mergeSha) return false;
   if (!approval) return true;
   const { current, latest } = approval;
@@ -431,7 +444,7 @@ async function status(api, mergeSha, state, description, env, sweep) {
   });
 }
 
-export async function runForPr(api, number, event, env, mode, sweep) {
+export async function runForPr(api, number, event, env, mode, sweep, deadline = Date.now() + MERGE_VERIFICATION_BUDGET_MS) {
   const publishPending = !sweep && mode === "evaluate";
   const pendingDescription = "Evaluating the current pull request";
   const eventPr = event.pull_request;
@@ -442,7 +455,7 @@ export async function runForPr(api, number, event, env, mode, sweep) {
     pendingSha = eventPr.merge_commit_sha;
     await status(api, pendingSha, "pending", pendingDescription, env, false);
   }
-  const target = await revision(api, number);
+  const target = await revision(api, number, deadline);
   if (!target) return mode !== "verify-approval";
   if (target.baseSha !== (mode === "verify-approval" ? env.VERIFY_BASE_SHA : env.GITHUB_SHA)) return false;
   if (mode === "verify-approval" &&
@@ -458,15 +471,15 @@ export async function runForPr(api, number, event, env, mode, sweep) {
     const name = mode === "evaluate" && env.GITHUB_RUN_ATTEMPT === "1"
       ? makeApproval(event, current, latest, matches, env.GITHUB_SHA)
       : null;
-    if (name && await stillCurrent(api, target, evaluation)) {
+    if (name && await stillCurrent(api, target, deadline, evaluation)) {
       await writeFile(join(env.RUNNER_TEMP, "risk-approval.txt"), name + "\n");
       await appendFile(env.GITHUB_OUTPUT, "approval_name=" + name + "\n");
       return true;
     }
     approved = await hasRecordedApproval(api, current, latest, matches);
-    if (!await stillCurrent(api, target, evaluation)) return false;
+    if (!await stillCurrent(api, target, deadline, evaluation)) return false;
   } catch (error) {
-    if (mode !== "verify-approval" && await stillCurrent(api, target)) {
+    if (mode !== "verify-approval" && await stillCurrent(api, target, deadline)) {
       await status(api, target.mergeSha, "failure", "Could not verify all risk gate inputs", env, sweep);
     }
     throw error;
@@ -480,7 +493,7 @@ export async function runForPr(api, number, event, env, mode, sweep) {
   // A stale event is only a wake-up. Publish the outcome of the live snapshot on its test merge SHA.
   await status(api, current.mergeSha, passes ? "success" : "failure", description, env, sweep);
   if (matches.length) console.log("PR #" + number + " rules: " + [...new Set(matches.map(([rule]) => rule))].join(", "));
-  if (current.hasLabel && !approved && await stillCurrent(api, target, evaluation)) {
+  if (current.hasLabel && !approved && await stillCurrent(api, target, deadline, evaluation)) {
     await api.request("/issues/" + number + "/labels/" + APPROVAL_LABEL, "DELETE");
   }
   return passes;
@@ -496,7 +509,8 @@ export async function verifyApproval(env) {
   }
 }
 
-async function main(env, mode) {
+export async function main(env, mode) {
+  const deadline = Date.now() + MERGE_VERIFICATION_BUDGET_MS;
   requireInput(["evaluate", "publish"].includes(mode), "Unknown risk gate mode.");
   requireInput(/^[\w.-]+\/[\w.-]+$/.test(env.GITHUB_REPOSITORY ?? "") && env.GH_TOKEN,
     "Missing GitHub API context.");
@@ -510,7 +524,7 @@ async function main(env, mode) {
   for (const number of numbers) {
     requireInput(ID(number), "Invalid pull request number.");
     try {
-      if (!await runForPr(api, number, event, env, mode, sweep)) process.exitCode = 1;
+      if (!await runForPr(api, number, event, env, mode, sweep, deadline)) process.exitCode = 1;
     } catch (error) {
       // Only fixed diagnostics reach the log, never event payloads, response bodies, or request headers.
       const message = error instanceof UnverifiedInput ? error.message : "Could not evaluate pull request.";
