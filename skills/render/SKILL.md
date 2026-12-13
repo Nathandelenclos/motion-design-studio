@@ -25,8 +25,8 @@ for a separate SRT beside the video, or `--subtitles both` for both outputs.
 npm exec --offline -- motion-design-studio render "$video_slug" --subtitles both --json
 ```
 
-A scene with word timestamps ends at the last timed word, rounded up to a frame.
-This may trim a clip's trailing audio after the last word.
+A narrated scene lasts through the end of its audio clip, rounded up to a
+frame. Word timestamps synchronize cues and animations within that scene.
 Without timestamps, the renderer spaces words evenly across the narration clip
 or the script's target duration and reports the estimate. A scene component
 receives `wordTimings` in scene-local seconds. To start an animation on a word,

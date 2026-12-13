@@ -14,6 +14,7 @@ import {
   ScriptError,
   sceneDurationSeconds,
 } from "../../../script/index.js";
+import { endScene } from "../../domain/scene-timing.js";
 import type { VideoFiles } from "../ports/video-files.js";
 
 export const compositionIdPattern = /^[a-zA-Z0-9\u4e00-\u9fff-]+$/;
@@ -132,40 +133,34 @@ export class PrepareVideoCompositionsUseCase {
         continue;
       }
 
-      let durationInSeconds = 0;
-      let durationInFrames = 0;
+      let end = { seconds: 0, frame: 0 };
       const narration: NonNullable<VideoComposition["narration"]>[number][] = [];
       const captions: Caption[] = [];
       const warnings: string[] = [];
       const scenes = script.scenes.map((scene) => {
-        const from = durationInFrames;
+        const from = end.frame;
         const hasNarration = scene.narration.trim().length > 0;
         const clip = hasNarration ? this.readNarration(slug, scene.id, scene.narration) : undefined;
-        const timedEnd = clip?.wordTimings.at(-1)?.endSeconds;
-        const seconds = sceneDurationSeconds(scene, timedEnd ?? clip?.durationSeconds);
-        durationInSeconds += seconds;
-        // A measured word must fit even when a previous scene rounded up to a frame.
-        const requiredEnd = timedEnd === undefined ? from + Number(hasNarration) : from + Math.ceil(timedEnd * fps);
-        const roundedEnd = Math.ceil(Number((durationInSeconds * fps).toFixed(6)));
-        if (requiredEnd > roundedEnd) durationInSeconds = requiredEnd / fps;
-        durationInFrames = Math.max(1, requiredEnd, roundedEnd);
-        const length = durationInFrames - from;
+        // The clip reader guarantees that every word ends within the audio duration.
+        const seconds = sceneDurationSeconds(scene, clip?.durationSeconds);
+        end = endScene(end, { seconds, narration: clip ? "clip" : hasNarration ? "script" : "silent" }, fps);
+        const length = end.frame - from;
         if (clip && length > 0) {
           narration.push({ sceneId: scene.id, path: clip.path, startFrame: from, durationInFrames: length });
         }
         if (!hasNarration) return { id: scene.id, from, durationInFrames: length };
-        const wordTimings = timedEnd !== undefined && clip
-          ? clip.wordTimings
-          : estimateWordTimings(scene.narration, Math.min(seconds, length / fps));
-        if (timedEnd === undefined) {
+        let wordTimings = clip?.wordTimings ?? [];
+        if (wordTimings.length === 0) {
+          wordTimings = estimateWordTimings(scene.narration, Math.min(seconds, length / fps));
           warnings.push(`Scene "${scene.id}" has no narration word timestamps. Evenly spaced timings use ${clip ? "the clip duration" : "the script target"}.`);
         }
-        captions.push(...captionsForScene(wordTimings, {
+        captions.push(...captionsForScene(scene.narration, wordTimings, {
           startSeconds: from / fps,
-          endSeconds: durationInFrames / fps,
+          endSeconds: end.frame / fps,
         }));
         return { id: scene.id, from, durationInFrames: length, wordTimings };
       });
+      const durationInFrames = end.frame;
       if (!Number.isSafeInteger(durationInFrames)) {
         errors.push({ code: "invalid-video-script", path: scriptPath });
         continue;

@@ -49,7 +49,7 @@ describe("Studio project commands", () => {
       join(root, "videos", "good", "script.json"),
       JSON.stringify({
         $schema: "script",
-        scenes: [scene, { ...scene, id: "ending" }],
+        scenes: [scene, { ...scene, id: "ending", narration: "Goodbye." }],
       }),
     );
     await writeFile(join(root, "videos", "bad", "video.json"), "invalid");
@@ -65,7 +65,10 @@ describe("Studio project commands", () => {
     const preview = await commands["studio-preview"].run({ video: "good" });
     expect(preview.scenes).toEqual([
       { id: "opening", from: 0, duration: 31 },
-      { id: "ending", from: 31, duration: 30 },
+      {
+        id: "ending", from: 31, duration: 30,
+        wordTimings: [{ word: "Goodbye", startSeconds: 0, endSeconds: 1 }],
+      },
     ]);
     expect(preview.audio).toEqual([
       { track: "music", label: "cue.wav", path: "library/music/cue.wav", from: 30, duration: 31, ducking: [] },

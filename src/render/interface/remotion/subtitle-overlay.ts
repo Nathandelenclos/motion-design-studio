@@ -8,8 +8,11 @@ export function SubtitleOverlay({ captions, fps, tokens }: {
   fps: number;
   tokens: ThemeTokens;
 }) {
-  const time = useCurrentFrame() / fps;
-  const caption = captions.find(({ startSeconds, endSeconds }) => startSeconds <= time && time < endSeconds);
+  const frame = useCurrentFrame();
+  const cueFrame = (seconds: number) => Number((seconds * fps).toFixed(6));
+  const caption = captions.find(({ startSeconds, endSeconds }) =>
+    cueFrame(startSeconds) <= frame && frame < cueFrame(endSeconds),
+  );
   if (!caption) return null;
 
   const font = tokens.type.body.$value;

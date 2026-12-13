@@ -6,7 +6,8 @@ export function toSubRip(captions: readonly Caption[]): string {
     const start = Math.round(startSeconds * 1000);
     const end = Math.round(endSeconds * 1000);
     if (start >= end) continue;
-    cues.push(`${cues.length + 1}\n${timestamp(start)} --> ${timestamp(end)}\n${text}\n`);
+    const plainText = text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    cues.push(`${cues.length + 1}\n${timestamp(start)} --> ${timestamp(end)}\n${plainText}\n`);
   }
   return cues.join("\n");
 }

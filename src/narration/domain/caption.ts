@@ -16,29 +16,34 @@ export function estimateWordTimings(narration: string, durationSeconds: number):
 }
 
 export function captionsForScene(
+  narration: string,
   wordTimings: readonly WordTiming[],
   scene: { startSeconds: number; endSeconds: number },
 ): Caption[] {
+  const words = narrationWords(narration);
+  const offsets = words.map(({ index }, position) => {
+    if (position === 0) return 0;
+    const previous = words[position - 1];
+    const previousEnd = previous.index + previous.segment.length;
+    const gap = narration.slice(previousEnd, index);
+    // Keep trailing punctuation with the preceding word and prefixes after whitespace with the next.
+    const whitespace = gap.search(/\s(?=\S*$)/u);
+    return whitespace < 0 ? index : previousEnd + whitespace;
+  });
   const captions: Caption[] = [];
-  let words: string[] = [];
-  let startSeconds = 0;
-  let endSeconds = 0;
-  const appendCaption = () => {
+  let first = 0;
+  const appendCaption = (next: number) => {
     captions.push({
-      text: words.join(" "),
-      startSeconds: scene.startSeconds + startSeconds,
-      endSeconds: Math.min(scene.startSeconds + endSeconds, scene.endSeconds),
+      text: narration.slice(offsets[first], offsets[next]).trim().replace(/\s+/gu, " "),
+      startSeconds: scene.startSeconds + wordTimings[first].startSeconds,
+      endSeconds: Math.min(scene.startSeconds + wordTimings[next - 1].endSeconds, scene.endSeconds),
     });
   };
-  for (const timing of wordTimings) {
-    if (words.length === 6 || (words.length > 0 && timing.startSeconds - endSeconds >= 0.5)) {
-      appendCaption();
-      words = [];
-    }
-    if (words.length === 0) startSeconds = timing.startSeconds;
-    words.push(timing.word);
-    endSeconds = timing.endSeconds;
+  for (let next = 1; next < wordTimings.length; next++) {
+    if (next - first < 6 && wordTimings[next].startSeconds - wordTimings[next - 1].endSeconds < 0.5) continue;
+    appendCaption(next);
+    first = next;
   }
-  if (words.length > 0) appendCaption();
+  if (wordTimings.length > 0) appendCaption(wordTimings.length);
   return captions;
 }

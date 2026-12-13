@@ -117,33 +117,39 @@ describe("voice command", () => {
 		expect(ledgerFile.trim().split("\n").map((line) => JSON.parse(line).usage.credits)).toEqual([5, 5]);
 	});
 
-	it("uses measured scene timing until an edited script makes the clip stale", async () => {
-		const wordTimings = [{ word: "Hello", startSeconds: 0, endSeconds: 0.5 }];
+	async function generateTimedScenes() {
 		const voice = composeVoice(undefined, timedHelloFixture().open);
 		await script("Hello", "Hello");
 		await voice.run({ ...input, elevenlabsVoice: "6WwXjDDEMyNmFG95zycZ" }, {
 			project, configuration, confirm: async () => true,
 		});
+	}
+
+	it("keeps the entire narration clip when its last word ends early", async () => {
+		await generateTimedScenes();
 		expect(await prepareVideoCompositions({ projectDirectory: project })).toMatchObject({
 			videos: [{
-				durationInFrames: 30,
-				scenes: [
-					{ from: 0, durationInFrames: 15, wordTimings },
-					{ from: 15, durationInFrames: 15, wordTimings },
+				durationInFrames: 60,
+				narration: [
+					{ startFrame: 0, durationInFrames: 30 },
+					{ startFrame: 30, durationInFrames: 30 },
 				],
 				captions: [
 					{ text: "Hello", startSeconds: 0, endSeconds: 0.5 },
-					{ text: "Hello", startSeconds: 0.5, endSeconds: 1 },
+					{ text: "Hello", startSeconds: 1, endSeconds: 1.5 },
 				],
 			}],
 		});
+	});
+
+	it("estimates word timings from the script after the scene's narration changes", async () => {
+		await generateTimedScenes();
 		await script("Hello", "New line");
 		expect(await prepareVideoCompositions({ projectDirectory: project })).toMatchObject({
 			videos: [{
-				durationInFrames: 75,
 				narration: [{ sceneId: "scene-0" }],
-				scenes: [{ wordTimings }, {
-					from: 15,
+				scenes: [{ id: "scene-0" }, {
+					from: 30,
 					durationInFrames: 60,
 					wordTimings: [
 						{ word: "New", startSeconds: 0, endSeconds: 1 },
@@ -153,7 +159,6 @@ describe("voice command", () => {
 				warnings: [expect.stringContaining("the script target")],
 			}],
 		});
-
 	});
 
 	it.each(["incorrect", "missing"])("reuses paid audio when the sidecar timings are %s", async (timings) => {

@@ -245,7 +245,7 @@ describe("video compositions", () => {
     registerVideoCompositions([{
       ...videos[0],
       burnSubtitles: true,
-      captions: [{ text: "Spoken words", startSeconds: 0.5, endSeconds: 1 }],
+      captions: [{ text: "Spoken words", startSeconds: 3 / 30 + 0.2, endSeconds: 1 }],
     }], () => null, { tokens });
     const [[root]] = vi.mocked(registerRoot).mock.calls;
     const elements = root({});
@@ -257,8 +257,8 @@ describe("video compositions", () => {
       vi.mocked(useCurrentFrame).mockReturnValue(frame);
       return renderToStaticMarkup(createElement(component, defaultProps));
     };
-    expect(renderFrame(14)).not.toContain("Spoken words");
-    expect(renderFrame(15)).toContain("Spoken words");
+    expect(renderFrame(8)).not.toContain("Spoken words");
+    expect(renderFrame(9)).toContain("Spoken words");
     expect(renderFrame(29)).toContain("background-color:#000000");
     expect(renderFrame(30)).not.toContain("Spoken words");
   });
