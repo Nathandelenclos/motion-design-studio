@@ -70,6 +70,10 @@ Set `render.codec` in the video's `video.json` to `h264` for MP4 or `gif` for an
 The same file sets the dimensions and frame rate. GIF timing has centisecond precision, with
 a minimum delay of two centiseconds per frame. Run renders only for projects you trust.
 
+The browser used by `render` and `check` blocks HTTP and WebSocket requests outside the local bundle. Copy remote
+fonts and media into the project's `assets/` or `library/` directory and reference them locally
+in the scene. The render error identifies the blocked destination.
+
 On the first render, Remotion downloads Chrome Headless Shell if a compatible browser is
 unavailable locally. The CLI announces the download and render progress on stderr. Pass
 `--json` to print the result as one JSON object on stdout.

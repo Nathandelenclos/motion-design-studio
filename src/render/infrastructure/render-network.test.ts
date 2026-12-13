@@ -12,11 +12,12 @@ afterEach(async () => {
 	})));
 });
 
-async function serve(onRequest = vi.fn()) {
+async function serve(onRequest = vi.fn(), onConnection = vi.fn()) {
 	const server = createServer((request, response) => {
 		onRequest(request.url);
 		response.end("local file");
 	}).listen(0, "127.0.0.1");
+	server.on("connection", onConnection);
 	servers.push(server);
 	await once(server, "listening");
 	return (server.address() as AddressInfo).port;
@@ -25,22 +26,27 @@ async function serve(onRequest = vi.fn()) {
 async function throughProxy(proxy: string, url: string) {
 	return new Promise<number | undefined>((resolve, reject) => {
 		get(proxy, { path: url, agent: false }, (response) => {
+			response.on("end", () => resolve(response.statusCode));
+			response.on("error", reject);
 			response.resume();
-			resolve(response.statusCode);
 		}).on("error", reject);
 	});
 }
 
 it("serves the bundle while denying browser requests to another loopback origin", async () => {
 	const bundle = vi.fn();
+	const bundleConnections = vi.fn();
 	const other = vi.fn();
-	const bundlePort = await serve(bundle);
+	const bundlePort = await serve(bundle, bundleConnections);
 	const otherPort = await serve(other);
 	const block = vi.fn();
 	const network = await openRenderNetwork(bundlePort, block);
 	try {
 		expect(await throughProxy(network.proxy, `http://localhost:${bundlePort}/public/library/clip.wav`)).toBe(200);
 		expect(bundle).toHaveBeenCalledWith("/public/library/clip.wav");
+		expect(await throughProxy(network.proxy, `http://localhost:${bundlePort}/index.html`)).toBe(200);
+		expect(bundle).toHaveBeenCalledWith("/index.html");
+		expect(bundleConnections).toHaveBeenCalledOnce();
 		expect(await throughProxy(network.proxy, `http://127.0.0.1:${otherPort}/private?token=hidden`)).toBe(403);
 		expect(network.error?.message).toBe(`Render network request blocked for http://127.0.0.1:${otherPort}.`);
 		expect(other).not.toHaveBeenCalled();

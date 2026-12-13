@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { createServer, request, type Server } from "node:http";
+import { Agent, createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { pipeline } from "node:stream";
 import { RenderError } from "../application/ports/video-renderer.js";
@@ -28,6 +28,7 @@ export async function renderBundlePort() {
 
 export async function openRenderNetwork(bundlePort: number, onBlock: () => void) {
 	const bundleOrigin = `http://localhost:${bundlePort}`;
+	const agent = new Agent({ keepAlive: true });
 	let blocked: RenderError | undefined;
 	const block = (origin: string | undefined) => {
 		if (!blocked) {
@@ -68,16 +69,21 @@ export async function openRenderNetwork(bundlePort: number, onBlock: () => void)
 			path: url.pathname + url.search,
 			method: incoming.method,
 			headers: incoming.headers.range ? { range: incoming.headers.range } : {},
-			agent: false,
+			agent,
 		}, (asset) => {
-			response.writeHead(asset.statusCode ?? 502, asset.headers);
+			const headers = { ...asset.headers };
+			delete headers.connection;
+			delete headers["keep-alive"];
+			response.writeHead(asset.statusCode ?? 502, headers);
 			pipeline(asset, response, () => undefined);
 		});
 		upstream.on("error", () => {
 			if (response.headersSent) response.destroy();
 			else response.writeHead(502).end();
 		});
-		response.on("close", () => upstream.destroy());
+		response.on("close", () => {
+			if (!response.writableFinished) upstream.destroy();
+		});
 		upstream.end();
 	});
 	server.on("connect", (incoming, socket) => {
@@ -95,7 +101,13 @@ export async function openRenderNetwork(bundlePort: number, onBlock: () => void)
 		proxy,
 		get error() { return blocked; },
 		checkMedia,
-		close: () => close(server),
+		async close() {
+			try {
+				await close(server);
+			} finally {
+				agent.destroy();
+			}
+		},
 		flags: {
 			"no-proxy-server": false,
 			"proxy-server": proxy,

@@ -30,13 +30,15 @@ Chromium uses the same proxy policy for composition selection, render tabs and t
 
 Launch Chrome Headless Shell through a loopback proxy for each render. Remotion's public `chromiumOptions.flags` removes the direct-proxy defaults and overrides the implicit loopback bypass. The proxy forwards GET and HEAD only to the selected bundle origin. Remotion must acquire the selected port before navigating. For off-thread video and Node media downloads, accept staged `/public/` URLs on that origin and inline `data:` assets. The proxy refuses CONNECT and WebSocket upgrades. The first refusal cancels the render, and a refused render never publishes output. A CONNECT request provides a host and port, so its error reports that authority.
 
-Configure Chrome to suppress DNS prefetch, reject hostname lookups outside the numeric loopback proxy, disable QUIC and disallow non-proxied WebRTC UDP. A local macOS Headless Shell probe confirmed zero packets at a fake STUN server with these restrictions. DNS speculation and WebRTC attempts suppressed inside Chromium do not currently produce an origin error. Coverage across WebRTC transports and platforms remains unverified. Keep `render` and `check` off the studio and agent allowlists.
+Suppress Remotion's raw error logs within each render because Chrome can include a full URL in a diagnostic. Report the first refusal through the render error, before publishing output. `check` uses the same policy for composition selection, stills and the audio mix.
+
+Configure Chrome to suppress DNS prefetch, reject hostname lookups outside the numeric loopback proxy, disable QUIC and disallow non-proxied WebRTC UDP. A local macOS Headless Shell probe confirmed zero packets at a fake STUN server with these restrictions. DNS speculation and WebRTC attempts suppressed inside Chromium do not currently produce an origin error. Coverage across WebRTC transports and platforms remains unverified. WebTransport is also a known gap. A local WebTransport probe sent no datagrams, but its failed connection lets the render succeed if the scene handles the failure. Keep `render` and `check` off the studio and agent allowlists.
 
 ## Consequences
 
 Local assets, fonts, and library files still load. Short render tests use a second loopback endpoint and check that HTTP, HTTPS, WS and WSS attempts fail with no connection to that endpoint. Remote media and fonts must be copied into the project before rendering.
 
-The Node process keeps its normal network permissions. Rspack compiles ordinary scene modules for browser evaluation. Any build-time plugin, loader or dependency code that executes in Node, tool provisioning such as Chrome download, and the encoding process have their existing permissions. This decision covers the browser request path and Remotion's guarded media sources. OS-level process isolation and complete reporting for DNS and WebRTC remain open.
+The Node process keeps its normal network permissions. Rspack compiles ordinary scene modules for browser evaluation. Any build-time plugin, loader or dependency code that executes in Node, tool provisioning such as Chrome download, and the encoding process have their existing permissions. This decision covers the browser request path and Remotion's guarded media sources. OS-level process isolation and complete reporting for DNS, WebRTC and WebTransport remain open.
 
 ## Links
 

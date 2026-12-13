@@ -22,7 +22,8 @@ vi.mock("@remotion/bundler", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@remotion/bundler")>()),
 	bundle: vi.fn(),
 }));
-vi.mock("@remotion/renderer", () => ({
+vi.mock("@remotion/renderer", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@remotion/renderer")>()),
 	ensureBrowser: vi.fn(),
 	openBrowser: vi.fn(),
 	renderMedia: vi.fn(),

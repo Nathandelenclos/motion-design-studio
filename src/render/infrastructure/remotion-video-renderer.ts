@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import {
 	cp,
@@ -13,9 +14,10 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import type { BundlerInternals } from "@remotion/bundler";
-import type { RenderMediaOptions } from "@remotion/renderer";
+import type { RenderInternals, RenderMediaOptions } from "@remotion/renderer";
 import {
 	RenderError,
+	type ReportRenderProgress,
 	type StagePhysicsAssets,
 	type VideoChecker,
 	type VideoRenderer,
@@ -28,12 +30,68 @@ import { openRenderNetwork, renderBundlePort } from "./render-network.js";
 import { toSubRip } from "./subrip.js";
 import { renderAssetPaths, renderOutputName, renderReceiptDirectory, renderReceiptPath } from "../domain/render-fingerprint.js";
 
+type Remotion = typeof import("@remotion/renderer");
+type BrowserOptions = Pick<RenderMediaOptions,
+	"logLevel" | "chromeMode" | "browserExecutable" | "chromiumOptions" | "port" | "cancelSignal" | "onBrowserDownload"
+>;
+const renderLogScope = new AsyncLocalStorage<boolean>();
+const guardedLoggers = new WeakSet<typeof RenderInternals.Log>();
+
+function renderWithoutRawErrors<T>(logger: typeof RenderInternals.Log, render: () => Promise<T>) {
+	if (!guardedLoggers.has(logger)) {
+		const logError = logger.error;
+		// Chrome diagnostics can include full URLs even when onBrowserLog is set.
+		logger.error = (...args) => {
+			if (!renderLogScope.getStore()) return logError(...args);
+		};
+		guardedLoggers.add(logger);
+	}
+	return renderLogScope.run(true, render);
+}
+
 export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 	constructor(
 		private readonly stagePhysics: StagePhysicsAssets,
 		private readonly runtime = fileURLToPath(new URL("./runtime.mjs", import.meta.url)),
 		private readonly browserExecutable?: string,
 	) {}
+
+	private async withRenderNetwork<T>(
+		reportProgress: ReportRenderProgress | undefined,
+		failureMessage: string,
+		run: (remotion: Remotion, browserOptions: BrowserOptions, network: Awaited<ReturnType<typeof openRenderNetwork>>) => Promise<T>,
+	) {
+		const remotion = await import("@remotion/renderer");
+		return renderWithoutRawErrors(remotion.RenderInternals.Log, async () => {
+			const port = await renderBundlePort();
+			const { cancel, cancelSignal } = remotion.makeCancelSignal();
+			const network = await openRenderNetwork(port, cancel);
+			const browserOptions: BrowserOptions = {
+				logLevel: "error",
+				chromeMode: "headless-shell",
+				browserExecutable: this.browserExecutable,
+				chromiumOptions: { flags: network.flags },
+				port,
+				cancelSignal,
+				onBrowserDownload() {
+					reportProgress?.("browser-download", 0);
+					return { version: null, onProgress: () => {} };
+				},
+			};
+			let result: T;
+			try {
+				try {
+					result = await run(remotion, browserOptions, network);
+				} finally {
+					await network.close();
+				}
+			} catch {
+				throw network.error ?? new RenderError("check-failed", failureMessage);
+			}
+			if (network.error) throw network.error;
+			return result;
+		});
+	}
 
 	async render({
 		projectDirectory,
@@ -60,9 +118,6 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 					!file.startsWith(`${relative(root, work).split(sep).join("/")}/`) &&
 					!file.split("/").includes("node_modules"));
 			});
-			const { makeCancelSignal, selectComposition, renderMedia } = await import(
-				"@remotion/renderer"
-			);
 			const extension = video.codec === "gif" ? "gif" : "mp4";
 			const outputLocation = join(work, `video.${extension}`);
 			const gif =
@@ -70,45 +125,23 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 					? gifTiming(video.durationInFrames, video.fps)
 					: undefined;
 			reportProgress?.("render", 0);
-			const port = await renderBundlePort();
-			const { cancel, cancelSignal } = makeCancelSignal();
-			const network = await openRenderNetwork(port, cancel);
-			const browserOptions = {
-				logLevel: "error",
-				chromeMode: "headless-shell",
-				browserExecutable: this.browserExecutable,
-				chromiumOptions: { flags: network.flags },
-				port,
-				cancelSignal,
-				onBrowserDownload() {
-					reportProgress?.("browser-download", 0);
-					return { version: null, onProgress: () => {} };
+			await this.withRenderNetwork(reportProgress, "Could not encode the video.",
+				async ({ selectComposition, renderMedia }, browserOptions, network) => {
+					const composition = await selectComposition({ serveUrl, id: video.id, ...browserOptions });
+					if (network.error) throw network.error;
+					await renderMedia({
+						composition,
+						serveUrl,
+						codec: video.codec,
+						outputLocation,
+						...browserOptions,
+						...gif?.options,
+						onDownload: (source) => network.checkMedia(source),
+						onProgress: ({ progress }) =>
+							reportProgress?.("render", Math.min(progress, 0.99)),
+					});
 				},
-			} as const;
-			try {
-				const composition = await selectComposition({
-					serveUrl,
-					id: video.id,
-					...browserOptions,
-				});
-				if (network.error) throw network.error;
-				await renderMedia({
-					composition,
-					serveUrl,
-					codec: video.codec,
-					outputLocation,
-					...browserOptions,
-					...gif?.options,
-					onDownload: (source) => network.checkMedia(source),
-					onProgress: ({ progress }) =>
-						reportProgress?.("render", Math.min(progress, 0.99)),
-				});
-				if (network.error) throw network.error;
-			} catch {
-				throw network.error ?? new RenderError("check-failed", "Could not encode the video.");
-			} finally {
-				await network.close();
-			}
+			);
 			await assertLocalDirectory(out);
 			const subtitleSource = writeSubtitles ? join(work, "video.srt") : undefined;
 			if (subtitleSource) await writeFile(subtitleSource, toSubRip(video.captions ?? []));
@@ -156,20 +189,6 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 				work,
 				reportProgress,
 			);
-			const {
-				ensureBrowser,
-				openBrowser,
-				renderMedia,
-				renderStill,
-				selectComposition,
-			} = await import("@remotion/renderer");
-			const browserOptions = {
-				logLevel: "error",
-				onBrowserDownload() {
-					reportProgress?.("browser-download", 0);
-					return { version: null, onProgress: () => {} };
-				},
-			} as const;
 
 			const directory = `check-${randomUUID()}`;
 			const artifacts = join(work, "artifacts");
@@ -183,96 +202,94 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 			await mkdir(artifacts);
 			reportProgress?.("render", 0);
 
-			let measurements: Awaited<ReturnType<typeof measureLoudness>>;
-			try {
-				const status = await ensureBrowser(browserOptions);
-				if (!("path" in status))
-					throw new Error("No render browser available.");
-				const browser = await openBrowser("chrome", {
-					browserExecutable: status.path,
-					logLevel: "error",
-				});
-				try {
-					const options = {
-						serveUrl,
-						puppeteerInstance: browser,
+			const measurements = await this.withRenderNetwork(reportProgress, "Could not render the check artifacts.",
+				async ({ ensureBrowser, openBrowser, renderMedia, renderStill, selectComposition }, browserOptions, network) => {
+					const status = await ensureBrowser(browserOptions);
+					if (!("path" in status))
+						throw new Error("No render browser available.");
+					const browser = await openBrowser("chrome", {
 						...browserOptions,
-					};
-					const composition = await selectComposition({
-						id: video.id,
-						...options,
+						browserExecutable: status.path,
 					});
+					try {
+						const options = {
+							serveUrl,
+							puppeteerInstance: browser,
+							...browserOptions,
+						};
+						const composition = await selectComposition({
+							id: video.id,
+							...options,
+						});
+						if (network.error) throw network.error;
 
-					async function* stillFiles() {
-						for (const [index, { frame }] of midpoints.entries()) {
-							const output = join(artifacts, `scene-${index + 1}.png`);
-							await renderStill({
-								composition,
-								frame,
-								output,
-								imageFormat: "png",
-								...options,
-							});
-							yield output;
-						}
-					}
-
-					async function* audioChunks() {
-						const audio = join(work, "mix.wav");
-						const batchSize = composition.fps * checkAudioBatchSeconds;
-						for (
-							let first = 0;
-							first < composition.durationInFrames;
-							first += batchSize
-						) {
-							const end = Math.min(
-								first + batchSize,
-								composition.durationInFrames,
-							);
-							try {
-								await renderMedia({
-									...options,
+						async function* stillFiles() {
+							for (const [index, { frame }] of midpoints.entries()) {
+								const output = join(artifacts, `scene-${index + 1}.png`);
+								await renderStill({
 									composition,
-									codec: "wav",
-									enforceAudioTrack: true,
-									outputLocation: audio,
-									sampleRate: checkAudioSampleRate,
-									frameRange: [first, end - 1],
-									concurrency: 1,
-									onProgress: ({ progress }) =>
-										reportProgress?.(
-											"render",
-											Math.min(
-												0.99,
-												(first + progress * (end - first)) /
-													composition.durationInFrames,
-											),
-										),
+									frame,
+									output,
+									imageFormat: "png",
+									...options,
 								});
-								yield audio;
-							} finally {
-								await rm(audio, { force: true });
+								yield output;
 							}
 						}
-					}
 
-					await writeContactSheet(
-						stillFiles(),
-						midpoints.length,
-						join(artifacts, contactSheet),
-						work,
-						video.format,
-					);
-					measurements = await measureLoudness(audioChunks());
-				} finally {
-					await browser.close({ silent: true });
-				}
-			} catch {
-				throw new RenderError(
-					"check-failed",
-					"Could not render the check artifacts.",
-				);
-			}
+						async function* audioChunks() {
+							const audio = join(work, "mix.wav");
+							const batchSize = composition.fps * checkAudioBatchSeconds;
+							for (
+								let first = 0;
+								first < composition.durationInFrames;
+								first += batchSize
+							) {
+								const end = Math.min(
+									first + batchSize,
+									composition.durationInFrames,
+								);
+								try {
+									await renderMedia({
+										...options,
+										composition,
+										codec: "wav",
+										enforceAudioTrack: true,
+										outputLocation: audio,
+										sampleRate: checkAudioSampleRate,
+										frameRange: [first, end - 1],
+										concurrency: 1,
+										onDownload: (source) => network.checkMedia(source),
+										onProgress: ({ progress }) =>
+											reportProgress?.(
+												"render",
+												Math.min(
+													0.99,
+													(first + progress * (end - first)) /
+														composition.durationInFrames,
+												),
+											),
+									});
+									yield audio;
+								} finally {
+									await rm(audio, { force: true });
+								}
+							}
+						}
+
+						await writeContactSheet(
+							stillFiles(),
+							midpoints.length,
+							join(artifacts, contactSheet),
+							work,
+							video.format,
+						);
+						return await measureLoudness(audioChunks());
+					} finally {
+						await browser.close({ silent: true });
+					}
+				},
+			);
 
 			await mkdir(out).catch((error: NodeJS.ErrnoException) => {
 				if (error.code !== "EEXIST") throw error;
