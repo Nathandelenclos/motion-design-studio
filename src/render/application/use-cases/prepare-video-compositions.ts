@@ -20,7 +20,7 @@ export type VideoComposition = Readonly<{
   durationInFrames: number;
   scenes: readonly Readonly<{ id: string; from: number; durationInFrames: number }>[];
   musicBeds?: readonly MusicBed[];
-  narration?: readonly NarrationInterval[];
+  narration?: readonly (NarrationInterval & Readonly<{ sceneId?: string; path?: string }>)[];
 }>;
 
 type VideoCompositionError = Readonly<
@@ -50,6 +50,11 @@ export class PrepareVideoCompositionsUseCase {
   constructor(
     private readonly videoFiles: VideoFiles,
     private readonly checkScript: Pick<CheckScriptUseCase, "execute">,
+    private readonly readNarration: (
+      videoSlug: string,
+      sceneId: string,
+      narration: string,
+    ) => Readonly<{ path: string; durationSeconds: number }> | undefined,
   ) {}
 
   async execute({
@@ -114,11 +119,17 @@ export class PrepareVideoCompositionsUseCase {
 
       let durationInSeconds = 0;
       let durationInFrames = 0;
+      const narration: NonNullable<VideoComposition["narration"]>[number][] = [];
       const scenes = script.scenes.map((scene) => {
         const from = durationInFrames;
-        durationInSeconds += sceneDurationSeconds(scene);
+        const clip = scene.narration.trim() ? this.readNarration(slug, scene.id, scene.narration) : undefined;
+        durationInSeconds += sceneDurationSeconds(scene, clip?.durationSeconds);
         durationInFrames = Math.max(1, Math.ceil(Number((durationInSeconds * fps).toFixed(6))));
-        return { id: scene.id, from, durationInFrames: durationInFrames - from };
+        const length = durationInFrames - from;
+        if (clip && length > 0) {
+          narration.push({ sceneId: scene.id, path: clip.path, startFrame: from, durationInFrames: length });
+        }
+        return { id: scene.id, from, durationInFrames: length };
       });
       if (!Number.isSafeInteger(durationInFrames)) {
         errors.push({ code: "invalid-video-script", path: scriptPath });
@@ -197,6 +208,7 @@ export class PrepareVideoCompositionsUseCase {
         durationInFrames,
         scenes,
         ...(beds.length > 0 && { musicBeds: beds }),
+        ...(narration.length > 0 && { narration }),
       });
     }
     return { videos, errors };

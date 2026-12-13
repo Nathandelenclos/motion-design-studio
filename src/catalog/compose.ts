@@ -1,6 +1,14 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
+import {
+  GenerateNarrationUseCase,
+  type SpeechSynthesizer,
+  voiceCommand,
+} from "../narration/index.js";
+import { OpenAiSpeechSynthesizer } from "../narration/infrastructure/openai-speech-synthesizer.js";
+import { openAiRealtimeTransport } from "../providers/infrastructure/guarded-openai-realtime.js";
+import { NodeNarrationClips } from "../narration/infrastructure/node-narration-clips.js";
 import { CreateProjectUseCase, initCommand } from "../project/index.js";
 import { NodeDependencyInstaller } from "../project/infrastructure/node-dependency-installer.js";
 import { NodeProjectDirectory } from "../project/infrastructure/node-project-directory.js";
@@ -14,6 +22,7 @@ import {
   costsSettleCommand,
   createSpending,
   type PaidOutputLookup,
+  readUsage,
   spendingGrantCommand,
 } from "../spending/index.js";
 import { FileSpendingStore } from "../spending/infrastructure/file-spending-store.js";
@@ -37,8 +46,59 @@ const documents = new NodeDocumentWriter();
 const writeDocument = new WriteProjectDocumentUseCase(documents);
 const checkScript = new CheckScriptUseCase(new NodeScriptReader());
 
-export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"] = (input) =>
-  new PrepareVideoCompositionsUseCase(new NodeVideoFiles(), checkScript).execute(input);
+function narrationFiles(project: string, configuration = join(homedir(), ".motion-design-studio")) {
+  let store: FileSpendingStore | undefined;
+  const projectStore = () => (store ??= new FileSpendingStore(project, configuration));
+  const clips = new NodeNarrationClips(project, (operation) =>
+    projectStore().withProjectLock(operation),
+  );
+  return { clips, projectStore };
+}
+
+export function composeVoice(synthesizer?: SpeechSynthesizer) {
+  return voiceCommand(({ project, configuration }) => {
+    const { clips, projectStore } = narrationFiles(project, configuration);
+    const lookup: PaidOutputLookup = async ({
+      provider,
+      command,
+      port,
+      video,
+      generationKey,
+      callId,
+    }) => {
+      if (command !== "voice" || port !== "speech-synthesizer" || !video) return false;
+      const clip = clips.findCompleted(video, generationKey, callId);
+      return clip?.provider === provider
+        ? { actualCost: clip.usage.cost, usage: readUsage(clip.usage.units) }
+        : false;
+    };
+    return new GenerateNarrationUseCase(
+      checkScript,
+      clips,
+      synthesizer,
+      () => createSpending(projectStore(), projectStore(), lookup),
+    );
+  });
+}
+
+export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"] = (input) => {
+  const { clips } = narrationFiles(input.projectDirectory);
+  return new PrepareVideoCompositionsUseCase(
+    new NodeVideoFiles(),
+    checkScript,
+    (videoSlug, sceneId, narration) => {
+      try {
+        const { clip } = clips.read({
+          videoSlug,
+          sceneId,
+        });
+        return clip?.request.narration === narration ? clip : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+  ).execute(input);
+};
 
 export const commands = {
   render: renderCommand(new RenderVideoUseCase(prepareVideoCompositions, new RemotionVideoRenderer())),
@@ -46,6 +106,7 @@ export const commands = {
   "script-write": scriptWriteCommand(writeDocument),
   theme: themeCommand(documents),
   "theme-write": themeWriteCommand(writeDocument),
+  voice: composeVoice(new OpenAiSpeechSynthesizer(openAiRealtimeTransport)),
   init: initCommand(
     new CreateProjectUseCase(
       new NodeProjectDirectory(),
@@ -57,4 +118,9 @@ export const commands = {
   "spending-grant": spendingGrantCommand(openSpending),
 };
 
-export { type Confirm, dollars, readPaidCall, SpendingError } from "../spending/index.js";
+export {
+  type Confirm,
+  dollars,
+  readPaidCall,
+  SpendingError,
+} from "../spending/index.js";

@@ -1,0 +1,28 @@
+export const providerIds = [
+	"elevenlabs",
+	"openai",
+	"anthropic",
+	"google",
+] as const;
+export type ProviderId = (typeof providerIds)[number];
+
+declare const generationKeyBrand: unique symbol;
+
+export type GenerationKey = string & { readonly [generationKeyBrand]: true };
+
+export function readProviderId(value: unknown): ProviderId {
+	const match = providerIds.find((provider) => provider === value);
+	if (!match) throw new Error("Unknown provider.");
+	return match;
+}
+
+export function readGenerationKey(value: unknown): GenerationKey {
+	if (
+		typeof value !== "string" ||
+		value.length !== 64 ||
+		!/^[0-9a-f]{64}$/.test(value)
+	) {
+		throw new Error("Invalid generation key.");
+	}
+	return value as GenerationKey;
+}

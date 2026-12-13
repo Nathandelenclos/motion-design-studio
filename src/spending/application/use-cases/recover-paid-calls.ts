@@ -1,3 +1,4 @@
+import type { GenerationKey } from "../../../shared/index.js";
 import { markUncertain } from "../../domain/claim.js";
 import type { PaidCallClaims } from "../paid-call-claims.js";
 import type { PaidOutputLookup } from "../ports/spending-store.js";
@@ -27,16 +28,27 @@ export class RecoverPaidCallsUseCase {
 			}
 			return missing;
 		});
+		const overruns: GenerationKey[] = [];
 		for (const candidate of candidates) {
 			const complete = await this.#hasCompletedOutput(candidate);
 			await store.withProjectLock(() => {
 				const claim = this.#claims.find(candidate.callId);
 				if (!claim) return;
-				if (complete) this.#claims.recordOutcome(claim, "succeeded");
-				else if (claim.status !== "uncertain") {
+				if (complete === true) this.#claims.recordOutcome(claim, "succeeded");
+				else if (complete && Object.keys(complete.usage).length > 0) {
+					const exceeded = complete.actualCost > claim.estimate;
+					this.#claims.recordOutcome(
+						claim,
+						exceeded ? "refused-request" : "succeeded",
+						complete.usage,
+						complete.actualCost,
+					);
+					if (exceeded) overruns.push(claim.generationKey);
+				} else if (claim.status !== "uncertain") {
 					store.replaceClaim(claim, markUncertain(claim));
 				}
 			});
 		}
+		return overruns;
 	}
 }

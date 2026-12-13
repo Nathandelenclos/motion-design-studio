@@ -1,5 +1,10 @@
 import type { Cost } from "../../../shared/index.js";
-import type { Claim, LedgerEntry, Owner } from "../../domain/paid-call.js";
+import type {
+	Claim,
+	LedgerEntry,
+	Owner,
+	Usage,
+} from "../../domain/paid-call.js";
 
 import type { SpendingGrant } from "../../domain/spending-grant.js";
 
@@ -25,4 +30,6 @@ export interface SpendingProcess {
 	now(): string;
 }
 
-export type PaidOutputLookup = (claim: Claim) => Promise<boolean>;
+export type PaidOutputLookup = (
+	claim: Claim,
+) => Promise<boolean | Readonly<{ usage: Usage; actualCost: Cost }>>;

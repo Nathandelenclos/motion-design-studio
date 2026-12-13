@@ -1,0 +1,286 @@
+import { createHash, randomUUID } from "node:crypto";
+import {
+	closeSync,
+	constants,
+	fstatSync,
+	lstatSync,
+	mkdirSync,
+	openSync,
+	readSync,
+	readdirSync,
+	realpathSync,
+	renameSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { z } from "zod";
+import { NarrationError } from "../application/narration-error.js";
+import { cost, readGenerationKey, readProviderId } from "../../shared/index.js";
+import { readUsage } from "../../spending/index.js";
+import type {
+	NarrationClip,
+	NarrationClips,
+	NarrationScene,
+} from "../application/ports/narration-clips.js";
+import { narrationKey } from "../application/ports/speech-synthesizer.js";
+import { wavDurationSeconds } from "../domain/wav-duration.js";
+
+const maxAudioBytes = 64 * 1024 * 1024;
+const maxMetadataBytes = 2 * 1024 * 1024;
+const safeVideoSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const safeSceneId = /^[a-z0-9-]+$/;
+const hash = (bytes: Uint8Array) =>
+	createHash("sha256").update(bytes).digest("hex");
+
+const metadataSchema = z.strictObject({
+	version: z.literal(1),
+	provider: z.string(),
+	requestVersion: z.string().min(1),
+	generationKey: z.string(),
+	callId: z.uuid(),
+	request: z.strictObject({
+		narration: z.string(),
+		model: z.string().min(1),
+		voiceId: z.string().min(1),
+		language: z.string().min(1),
+		settings: z.record(
+			z.string(),
+			z.union([z.string(), z.number(), z.boolean()]),
+		),
+		format: z.literal("wav"),
+		take: z.int().positive(),
+	}),
+	usage: z.strictObject({
+		cost: z.int().nonnegative(),
+		units: z
+			.strictObject({
+				characters: z.int().nonnegative().optional(),
+				seconds: z.number().nonnegative().optional(),
+				inputTokens: z.int().nonnegative().optional(),
+				outputTokens: z.int().nonnegative().optional(),
+			})
+			.refine((units) =>
+				Object.values(units).some((amount) => amount !== undefined),
+			),
+	}),
+	wordTimings: z.tuple([]),
+	size: z.int().positive(),
+	sha256: z.string(),
+	durationSeconds: z.number().positive(),
+});
+
+type Artifact = { revision: string; bytes?: Buffer };
+const blocked = () =>
+	new NarrationError(
+		"forbidden",
+		"Narration artifacts must be ordinary files inside the project.",
+	);
+
+function readArtifact(path: string, limit: number): Artifact | undefined {
+	const stat = lstatSync(path, { throwIfNoEntry: false });
+	if (!stat) return undefined;
+	if (!stat.isFile()) throw blocked();
+	const fd = openSync(
+		path,
+		constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+	);
+	try {
+		const current = fstatSync(fd);
+		if (!current.isFile()) throw blocked();
+		if (current.size > limit) {
+			return {
+				revision: `oversize:${current.dev}:${current.ino}:${current.size}:${current.ctimeMs}:${current.mtimeMs}`,
+			};
+		}
+		const bytes = Buffer.alloc(current.size + 1);
+		let offset = 0;
+		while (offset < bytes.length) {
+			const read = readSync(fd, bytes, offset, bytes.length - offset, null);
+			if (read === 0) break;
+			offset += read;
+		}
+		if (offset !== current.size)
+			throw new NarrationError(
+				"conflict",
+				"A narration artifact changed while being read.",
+			);
+		const content = bytes.subarray(0, offset);
+		return { bytes: content, revision: hash(content) };
+	} finally {
+		closeSync(fd);
+	}
+}
+
+function atomicallyReplace(path: string, bytes: Uint8Array | string): void {
+	const stage = join(dirname(path), `.narration-${randomUUID()}.tmp`);
+	try {
+		writeFileSync(stage, bytes, { flag: "wx", flush: true });
+		renameSync(stage, path);
+	} finally {
+		if (lstatSync(stage, { throwIfNoEntry: false })) unlinkSync(stage);
+	}
+}
+
+function readClip(
+	scene: NarrationScene,
+	path: string,
+	audio: Artifact | undefined,
+	record: Artifact | undefined,
+): NarrationClip | undefined {
+	if (!audio?.bytes || !record?.bytes) return;
+	try {
+		const metadata = metadataSchema.parse(
+			JSON.parse(
+				new TextDecoder("utf-8", { fatal: true }).decode(record.bytes),
+			),
+		);
+		const { provider, requestVersion, request, size, sha256, callId, usage } =
+			metadata;
+		const providerId = readProviderId(provider);
+		const key = readGenerationKey(metadata.generationKey);
+		if (
+			key !== narrationKey({ provider: providerId, requestVersion }, request) ||
+			size !== audio.bytes.length ||
+			sha256 !== audio.revision
+		)
+			return;
+		const durationSeconds = wavDurationSeconds(audio.bytes);
+		if (durationSeconds !== metadata.durationSeconds) return;
+		return {
+			scene,
+			path,
+			durationSeconds,
+			generationKey: key,
+			provider: providerId,
+			request,
+			requestVersion,
+			callId,
+			usage: { cost: cost(usage.cost), units: readUsage(usage.units) },
+		};
+	} catch {
+		return undefined;
+	}
+}
+
+export class NodeNarrationClips implements NarrationClips {
+	constructor(
+		private readonly project: string,
+		private readonly withProjectLock: <T>(operation: () => T) => Promise<T>,
+	) {}
+
+	#directory(videoSlug: string): string {
+		if (!safeVideoSlug.test(videoSlug) || /\s/.test(videoSlug)) throw blocked();
+		let path = realpathSync(this.project);
+		for (const part of ["videos", videoSlug, "audio"]) {
+			path = join(path, part);
+			const entry = lstatSync(path, { throwIfNoEntry: false });
+			if (entry && !entry.isDirectory()) throw blocked();
+		}
+		return path;
+	}
+
+	read: NarrationClips["read"] = (scene) => this.#snapshot(scene);
+
+	#snapshot(scene: NarrationScene) {
+		if (!safeSceneId.test(scene.sceneId) || /\s/.test(scene.sceneId))
+			throw blocked();
+		const directory = this.#directory(scene.videoSlug);
+		const basename = `narration-${scene.sceneId}`;
+		const path = `videos/${scene.videoSlug}/audio/${basename}.wav`;
+		const metadataPath = `videos/${scene.videoSlug}/audio/${basename}.json`;
+		const audio = readArtifact(
+			join(directory, `${basename}.wav`),
+			maxAudioBytes,
+		);
+		const record = readArtifact(
+			join(directory, `${basename}.json`),
+			maxMetadataBytes,
+		);
+		return {
+			path,
+			metadataPath,
+			revision:
+				audio || record
+					? JSON.stringify([audio?.revision, record?.revision])
+					: null,
+			clip: readClip(scene, path, audio, record),
+			audio: audio?.bytes,
+		};
+	}
+
+	publish: NarrationClips["publish"] = async (clip, audio, revision) => {
+		const published = await this.withProjectLock(() => this.#replace(clip, audio, revision));
+		if (!published) {
+			throw new NarrationError("conflict", "A narration artifact changed before publication.");
+		}
+		return published;
+	};
+
+	#replace(
+		clip: Omit<NarrationClip, "path" | "durationSeconds">,
+		source: Uint8Array | NarrationClip,
+		revision: string | null,
+	): NarrationClip | undefined {
+		const { scene, ...receipt } = clip;
+		const current = this.read(scene);
+		let audio: Uint8Array;
+		if (source instanceof Uint8Array) {
+			audio = source;
+		} else {
+			const cached = this.#snapshot(source.scene);
+			if (
+				!cached.clip ||
+				cached.clip.callId !== source.callId ||
+				cached.clip.generationKey !== clip.generationKey ||
+				!cached.audio
+			)
+				return;
+			audio = cached.audio;
+		}
+		if (current.revision !== revision) return;
+		const durationSeconds = wavDurationSeconds(audio);
+		const metadata = JSON.stringify(
+			metadataSchema.parse({
+				...receipt,
+				version: 1,
+				durationSeconds,
+				wordTimings: [],
+				size: audio.byteLength,
+				sha256: hash(audio),
+			}),
+		);
+		if (
+			audio.byteLength > maxAudioBytes ||
+			Buffer.byteLength(metadata) > maxMetadataBytes
+		) {
+			throw new Error("Narration artifact exceeds its size limit.");
+		}
+		const directory = this.#directory(scene.videoSlug);
+		if (!lstatSync(directory, { throwIfNoEntry: false })) mkdirSync(directory);
+		const root = realpathSync(this.project);
+		atomicallyReplace(join(root, current.path), audio);
+		atomicallyReplace(join(root, current.metadataPath), `${metadata}\n`);
+		return { ...clip, path: current.path, durationSeconds };
+	}
+
+	findCompleted(
+		videoSlug: string,
+		key: string,
+		callId: string,
+	): NarrationClip | undefined {
+		const directory = this.#directory(videoSlug);
+		if (!lstatSync(directory, { throwIfNoEntry: false })) return;
+		for (const entry of readdirSync(directory, { withFileTypes: true })) {
+			const matches = /^narration-([a-z0-9-]+)\.json$/.exec(entry.name);
+			if (!entry.isFile() || !matches) continue;
+			const sceneId = matches[1];
+			try {
+				const { clip } = this.read({ videoSlug, sceneId });
+				if (clip?.generationKey === key && clip.callId === callId) return clip;
+			} catch {
+				// An unreadable artifact is not proof of completion.
+			}
+		}
+	}
+}

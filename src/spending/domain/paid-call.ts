@@ -1,6 +1,11 @@
 import { type Cost, cost } from "../../shared/domain/cost.js";
+import {
+	type GenerationKey,
+	type ProviderId,
+	readGenerationKey,
+	readProviderId,
+} from "../../shared/domain/provider.js";
 
-const providers = ["elevenlabs", "openai", "anthropic", "google"] as const;
 const ports = [
 	"speech-synthesizer",
 	"word-aligner",
@@ -23,6 +28,7 @@ const entryPoints = [
 ] as const;
 const outcomes = [
 	"succeeded",
+	"incomplete",
 	"uncertain",
 	"missing-key",
 	"key-rejected",
@@ -38,8 +44,8 @@ declare const ownerBrand: unique symbol;
 declare const usageBrand: unique symbol;
 
 type PaidCallFields = Readonly<{
-	generationKey: string;
-	provider: (typeof providers)[number];
+	generationKey: GenerationKey;
+	provider: ProviderId;
 	port: (typeof ports)[number];
 	command: (typeof commands)[number];
 	entryPoint: (typeof entryPoints)[number];
@@ -77,7 +83,7 @@ export type Claim = Readonly<
 	}
 >;
 export type LedgerEntry = Readonly<
-	RecordedCall & { outcome: Outcome; usage?: Usage }
+	RecordedCall & { outcome: Outcome; usage?: Usage; actualCost?: Cost }
 >;
 
 type SpendingErrorCode =
@@ -127,8 +133,7 @@ function matching(input: unknown, pattern: RegExp): string {
 
 export const callIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 export const callId = (input: unknown) => matching(input, callIdPattern);
-export const generationKey = (input: unknown) =>
-	matching(input, /^[0-9a-f]{64}$/);
+export const generationKey = readGenerationKey;
 
 export function readPaidCall(input: unknown): PaidCall {
 	const value = record(input);
@@ -142,7 +147,7 @@ export function readPaidCall(input: unknown): PaidCall {
 	}
 	return {
 		generationKey: generationKey(value.generationKey),
-		provider: member(value.provider, providers),
+		provider: readProviderId(value.provider),
 		port,
 		command: member(value.command, commands),
 		entryPoint: member(value.entryPoint, entryPoints),
@@ -218,12 +223,44 @@ export function readUsage(input: unknown): Usage {
 	return Object.freeze(usage) as Usage;
 }
 
+export function mayRefundBeforeGeneration(outcome: Outcome): boolean {
+	return (
+		outcome === "missing-key" ||
+		outcome === "key-rejected" ||
+		outcome === "rate-limited" ||
+		outcome === "unreachable" ||
+		outcome === "refused-request" ||
+		outcome === "quota-exhausted"
+	);
+}
+
 export function readLedgerEntry(input: unknown): LedgerEntry {
 	const value = record(input);
+	const call = readRecordedCall(value);
+	const outcome = member(value.outcome, outcomes);
+	const usage = value.usage === undefined ? undefined : readUsage(value.usage);
+	const actualCost =
+		value.actualCost === undefined ? undefined : cost(value.actualCost);
+	const zeroBeforeGeneration =
+		usage === undefined &&
+		actualCost === 0 &&
+		mayRefundBeforeGeneration(outcome);
+	if (
+		actualCost !== undefined &&
+		!zeroBeforeGeneration &&
+		(!usage ||
+			Object.keys(usage).length === 0 ||
+			(outcome !== "succeeded" &&
+				outcome !== "incomplete" &&
+				outcome !== "refused-request"))
+	) {
+		throw new Error("Invalid settled cost.");
+	}
 	return {
-		...readRecordedCall(value),
-		outcome: member(value.outcome, outcomes),
-		...(value.usage !== undefined && { usage: readUsage(value.usage) }),
+		...call,
+		outcome,
+		...(usage !== undefined && { usage }),
+		...(actualCost !== undefined && { actualCost }),
 	};
 }
 
@@ -233,8 +270,12 @@ export function claimKey(
 	return claim.deferred ? `${claim.generationKey}.align` : claim.generationKey;
 }
 
-export function total(calls: readonly { estimate: Cost }[]): Cost {
-	return cost(calls.reduce((sum, call) => sum + call.estimate, 0));
+export function total(
+	calls: readonly { estimate: Cost; actualCost?: Cost }[],
+): Cost {
+	return cost(
+		calls.reduce((sum, call) => sum + (call.actualCost ?? call.estimate), 0),
+	);
 }
 
 export function costSummary(
@@ -245,7 +286,10 @@ export function costSummary(
 		const categories = new Map<string | null, number>();
 		for (const call of ledger) {
 			const id = call[dimension] ?? null;
-			categories.set(id, (categories.get(id) ?? 0) + call.estimate);
+			categories.set(
+				id,
+				(categories.get(id) ?? 0) + (call.actualCost ?? call.estimate),
+			);
 		}
 		return [...categories].map(([id, amount]) => ({ id, total: cost(amount) }));
 	};

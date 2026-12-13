@@ -1,3 +1,4 @@
+import { type Cost, cost } from "../../shared/index.js";
 import {
 	rejectedBeforeGeneration,
 	requireOwnedClaim,
@@ -7,6 +8,7 @@ import {
 	type Claim,
 	callId,
 	type LedgerEntry,
+	mayRefundBeforeGeneration,
 	type Outcome,
 	readLedgerEntry,
 	SpendingError,
@@ -45,16 +47,26 @@ export class PaidCallClaims {
 		return open;
 	}
 
-	recordOutcome(claim: Claim, outcome: Outcome, usage?: Usage) {
+	recordOutcome(
+		claim: Claim,
+		outcome: Outcome,
+		usage?: Usage,
+		actualCost?: Cost,
+		beforeGeneration = false,
+	) {
 		let entry = this.store
 			.ledger()
 			.find(({ callId }) => callId === claim.callId);
 		if (!entry) {
 			entry = readLedgerEntry({
 				...claim,
-				estimate: rejectedBeforeGeneration(outcome) ? 0 : claim.estimate,
+				estimate:
+					!beforeGeneration && rejectedBeforeGeneration(outcome)
+						? 0
+						: claim.estimate,
 				outcome,
 				usage,
+				actualCost: beforeGeneration ? cost(0) : actualCost,
 				time: this.process.now(),
 			});
 			this.store.append(entry);
@@ -65,14 +77,16 @@ export class PaidCallClaims {
 	releaseRecordedClaim(claim: Claim, entry: LedgerEntry) {
 		this.#finishGrant(
 			claim,
-			entry.estimate === 0 && rejectedBeforeGeneration(entry.outcome),
+			(entry.actualCost ?? entry.estimate) === 0 &&
+				entry.usage === undefined &&
+				mayRefundBeforeGeneration(entry.outcome),
 		);
 		this.store.release(claim);
 		this.deferred.delete(claim.callId);
 	}
 
-	releaseUnsent(claim: Claim) {
-		this.#finishGrant(claim, claim.status !== "started");
+	releaseUnsent(claim: Claim, beforeGeneration = false) {
+		this.#finishGrant(claim, beforeGeneration || claim.status !== "started");
 		this.store.release(claim);
 		this.deferred.delete(claim.callId);
 	}
