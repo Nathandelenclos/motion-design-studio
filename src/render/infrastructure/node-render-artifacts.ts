@@ -34,7 +34,7 @@ function receiptInputs(fingerprint: string, extension: string) {
     : fingerprint;
 }
 
-async function localEntry(path: string) {
+export async function localEntry(path: string) {
   const entry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
     return null;
@@ -105,6 +105,40 @@ async function readReceipt(path: string) {
   }
 }
 
+export async function renderFileRevision(path: string) {
+  const before = await localEntry(path);
+  if (!before) return null;
+  if (!before.isFile()) throw new Error("Expected a regular render file.");
+  const { digest } = await fileDigest(path, maxFingerprintBytes);
+  const after = await localEntry(path);
+  if (!after || after.dev !== before.dev || after.ino !== before.ino || after.ctimeMs !== before.ctimeMs) {
+    throw new Error("The render file changed during verification.");
+  }
+  return digest;
+}
+
+async function matchesReceiptInputs(root: string, output: string, receipt: z.infer<typeof receiptSchema>, inputs: string | null) {
+  return inputs !== null && receipt.inputs === receiptInputs(inputs, extname(output)) &&
+    await fingerprintImports(root, receipt.imports.paths).catch(() => null) === receipt.imports.fingerprint;
+}
+
+export async function canRestoreRenderReceipt(root: string, output: string, path: string, inputs: string | null, media: string | null) {
+  const receipt = await readReceipt(path);
+  return !!receipt && receipt.media === media && await matchesReceiptInputs(root, output, receipt, inputs);
+}
+
+export async function renderReceiptContents(
+  root: string, output: string, fingerprint: string, sources: Parameters<RenderArtifacts["record"]>[3], mediaDigest?: string,
+) {
+  const paths = z.array(sourcePath).max(maxEntries).parse([...new Set(sources.paths)].sort());
+  const imports = await fingerprintImports(root, paths, sources.readStartedAt);
+  const media = mediaDigest ?? (await fileDigest(join(root, output), maxFingerprintBytes)).digest;
+  const contents = JSON.stringify({
+    version: 1, inputs: receiptInputs(fingerprint, extname(output)), media, imports: { paths, fingerprint: imports },
+  });
+  if (Buffer.byteLength(contents) < maxDocumentBytes) return `${contents}\n`;
+}
+
 export class NodeRenderArtifacts implements RenderArtifacts {
   async hasFile(projectDirectory: string, path: string) {
     const root = await realpath(projectDirectory);
@@ -167,9 +201,7 @@ export class NodeRenderArtifacts implements RenderArtifacts {
       if (!receipt) continue;
       verified = true;
       if (inputs === undefined) inputs = await this.fingerprint(root, videoSlug);
-      if (inputs === null || receipt.inputs !== receiptInputs(inputs, `.${extension}`)) continue;
-      const imports = await fingerprintImports(root, receipt.imports.paths).catch(() => null);
-      if (imports !== receipt.imports.fingerprint) continue;
+      if (!(await matchesReceiptInputs(root, name, receipt, inputs))) continue;
       const media = await fileDigest(join(out, name), maxFingerprintBytes).catch(() => null);
       if (media?.digest === receipt.media) return { verified: true, matches: true };
     }
@@ -185,16 +217,11 @@ export class NodeRenderArtifacts implements RenderArtifacts {
       if (error.code !== "EEXIST") throw error;
     });
     if (!(await localEntry(directory))?.isDirectory()) return;
-    const paths = z.array(sourcePath).max(maxEntries).parse([...new Set(sources.paths)].sort());
-    const imports = await fingerprintImports(root, paths, sources.readStartedAt);
-    const media = await fileDigest(join(root, output), maxFingerprintBytes);
-    const receipt = JSON.stringify({
-      version: 1, inputs: receiptInputs(fingerprint, extname(output)), media: media.digest, imports: { paths, fingerprint: imports },
-    });
-    if (Buffer.byteLength(receipt) >= maxDocumentBytes) return;
+    const receipt = await renderReceiptContents(root, output, fingerprint, sources);
+    if (!receipt) return;
     const stage = join(directory, `.${randomUUID()}.tmp`);
     try {
-      await writeFile(stage, `${receipt}\n`, { flag: "wx" });
+      await writeFile(stage, receipt, { flag: "wx" });
       await publishFile(stage, join(video, renderReceiptPath(basename(output))));
     } finally {
       await rm(stage, { force: true });
