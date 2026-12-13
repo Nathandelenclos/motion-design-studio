@@ -6,6 +6,8 @@ Date: 2026-12-12
 
 Accepted (Nathan Delenclos, autonomous V1 session delegated to the coordinator agent, 2026-12-12)
 
+Amended by [ADR-0014](0014-print-the-protected-studio-start-file-link.md) for terminal output.
+
 ## Context and problem
 
 The studio app ([ADR-0006](0006-host-the-studio-in-a-custom-spa-with-a-preview-compiled-by-rspack.md)) runs in the user's browser and needs project data, renders and agent sessions. The server that answers it runs on the user's machine with the user's rights: it writes project files, starts paid provider calls, renders, and starts the user's coding agent. Any web page open in the same browser, any device on the same network and the scene code of the preview can try to reach it.
