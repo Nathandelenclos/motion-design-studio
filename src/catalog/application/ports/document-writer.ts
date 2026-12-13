@@ -12,4 +12,5 @@ export interface DocumentWriter {
     observedRevision: string | null,
     contents: string,
   ): Promise<string>;
+  remove(projectRoot: string, target: DocumentTarget, observedRevision: string): Promise<void>;
 }

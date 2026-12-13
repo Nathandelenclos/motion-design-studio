@@ -10,6 +10,7 @@ import {
   rename,
   rm,
   rmdir,
+  unlink,
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
@@ -143,9 +144,23 @@ export class NodeDocumentWriter implements DocumentWriter {
 
   async replace(
     projectRoot: string,
-    { path, createParent }: DocumentTarget,
+    target: DocumentTarget,
     observedRevision: string | null,
     contents: string,
+  ) {
+    await this.commit(projectRoot, target, observedRevision, contents);
+    return revision(contents);
+  }
+
+  async remove(projectRoot: string, target: DocumentTarget, observedRevision: string) {
+    await this.commit(projectRoot, target, observedRevision, null);
+  }
+
+  private async commit(
+    projectRoot: string,
+    { path, createParent }: DocumentTarget,
+    observedRevision: string | null,
+    contents: string | null,
   ) {
     try {
       const target = await documentPath(
@@ -174,7 +189,7 @@ export class NodeDocumentWriter implements DocumentWriter {
 
       const pending = join(lock, "pending");
       try {
-        await writeFile(pending, contents, { flag: "wx" });
+        if (contents !== null) await writeFile(pending, contents, { flag: "wx" });
         const currentTarget = await documentPath(projectRoot, path);
         if (currentTarget !== target) {
           throw new CommandError("forbidden", "The project location changed during the write.");
@@ -184,7 +199,9 @@ export class NodeDocumentWriter implements DocumentWriter {
         if (currentRevision !== observedRevision) {
           throw revisionConflict(path, currentRevision);
         }
-        if (current) {
+        if (contents === null) {
+          await unlink(target);
+        } else if (current) {
           await chmod(pending, current.mode);
           await rename(pending, target);
         } else {
@@ -195,7 +212,6 @@ export class NodeDocumentWriter implements DocumentWriter {
             throw revisionConflict(path, await this.revision(projectRoot, path));
           }
         }
-        return revision(contents);
       } finally {
         await rm(pending, { force: true });
         await rmdir(lock);

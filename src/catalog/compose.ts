@@ -62,6 +62,7 @@ import { bakeCommand, BakePhysicsUseCase, PhysicsBakeError } from "../staging/in
 import { NodePhysicsBakes } from "../staging/infrastructure/node-physics-bakes.js";
 import { RapierPhysicsSimulator } from "../staging/infrastructure/rapier-physics-simulator.js";
 import { readTheme, themeCommand, themeWriteCommand } from "../theme/index.js";
+import { StudioUndo } from "./application/use-cases/studio-undo.js";
 import { WriteProjectDocumentUseCase } from "./application/use-cases/write-project-document.js";
 import { NodeDocumentWriter } from "./infrastructure/node-document-writer.js";
 import { createReadDispatcher } from "./read-dispatcher.js";
@@ -87,11 +88,6 @@ const review = reviewCommands(reviewComments);
 const checkScript = new CheckScriptUseCase(new NodeScriptReader());
 const videoSlugSchema = z.string().max(255).regex(compositionIdPattern);
 const scriptWrite = scriptWriteCommand(writeDocument);
-const studioScriptWrite = studioScriptWriteCommand(
-  scriptWriteCommand(writeDocument, videoSlugSchema),
-  new EditScriptSceneUseCase(documents, checkScript),
-  videoSlugSchema,
-);
 const videoFiles = new NodeVideoFiles();
 const renderArtifacts = new NodeRenderArtifacts();
 
@@ -238,14 +234,16 @@ function bindStudioCommand<T, Schema extends import("zod").ZodType>(command: {
   inputSchema: Schema;
   effects: readonly ("read" | "write-project-files")[];
   description: string;
-}, projectRoot: string) {
+}, projectRoot: string, undo?: StudioUndo) {
   const prepare = command.prepare?.bind(command);
   return {
     description: command.description,
     effects: command.effects,
     inputSchema: command.inputSchema,
-    run: (input: unknown, approval?: StudioApproval) =>
-      command.run(input, { ...approval, projectRoot }),
+    run: (input: unknown, approval?: StudioApproval) => {
+      const run = () => command.run(input, { ...approval, projectRoot });
+      return undo ? undo.serialize(run) : run();
+    },
     ...(prepare && { prepare: (input: unknown) => prepare(input, { projectRoot }) }),
   };
 }
@@ -263,7 +261,31 @@ export function composeStudio(
   const files = new NodeStudioProjectFiles(projectDirectory);
   const appearance = new FileAppearanceSettings(configuration);
   const { clips } = narrationFiles(projectDirectory, configuration);
+  const undo = new StudioUndo(documents, projectDirectory);
+  const studioReview = reviewCommands(new ReviewComments(documents, undo.writeDocument, randomUUID));
+  const studioScriptWrite = studioScriptWriteCommand(
+    scriptWriteCommand(undo.writeDocument, videoSlugSchema),
+    new EditScriptSceneUseCase(documents, checkScript),
+    videoSlugSchema,
+  );
+  const undoInput = z.strictObject({ id: z.int().positive() });
   const commands = {
+    "studio-undo-state": {
+      description: "Read the last Studio edit available to undo",
+      effects: ["read"] as const,
+      inputSchema: z.strictObject({}),
+      run: () => undo.latest(),
+    },
+    "studio-undo": {
+      description: "Undo the last Studio edit",
+      effects: ["write-project-files"] as const,
+      inputSchema: undoInput,
+      run(input: unknown, approval?: StudioApproval) {
+        const parsed = undoInput.safeParse(input);
+        if (!parsed.success) throw new CommandError("invalid-input", "Invalid Studio edit.");
+        return undo.undo(parsed.data.id, approval?.confirm);
+      },
+    },
     "studio-script": studioScriptCommand(
       projectDirectory,
       new ReadStudioScriptUseCase(documents, checkScript, (videoSlug, sceneId, narration) => {
@@ -275,10 +297,10 @@ export function composeStudio(
       }),
       videoSlugSchema,
     ),
-    "script-write": bindStudioCommand(studioScriptWrite, projectDirectory),
-    comments: bindStudioCommand(review.comments, projectDirectory),
-    "comments-add": bindStudioCommand(review["comments-add"], projectDirectory),
-    "comments-resolve": bindStudioCommand(review["comments-resolve"], projectDirectory),
+    "script-write": bindStudioCommand(studioScriptWrite, projectDirectory, undo),
+    comments: bindStudioCommand(studioReview.comments, projectDirectory),
+    "comments-add": bindStudioCommand(studioReview["comments-add"], projectDirectory, undo),
+    "comments-resolve": bindStudioCommand(studioReview["comments-resolve"], projectDirectory, undo),
     ...studioVideoCommands({
       prepare: () => prepareVideoCompositions({ projectDirectory }),
       readManifest: () => files.read("motion.json"),

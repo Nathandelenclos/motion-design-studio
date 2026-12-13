@@ -114,6 +114,7 @@ Put initial focus on **Cancel**. Enter activates only the focused button. Confir
 | J / K / L | Shuttle backward, pause, or shuttle forward in the same region. The implementing ticket must add a typed playback-rate message to the [ADR-0006 iframe protocol](../adr/0006-host-the-studio-in-a-custom-spa-with-a-preview-compiled-by-rspack.md) |
 | Left / Right | Step one frame in the same region |
 | Ctrl+K / Cmd+K | Open the command palette with its search focused |
+| Ctrl+Z / Cmd+Z | Undo the last Studio edit outside editable fields |
 | Escape | Close the active dialog or palette and restore focus to the trigger |
 
 Make the named preview transport region focusable for playback shortcuts. Let focused fields, range inputs and buttons retain native key behavior. Give every shortcut a control or command palette action as a pointer and keyboard alternative. List shortcuts together in a help sheet. Provide a visible path from the timeline and iframe to the surrounding controls. Keep the iframe titled and test Tab entry and exit. Set the document language, use landmarks and ordered headings, and associate field labels and error text with their inputs. Give informative images equivalent alt text and decorative images empty alt text. Use modal dialog semantics to make the background inert, and contain focus only while the dialog is open. Make status announcements polite except for errors that require immediate attention.

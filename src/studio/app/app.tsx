@@ -4,6 +4,7 @@ import { StudioErrorBoundary } from "./error-boundary.js";
 import { VideoWorkspace } from "./preview/index.js";
 import type { ChangeDraft, ScriptDrafts } from "./script/index.js";
 import { ProjectHome } from "./project-home/index.js";
+import { CommandPaletteButton, StudioUndoControls, UndoFeedback } from "./undo/index.js";
 
 function currentVideo() {
   const value = location.hash.match(/^#video\/(.+)$/)?.[1];
@@ -77,7 +78,13 @@ function Shortcuts() {
         Shortcuts
       </button>
       <dialog ref={dialog} aria-labelledby="shortcut-title">
-        <h2 id="shortcut-title">Preview shortcuts</h2>
+        <h2 id="shortcut-title">Studio shortcuts</h2>
+        <dl>
+          <dt><kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>K</kbd></dt>
+          <dd>Open the command palette</dd>
+          <dt><kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>Z</kbd></dt>
+          <dd>Undo the last Studio edit outside an editable field</dd>
+        </dl>
         <p>Focus the preview transport to use these shortcuts.</p>
         <dl>
           <dt>
@@ -126,6 +133,11 @@ export function Studio({ client }: { client: StudioClient }) {
   }, []);
   const [failure, setFailure] = useState("");
   const [connection, setConnection] = useState<ConnectionState>("connected");
+
+  const refreshDocument = useCallback((path: string) => {
+    if (path.endsWith("/comments.json")) setCommentsRevision((value) => value + 1);
+    else setRevision((value) => value + 1);
+  }, []);
 
   useEffect(() => {
     const change = (event: HashChangeEvent) => {
@@ -178,7 +190,7 @@ export function Studio({ client }: { client: StudioClient }) {
 
   const video = openVideos.find(({ id }) => id === selected);
   return (
-    <>
+    <StudioUndoControls client={client} onRestored={refreshDocument}>
       <a className="skip" href="#main">
         Skip to main content
       </a>
@@ -191,8 +203,10 @@ export function Studio({ client }: { client: StudioClient }) {
         <div className="bar-controls">
           <AppearanceMenu client={client} />
           <Shortcuts />
+          <CommandPaletteButton />
         </div>
       </header>
+      <UndoFeedback />
       <main id="main" tabIndex={-1} className={video ? "video-page" : "project-page"}>
         {connection === "reconnecting" && <p role="status">Reconnecting to project changes…</p>}
         {connection === "expired" && (
@@ -234,6 +248,6 @@ export function Studio({ client }: { client: StudioClient }) {
           !failure && <p role="status">Loading project…</p>
         )}
       </main>
-    </>
+    </StudioUndoControls>
   );
 }

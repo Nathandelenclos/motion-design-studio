@@ -210,6 +210,14 @@ a.primary:where(:hover) {
 .project-bar nav {
   font-weight: var(--weight-strong);
 }
+.studio-undo-feedback:not(:empty) {
+  margin: var(--space-2) var(--space-5);
+  overflow-wrap: anywhere;
+}
+#command-search {
+  display: block;
+  margin-block: var(--space-2);
+}
 .project-page,
 .video-page {
   padding: var(--space-5);

@@ -619,6 +619,74 @@ for (const appearance of ["Dark", "Light"]) {
   });
 }
 
+test("undoes a Studio comment from the command palette with accessible confirmation", async ({ page }) => {
+  const project = await fixture(page);
+  try {
+    await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    const comments = page.getByRole("region", { name: "Comments" });
+    await comments.getByRole("button", { name: "Add comment" }).click();
+    await comments.getByRole("textbox", { name: "Comment" }).fill("Review this frame");
+    await comments.getByRole("button", { name: "Save comment" }).click();
+    await expect(comments.getByRole("button", { name: "Undo last edit" })).toBeVisible();
+    const paletteButton = page.getByRole("button", { name: "Command palette" });
+    await paletteButton.focus();
+    await page.keyboard.press("ControlOrMeta+k");
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    const search = palette.getByRole("searchbox", { name: "Search commands" });
+    await expect(search).toBeFocused();
+    await search.fill("missing");
+    await expect(palette.getByRole("status")).toHaveText("No matching commands.");
+    await palette.getByRole("button", { name: "Clear search" }).click();
+    await expect(search).toBeFocused();
+    await search.fill("undo");
+    expect((await new AxeBuilder({ page }).withTags(wcag).exclude('iframe[title="Video preview"]').analyze()).violations).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(paletteButton).toBeFocused();
+    await paletteButton.click();
+    await expect(search).toHaveValue("");
+    await palette.getByRole("button", { name: "Undo last edit" }).click();
+    const undo = page.getByRole("dialog", { name: "Undo last edit" });
+    await expect(undo.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await expect(undo).toContainText("Remove videos/example/comments.json at revision");
+    expect((await new AxeBuilder({ page }).withTags(wcag).exclude('iframe[title="Video preview"]').analyze()).violations).toEqual([]);
+    await undo.getByRole("button", { name: "Confirm undo" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Undid the last edit" })).toContainText("comments.json");
+    await expect(comments.getByText("No comments yet")).toBeVisible();
+  } finally {
+    await project.close();
+  }
+});
+
+test("Studio undo shortcut preserves the script draft and refuses an external revision", async ({ page }) => {
+  const project = await fixture(page);
+  try {
+    await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    const scene = page.getByRole("region", { name: "Script", exact: true })
+      .getByRole("listitem").filter({ has: page.getByRole("heading", { name: "intro", exact: true }) });
+    const narration = scene.getByRole("textbox", { name: "Narration" });
+    await narration.fill("New narration");
+    await scene.getByRole("button", { name: "Save scene" }).click();
+    const replace = page.getByRole("dialog", { name: "Replace script" });
+    await replace.getByRole("button", { name: "Replace script" }).click();
+    await expect(scene.getByRole("button", { name: "Undo last edit" })).toBeVisible();
+    const undo = page.getByRole("dialog", { name: "Undo last edit" });
+    await narration.press("ControlOrMeta+z");
+    await expect(undo).toBeHidden();
+    await narration.fill("Unsaved draft");
+    await page.getByRole("button", { name: "Command palette" }).press("ControlOrMeta+z");
+    await expect(undo.getByRole("button", { name: "Cancel" })).toBeFocused();
+    const external = (await readFile(project.script, "utf8")).replace("New narration", "External narration");
+    await writeFile(project.script, external);
+    await undo.getByRole("button", { name: "Confirm undo" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "script.json changed" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Review latest version" })).toBeVisible();
+    await expect(narration).toHaveValue("Unsaved draft");
+    expect(await readFile(project.script, "utf8")).toBe(external);
+  } finally {
+    await project.close();
+  }
+});
+
 test("keeps a Studio script draft and preserves external edits to untouched fields", async ({ page }) => {
   const project = await fixture(page);
   try {
