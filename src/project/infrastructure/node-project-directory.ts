@@ -3,13 +3,15 @@ import {
   copyFile,
   lstat,
   mkdir,
+  readFile,
   readdir,
+  readlink,
   rename,
   rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import process from "node:process";
 import type {
   ProjectContents,
@@ -18,6 +20,8 @@ import type {
 } from "../application/ports/project-directory.js";
 
 export class NodeProjectDirectory implements ProjectDirectory {
+  constructor(private readonly bundledSkillsDirectory: string) {}
+
   async write(
     directory: string,
     contents: ProjectContents,
@@ -51,7 +55,8 @@ export class NodeProjectDirectory implements ProjectDirectory {
           "The project directory is not empty. Pass --force to replace generated files.",
         );
       }
-      for (const path of contents.directories) {
+      const directories = [...contents.directories];
+      for (const path of directories) {
         const existing = await entry(join(directory, path));
         if (existing && !existing.isDirectory()) {
           throw new Error(`Cannot create project directory: ${path}.`);
@@ -70,6 +75,37 @@ export class NodeProjectDirectory implements ProjectDirectory {
           replace: overwrite,
         })),
       ];
+      const claudeSkills = join(directory, ".claude", "skills");
+      const existingClaudeSkills = await entry(claudeSkills);
+      const skillRoots = [".agents/skills"];
+      if (existingClaudeSkills?.isDirectory()) skillRoots.push(".claude/skills");
+      const linksToSharedSkills = existingClaudeSkills?.isSymbolicLink()
+        && resolve(dirname(claudeSkills), await readlink(claudeSkills)) === resolve(directory, ".agents/skills");
+      const skippedClaudeSkills =
+        existingClaudeSkills && !existingClaudeSkills.isDirectory() && !linksToSharedSkills;
+      const preservedSkills: string[] = [];
+      const skills = (await readdir(this.bundledSkillsDirectory, { withFileTypes: true }))
+        .filter((entry) => entry.isDirectory())
+        .map(({ name }) => name)
+        .sort();
+      for (const name of skills) {
+        let content: string | undefined;
+        for (const root of skillRoots) {
+          const skillDirectory = posix.join(root, name);
+          const existing = await entry(join(directory, skillDirectory));
+          if (existing && !existing.isDirectory()) {
+            throw new Error(`Cannot create project directory: ${skillDirectory}.`);
+          }
+          const path = posix.join(skillDirectory, "SKILL.md");
+          if (await entry(join(directory, path))) {
+            preservedSkills.push(path);
+            continue;
+          }
+          content ??= await readFile(join(this.bundledSkillsDirectory, name, "SKILL.md"), "utf8");
+          directories.push(skillDirectory);
+          files.push({ path, content, replace: false });
+        }
+      }
 
       for (const [index, { path, content }] of files.entries()) {
         const existing = await entry(join(directory, path));
@@ -78,11 +114,10 @@ export class NodeProjectDirectory implements ProjectDirectory {
         }
         await writeFile(join(staging, String(index)), content);
       }
-      for (const path of contents.directories) {
+      for (const path of directories) {
         await mkdir(join(directory, path), { recursive: true });
       }
-      const claudeSkills = join(directory, ".claude", "skills");
-      if (!(await entry(claudeSkills))) {
+      if (!existingClaudeSkills) {
         const target =
           process.platform === "win32" ? resolve(directory, ".agents/skills") : "../.agents/skills";
         await symlink(target, claudeSkills, "junction");
@@ -93,7 +128,11 @@ export class NodeProjectDirectory implements ProjectDirectory {
         if (replace) await rename(staged, destination);
         else await copyFile(staged, destination, constants.COPYFILE_EXCL);
       }
-      return keepLibrary ? { preservedMusicLibrary: library.path } : {};
+      return {
+        ...(keepLibrary ? { preservedMusicLibrary: library.path } : {}),
+        ...(preservedSkills.length ? { preservedSkills } : {}),
+        ...(skippedClaudeSkills ? { skippedClaudeSkills } : {}),
+      };
     } finally {
       await rm(staging, { recursive: true, force: true });
     }

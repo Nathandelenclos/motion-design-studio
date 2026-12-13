@@ -78,6 +78,38 @@ describe("init command", () => {
     expect(await realpath(skills)).toBe(await realpath(join(project, ".agents", "skills")));
   });
 
+  it("installs the bundled skills at the discovery paths for both agents", async () => {
+    expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
+
+    const source = new URL("../../skills/", import.meta.url);
+    const names = (await readdir(source, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+    expect(names).toContain("create-theme");
+    for (const root of [".agents/skills", ".claude/skills"]) {
+      expect((await readdir(join(project, root))).sort()).toEqual(names);
+      for (const name of names) {
+        expect(await read(`${root}/${name}/SKILL.md`)).toBe(
+          await readFile(new URL(`${name}/SKILL.md`, source), "utf8"),
+        );
+      }
+    }
+  });
+
+  it("refuses a bundled skill directory symlink before changing the project", async () => {
+    const skills = join(project, ".agents", "skills");
+    await mkdir(skills, { recursive: true });
+    await writeFile(join(project, "motion.json"), "keep the manifest");
+    const outsideSkill = join(temporary, "outside-skill");
+    await mkdir(outsideSkill);
+    await symlink(outsideSkill, join(skills, "create-theme"), "junction");
+
+    expect(await runCli(["init", project, "--force", "--no-install"], output)).toBe(1);
+    expect(await read("motion.json")).toBe("keep the manifest");
+    expect(await readdir(outsideSkill)).toEqual([]);
+  });
+
   it("preserves the shared skills link when reinitializing with force", async () => {
     expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
     const skills = join(project, ".claude", "skills");
@@ -94,6 +126,41 @@ describe("init command", () => {
 
     expect(await runCli(["init", project, "--force", "--no-install"], output)).toBe(0);
     expect(await read(".claude/skills/custom.md")).toBe("keep me");
+  });
+
+  it("adds a missing bundled skill to an existing Claude Code skills directory", async () => {
+    await mkdir(join(project, ".claude", "skills", "create-theme"), { recursive: true });
+
+    expect(await runCli(["init", project, "--force", "--no-install"], output)).toBe(0);
+    expect(await read(".claude/skills/create-theme/SKILL.md")).toBe(
+      await read(".agents/skills/create-theme/SKILL.md"),
+    );
+  });
+
+  it.each([".agents", ".claude"])(
+    "keeps and reports a same-name custom skill in %s",
+    async (agent) => {
+      const path = `${agent}/skills/create-theme/SKILL.md`;
+      await mkdir(dirname(join(project, path)), { recursive: true });
+      await writeFile(join(project, path), "custom theme skill");
+
+      expect(await runCli(["init", project, "--force", "--no-install"], output)).toBe(0);
+      expect(await read(path)).toBe("custom theme skill");
+      expect(output.log).toHaveBeenCalledWith(expect.stringContaining(`Kept ${path}.`));
+    },
+  );
+
+  it("reports when a separate Claude Code skills link prevents installation there", async () => {
+    const outsideSkills = join(temporary, "outside-skills");
+    await mkdir(outsideSkills);
+    await mkdir(join(project, ".claude"), { recursive: true });
+    await symlink(outsideSkills, join(project, ".claude", "skills"), "junction");
+
+    expect(await runCli(["init", project, "--force", "--no-install"], output)).toBe(0);
+    expect(output.log).toHaveBeenCalledWith(
+      expect.stringContaining("Skipped .claude/skills."),
+    );
+    expect(await readdir(outsideSkills)).toEqual([]);
   });
 
   it("creates a music library and uses its licensed loop in the example", async () => {

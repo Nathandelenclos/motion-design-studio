@@ -10,7 +10,11 @@ export interface ProjectContents {
   }>;
 }
 
-export type ProjectWriteResult = Readonly<{ preservedMusicLibrary?: string }>;
+export type ProjectWriteResult = Readonly<{
+  preservedMusicLibrary?: string;
+  preservedSkills?: readonly string[];
+  skippedClaudeSkills?: boolean;
+}>;
 
 export interface ProjectDirectory {
   write(path: string, contents: ProjectContents, overwrite: boolean): Promise<ProjectWriteResult>;
