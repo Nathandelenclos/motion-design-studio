@@ -6,6 +6,8 @@ Date: 2026-12-12
 
 Accepted (Nathan Delenclos, autonomous V1 session delegated to the coordinator agent, 2026-12-12)
 
+Amended on 2026-12-13 in the autonomous V1 session to clarify the approval timing, extend the risk rules and add rollout probes.
+
 ## Context and problem
 
 Coding agents write most changes. In the [delivery workflow](../development/workflow.md), a human approves the plan of a ticket and the acceptance of an ADR, and everything after that should run without a human. Some changes can still do harm that CI checks do not see, for example a workflow edit that exposes a secret, or a lint configuration edit that turns a check off.
@@ -50,16 +52,17 @@ Pull requests merge through GitHub auto-merge. A required check named `risk-gate
 | Rule | Detection |
 | --- | --- |
 | Workflows | `.github/**` |
+| Agent and hook tooling | `.lefthook/**`, `.claude/**`, `.codex/**`, `.agents/**`, `.grace/**`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md`, `mise.toml` |
 | Runs code or shell | `src/agent-bridge/**`, `src/render/{infrastructure,interface}/**`; added lines with `child_process`, `execa` or `worker_threads` |
 | Provider keys | `src/{narration,music,sound-effects,assistant}/infrastructure/**`, `src/catalog/compose.ts`, `src/**` paths containing `key`, `secret` or `credential`; added lines with `@napi-rs/keyring` or matching `process.env.*(KEY\|TOKEN\|SECRET)` |
 | Project format | `src/project/{domain,infrastructure}/**`, until MDS-9 narrows the path |
 | Test and lint configuration | `biome.json*`, `tsconfig*.json`, `vitest.config.*`, `playwright.config.*`, `.dependency-cruiser.cjs`, `scripts/lint-architecture.js`, `lefthook.yml`, `commitlint.config.*`, `.gitleaks*`, `osv-scanner.toml`, `package.json` `scripts` |
-| Release and install | `cliff.toml`, `.npmrc`, `pnpm-workspace.yaml`, `.node-version`, `pnpm-lock.yaml`, `package.json` `publishConfig`, `files`, `bin`, `engines` and `packageManager` |
+| Release and install | `cliff.toml`, `.npmrc`, `pnpm-workspace.yaml`, `.node-version`, `pnpm-lock.yaml`, `tsdown.config.*`, `.pnpmfile.cjs`, `package.json` `publishConfig`, `files`, `bin`, `engines` and `packageManager` |
 | Breaking change | `!` before the colon in the title; a `BREAKING CHANGE:` or `BREAKING-CHANGE:` footer in the body; either one in any commit |
 
 Only dependency fields of `package.json` and lockfile entries belonging to a verified Dependabot npm minor or patch update are exempt. `risk-gate` verifies that provenance itself for the exact revision under evaluation, with the same rules as `dependabot-auto-merge` (every commit authored by Dependabot, verified, committed by `web-flow`), and gates the pull request when the proof is unavailable. Every other dependency or tooling change is gated. ADR-only changes follow the maintainer acceptance process of the ADR index.
 
-Input that `risk-gate` cannot read in full counts as a risk. This covers a truncated file list, a missing patch for a file in `src/` and more than 250 commits.
+An incomplete patch, a truncated file list or more than 250 commits counts as a risk and requires owner approval. For a pure rename, the names alone suffice.
 
 ### Trust boundary
 
@@ -67,7 +70,7 @@ Input that `risk-gate` cannot read in full counts as a risk. This covers a trunc
 
 ### Label lifecycle
 
-- The maintainer explicitly approves the pull request number, the reviewed head SHA, the base ref and SHA, and the reviewed risk metadata (title, body, rule matches). Only the protected `risk-gate` workflow may record that approval. `human-approved` displays the approval; it is not the record.
+- The maintainer explicitly approves the pull request number, the reviewed head SHA, the base ref and SHA, and the reviewed risk metadata (title, body, rule matches). The maintainer checks that the current head SHA matches the reviewed head immediately before applying `human-approved`. Only the protected `risk-gate` workflow may record that approval. The label displays the approval.
 - `risk-gate` evaluates the effective squash commit title and body, including overrides on the auto-merge request. An approval becomes invalid if either changes, and merging stays blocked if either cannot be verified.
 - A missing, revoked or mismatched record blocks the merge. A new commit, a rebase, a new base or a change to the risk metadata makes the record mismatch.
 - `risk-gate` discards stale events and publishes its result for the exact revision only. Removing the label is asynchronous cleanup, not the control.
@@ -89,14 +92,14 @@ Related decisions of the maintainer: deleting a test file triggers `risk-gate`, 
 - Until AI review is required (MDS-5), a routine pull request merges on CI checks alone.
 - Agents on the maintainer's machine use the maintainer's GitHub login. They can add `human-approved` or edit the ruleset, and `risk-gate` cannot tell them apart from the maintainer. Preventing this is deferred to MDS-51.
 - A repository writer can apply the display label. The dry run must verify that GitHub accepts only the protected workflow's result.
-- The maintainer approves a specific head SHA. A commit pushed between the review and the click does not match the record and blocks the merge until a new approval.
+- The record covers the head shown when the maintainer applies the label. A commit pushed after review but before labelling can become the head recorded for that event, so the maintainer must check the SHA and review any new commits before labelling.
 - A rebase invalidates the approval record for a risky pull request. The maintainer must approve the new revision.
 - Whether a pull request can satisfy the required check with its own job named `risk-gate` is not verified yet.
 
 ### Follow-up
 
 - The maintainer accepts this ADR before the `risk-gate` workflow merges.
-- The dry run of the workflow checks the job name question above, revocation, head, base and metadata changes, squash title and body overrides on the auto-merge request, and a routine pull request that becomes risky without a new commit.
+- The dry run checks the job name question above, revocation, head, base and metadata changes, squash title and body overrides, and a routine pull request that becomes risky without a new commit. It also exercises a push just before labelling and a modified title during a manual squash.
 - The required check is added to the ruleset only after the dry run above succeeds. An agent applies ruleset changes only after the maintainer approves the exact command.
 - Until `risk-gate` is required, agents do not enable auto-merge on MDS-4 pull requests.
 - MDS-9 narrows the project format path, MDS-51 addresses agents applying the label.
