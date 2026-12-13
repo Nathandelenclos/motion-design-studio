@@ -36,6 +36,9 @@ Board commands (`kaneo`) read `KANEO_PROFILE` and `KANEO_WORKSPACE` from `mise.t
 - Parallelism: up to 4 implementation agents at once, each in its own git worktree. Full renders and end-to-end suites run only in CI; locally, run targeted tests and short renders only.
 - Never commit, print or log secrets, including provider API keys in fixtures, renders or snapshots. Tests use fake providers, never real API calls.
 - Rebase on `main`; never merge `main` into a branch. Force-push only your own branch, with `--force-with-lease`.
+- At most 2 Grace review generations per PR; after the second, apply remaining blocking fixes directly, note them in the PR body, and merge.
+- Implementation, including review fixes, is delegated to Codex sub-agents (gpt-6.2-sol); the coordinating agent does not edit branches itself.
+- Security-critical reviews, final reviews and ADR drafting go to Codex `gpt-6.3-astra`; avoid Fable.
 
 ## Grace
 
