@@ -2,6 +2,7 @@ import type { StudioClient } from "../client.js";
 import { budgetDisplay, type Route, type ShellAction, videoHref } from "./model.js";
 
 export { readRoute, shellAction } from "./model.js";
+export { useStudioShell } from "./use-shell-data.js";
 
 type Budget = Awaited<ReturnType<StudioClient["readBudget"]>>;
 
@@ -17,11 +18,11 @@ export function StudioRail({ screen, lastVideo }: { screen: Route["screen"]; las
 }
 
 export function BudgetGauge({ budget }: { budget: Budget | null | undefined }) {
-  if (budget === null) return <span className="budget-gauge" role="status">Budget unavailable</span>;
   const display = budget && budgetDisplay(budget);
+  const text = budget === null ? "Budget unavailable" : display?.text ?? "Loading budget…";
   return (
     <span className="budget-gauge">
-      {display?.text ?? "Loading budget…"}
+      <span role="status">{text}</span>
       {display?.fill != null && <meter value={display.fill} aria-label="Budget used" />}
     </span>
   );

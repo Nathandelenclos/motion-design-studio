@@ -4,8 +4,15 @@ import { StudioErrorBoundary } from "./error-boundary.js";
 import { VideoWorkspace } from "./preview/index.js";
 import type { ChangeDraft, ScriptDrafts } from "./script/index.js";
 import { ProjectHome } from "./project-home/index.js";
-import { BudgetGauge, PrimaryAction, readRoute, shellAction, ShellEmptyState, StudioRail } from "./shell/index.js";
-import { useStudioShell } from "./shell/use-shell-data.js";
+import {
+  BudgetGauge,
+  PrimaryAction,
+  readRoute,
+  shellAction,
+  ShellEmptyState,
+  StudioRail,
+  useStudioShell,
+} from "./shell/index.js";
 import { CommandPaletteButton, StudioUndoControls, UndoFeedback } from "./undo/index.js";
 
 function AppearanceMenu({ client }: { client: StudioClient }) {

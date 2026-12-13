@@ -16,18 +16,16 @@ describe("Studio shell components", () => {
     expect(html).toContain('href="#video">Video</a>');
   });
 
-  it("announces only the unavailable budget as a live status", () => {
+  it("announces the budget text in a live status in every state", () => {
     const unavailable = renderToStaticMarkup(createElement(BudgetGauge, { budget: null }));
-    expect(unavailable).toContain('role="status">Budget unavailable');
+    expect(unavailable).toContain('role="status">Budget unavailable</span>');
 
     const loading = renderToStaticMarkup(createElement(BudgetGauge, { budget: undefined }));
-    expect(loading).toContain("Loading budget…");
-    expect(loading).not.toContain('role="status"');
+    expect(loading).toContain('role="status">Loading budget…</span>');
 
     const ready = renderToStaticMarkup(createElement(BudgetGauge, { budget: { spent: 240_000, budget: 1_000_000, currency: "USD" } }));
-    expect(ready).toContain("$0.24 / $1.00");
+    expect(ready).toContain('role="status">$0.24 / $1.00</span>');
     expect(ready).toContain('<meter value="0.24" aria-label="Budget used"');
-    expect(ready).not.toContain('role="status"');
   });
 
   it("renders a link for navigation and a button for focus", () => {

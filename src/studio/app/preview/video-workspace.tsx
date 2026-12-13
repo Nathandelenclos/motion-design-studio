@@ -477,7 +477,10 @@ export function VideoWorkspace({
           changeDraft={changeDraft}
         />
       </div>
-      <StudioErrorBoundary fallback={<p role="alert">Could not display the agent panel.</p>}>
+      <StudioErrorBoundary
+        fallback={<p role="alert">Could not display the agent panel.</p>}
+        onError={() => onAgentStatus({ videoId: video.id, label: "Agent unavailable" })}
+      >
         <AgentPanel client={client} videoSlug={video.id} onStatus={onAgentStatus} onFinished={onAgentFinished} />
       </StudioErrorBoundary>
     </>
