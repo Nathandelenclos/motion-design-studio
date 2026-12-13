@@ -1,4 +1,3 @@
-.workspace-inspector,
 .script-scenes,
 .script-form,
 .script-form label {
@@ -29,7 +28,7 @@
 
 .script-form textarea {
   width: 100%;
-  min-height: var(--target);
+  min-height: max(var(--target), 4lh);
   resize: vertical;
   padding: var(--space-2);
   background: var(--color-panel);
@@ -46,4 +45,15 @@
 .script-form button[aria-disabled="true"] {
   color: var(--color-muted);
   cursor: default;
+}
+
+@media (min-width: 72rem) {
+  .workspace-script {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+
+  .workspace > .inspector {
+    grid-column: 2;
+  }
 }

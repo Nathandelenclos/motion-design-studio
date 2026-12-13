@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CommandError, studioCommand } from "../../catalog/command.js";
 import type { DocumentWriter } from "../../catalog/application/ports/document-writer.js";
-import { revisionConflict, type WriteProjectDocumentUseCase } from "../../catalog/application/use-cases/write-project-document.js";
+import type { WriteProjectDocumentUseCase } from "../../catalog/application/use-cases/write-project-document.js";
 import {
   documentRevision,
   documentSnapshotSchema,
@@ -9,7 +9,7 @@ import {
   expectedRevision,
   readDocumentSnapshot,
 } from "../../catalog/document-write.js";
-import { editSceneText } from "../application/edit-scene-text.js";
+import type { EditScriptSceneUseCase, ReadStudioScriptUseCase } from "../application/use-cases/studio-script.js";
 import { ScriptError } from "../application/ports/script-reader.js";
 import { scriptSchema } from "../application/script-document.js";
 import { type CheckScriptUseCase, validateScriptDocument } from "../application/use-cases/check-script.js";
@@ -70,41 +70,12 @@ export function scriptCommand(checkScript: CheckScriptUseCase, reader: Pick<Docu
   };
 }
 
-async function scriptSnapshot(
-  reader: Pick<DocumentWriter, "read">,
-  checkScript: CheckScriptUseCase,
-  projectRoot: string,
-  videoSlug: string,
-) {
-  const file = await readDocumentSnapshot(reader, projectRoot, `videos/${videoSlug}/script.json`, true);
-  try {
-    const script = await checkScript.validateRead(file.contents.replace(/^\uFEFF/u, ""), {
-      projectRoot,
-      videoSlug,
-    });
-    return { file, script };
-  } catch (error) {
-    if (error instanceof ScriptError) throw new CommandError(error.code, error.message);
-    throw error;
-  }
-}
-
 export function scriptWriteCommand(
   writeDocument: WriteProjectDocumentUseCase,
-  reader: Pick<DocumentWriter, "read">,
-  checkScript: CheckScriptUseCase,
-  videoSlug: z.ZodString,
+  videoSlug = scriptInputSchema.shape.videoSlug,
 ) {
   const documentInput = z.strictObject({ videoSlug, data: scriptSchema, expectedRevision });
-  const sceneInput = z.strictObject({
-    videoSlug,
-    sceneId: scriptSchema.shape.scenes.element.shape.id,
-    narration: z.string(),
-    intent: z.string(),
-    expectedRevision: documentRevision,
-  });
-  const inputSchema = z.union([documentInput, sceneInput]);
-  const write = documentWriteCommand(
+  return documentWriteCommand(
     "script-write",
     "Write a video's validated script",
     documentInput,
@@ -118,52 +89,50 @@ export function scriptWriteCommand(
     },
     writeDocument,
   );
+}
 
-  type Scope = {
-    projectRoot: string;
-    approvedRevision?: string;
-    confirm?: (message: string) => Promise<boolean>;
-  };
+function scriptFailure(error: unknown): never {
+  if (error instanceof ScriptError) throw new CommandError(error.code, error.message);
+  throw error;
+}
+
+export function studioScriptWriteCommand(
+  write: ReturnType<typeof scriptWriteCommand>,
+  editScene: EditScriptSceneUseCase,
+  videoSlug: z.ZodString,
+) {
+  const inputSchema = z.strictObject({
+    videoSlug,
+    sceneId: scriptSchema.shape.scenes.element.shape.id,
+    narration: z.string(),
+    intent: z.string(),
+    expectedRevision: documentRevision,
+  });
+
+  type Scope = { projectRoot: string; confirm?: (message: string) => Promise<boolean> };
 
   async function prepareWrite(raw: unknown, scope: Scope) {
-    if (typeof raw !== "object" || raw === null || !Object.hasOwn(raw, "sceneId")) {
-      return { input: raw, scope };
-    }
-    const parsed = sceneInput.safeParse(raw);
+    const parsed = inputSchema.safeParse(raw);
     if (!parsed.success) throw new CommandError("invalid-input", "Invalid script scene edit.");
-    const { videoSlug, sceneId, expectedRevision, narration, intent } = parsed.data;
-    const { file, script } = await scriptSnapshot(reader, checkScript, scope.projectRoot, videoSlug);
-    if (file.revision !== expectedRevision) throw revisionConflict(file.path, file.revision);
-    try {
-      const { contents, data } = editSceneText(file.contents, script, sceneId, { narration, intent });
-      return {
-        input: { videoSlug, expectedRevision, data },
-        scope: { ...scope, formattedContents: contents },
-        expectedRevision,
-      };
-    } catch (error) {
-      if (error instanceof ScriptError) throw new CommandError(error.code, error.message);
-      throw error;
-    }
+    const { videoSlug, expectedRevision } = parsed.data;
+    const { contents, data } = await editScene.execute({ ...parsed.data, projectRoot: scope.projectRoot })
+      .catch(scriptFailure);
+    return {
+      input: { videoSlug, expectedRevision, data },
+      scope: { ...scope, formattedContents: contents },
+    };
   }
 
   return {
     ...write,
     inputSchema,
-    sceneInput,
     async prepare(raw: unknown, scope: Scope) {
       const prepared = await prepareWrite(raw, scope);
       return write.prepare(prepared.input, prepared.scope);
     },
     async run(raw: unknown, scope: Scope) {
       const prepared = await prepareWrite(raw, scope);
-      const expected = scope.approvedRevision ?? prepared.expectedRevision;
-      if (expected !== undefined) {
-        const target = await write.prepare(prepared.input, prepared.scope);
-        if (expected !== target.currentRevision) {
-          throw revisionConflict(target.path, target.currentRevision);
-        }
-      }
+      // The write use case prepares and compares the same expected revision under the lock.
       return write.run(prepared.input, prepared.scope);
     },
   };
@@ -171,28 +140,17 @@ export function scriptWriteCommand(
 
 export function studioScriptCommand(
   projectRoot: string,
-  reader: Pick<DocumentWriter, "read">,
-  checkScript: CheckScriptUseCase,
-  videoSlugSchema: z.ZodString,
-  savedNarration: (videoSlug: string, sceneId: string) => string | undefined,
+  readScript: ReadStudioScriptUseCase,
+  videoSlug: z.ZodString,
 ) {
   return studioCommand(
     "Read the script and report stale narration clips",
     ["read"],
-    z.strictObject({ videoSlug: videoSlugSchema }),
+    z.strictObject({ videoSlug }),
     z.strictObject({
       revision: documentRevision,
       scenes: z.array(scriptSchema.shape.scenes.element.extend({ stale: z.boolean() })),
     }),
-    async ({ videoSlug }) => {
-      const { file, script } = await scriptSnapshot(reader, checkScript, projectRoot, videoSlug);
-      return {
-        revision: file.revision,
-        scenes: script.scenes.map((scene) => {
-          const previous = savedNarration(videoSlug, scene.id);
-          return { ...scene, stale: previous !== undefined && previous !== scene.narration };
-        }),
-      };
-    },
+    ({ videoSlug }) => readScript.execute({ projectRoot, videoSlug }).catch(scriptFailure),
   );
 }

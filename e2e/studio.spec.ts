@@ -8,10 +8,16 @@ import { promisify } from "node:util";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium, expect, type Page, test } from "@playwright/test";
 import { ensureBrowser, renderFrames, selectComposition } from "@remotion/renderer";
-import { composeVideoRenderer, prepareVideoCompositions } from "../src/catalog/compose.js";
+import {
+  composeSpending,
+  composeVideoRenderer,
+  composeVoice,
+  prepareVideoCompositions,
+} from "../src/catalog/compose.js";
 import { narrationKey, type NarrationRequest } from "../src/narration/index.js";
 import { NodeNarrationClips } from "../src/narration/infrastructure/node-narration-clips.js";
 import { cost } from "../src/shared/index.js";
+import { FakeSpeechSynthesizer } from "../test/fixtures/fake-speech-synthesizer.js";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 const cli = fileURLToPath(new URL("../dist/main.mjs", import.meta.url));
@@ -56,7 +62,7 @@ async function fixture(page: Page, empty = false, prepare?: (project: string) =>
     session = await startStudio(project, join(root, "config")) as Session;
     await page.goto(pathToFileURL(session.startFile).href, { waitUntil: "commit" });
     await expect(page.getByRole("heading", { name: "Videos", exact: true })).toBeVisible();
-    return { close, scene, tokens, script: join(project, "videos/example/script.json"), directory: project };
+    return { close, scene, tokens, script: join(project, "videos/example/script.json"), directory: project, configuration: join(root, "config") };
   } catch (error) {
     await close();
     throw error;
@@ -634,8 +640,9 @@ test("keeps a Studio script draft and preserves external edits to untouched fiel
     await expect(intent).toHaveValue("External intent");
     const save = scene.getByRole("button", { name: "Save scene" });
     await expect(save).toBeDisabled();
+    await expect(scene.getByRole("alert")).toContainText("This scene changed on disk");
     await scene.getByText("Review the latest script").click();
-    await scene.getByRole("button", { name: "Keep draft against this revision" }).click();
+    await scene.getByRole("button", { name: "Keep draft against this version" }).click();
     await save.click();
     await page.getByRole("dialog", { name: "Replace script" })
       .getByRole("button", { name: "Replace script" }).click();
@@ -645,6 +652,102 @@ test("keeps a Studio script draft and preserves external edits to untouched fiel
     expect(await readFile(project.script, "utf8")).toBe(
       external.replace('"narration": ""', '"narration": "My draft"'),
     );
+  } finally {
+    await project.close();
+  }
+});
+
+test("keeps a second Studio scene draft saveable after saving the first", async ({ page }) => {
+  const project = await fixture(page);
+  try {
+    await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    const script = page.getByRole("region", { name: "Script", exact: true });
+    const first = script.getByRole("listitem").filter({
+      has: page.getByRole("heading", { name: "intro", exact: true }),
+    });
+    const second = script.getByRole("listitem").filter({
+      has: page.getByRole("heading", { name: "product-shot" }),
+    });
+    await first.getByRole("textbox", { name: "Narration for intro" }).fill("First draft");
+    const narration = second.getByRole("textbox", { name: "Narration for product-shot" });
+    await narration.fill("Second draft");
+
+    const save = async (scene: typeof first) => {
+      await scene.getByRole("button", { name: "Save scene" }).click();
+      await page.getByRole("dialog", { name: "Replace script" })
+        .getByRole("button", { name: "Replace script" }).click();
+      await expect(scene.getByRole("status")).toHaveText("Script saved.");
+    };
+    await save(first);
+    await expect(narration).toHaveValue("Second draft");
+    await expect(second.getByRole("alert")).toHaveCount(0);
+    await expect(second.getByRole("button", { name: "Save scene" })).toBeEnabled();
+    await save(second);
+    const saved = JSON.parse(await readFile(project.script, "utf8"));
+    expect(saved.scenes.map(({ narration }: { narration: string }) => narration)).toEqual([
+      "First draft", "Second draft",
+    ]);
+  } finally {
+    await project.close();
+  }
+});
+
+test("shows a stale narration clip after editing recorded narration in Studio", async ({ page }) => {
+  const project = await fixture(page);
+  try {
+    const script = JSON.parse(await readFile(project.script, "utf8"));
+    script.scenes[0].narration = "Original";
+    await writeFile(project.script, JSON.stringify(script));
+    const manifest = join(project.directory, "motion.json");
+    const motion = JSON.parse(await readFile(manifest, "utf8"));
+    await writeFile(manifest, JSON.stringify({ ...motion, budget: { usdMicros: 1000 } }));
+    const provider = new FakeSpeechSynthesizer();
+    await composeSpending(project.directory, project.configuration).grant.execute(1000);
+    await composeVoice(provider).run({ videoSlug: "example", maxCost: 100 }, {
+      project: project.directory, configuration: project.configuration,
+    });
+
+    await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    const scene = page.getByRole("region", { name: "Script", exact: true }).getByRole("listitem").filter({
+      has: page.getByRole("heading", { name: "intro", exact: true }),
+    });
+    const narration = scene.getByRole("textbox", { name: "Narration for intro" });
+    await expect(narration).toHaveValue("Original");
+    const badge = scene.getByText("Narration clip: Stale");
+    await expect(badge).toHaveCount(0);
+    await narration.fill("Revised");
+    await scene.getByRole("button", { name: "Save scene" }).click();
+    await page.getByRole("dialog", { name: "Replace script" })
+      .getByRole("button", { name: "Replace script" }).click();
+    await expect(badge).toBeVisible();
+  } finally {
+    await project.close();
+  }
+});
+
+test("retains Studio script drafts when the video becomes unavailable or the user navigates away", async ({ page }) => {
+  const project = await fixture(page);
+  try {
+    const video = page.getByRole("link", { name: "Open video Hello, motion" });
+    await video.click();
+    const script = page.getByRole("region", { name: "Script", exact: true });
+    const narration = script.getByRole("textbox", { name: "Narration for intro" });
+    await narration.fill("Unsaved text");
+    const videoPath = join(project.directory, "videos/example/video.json");
+    const original = await readFile(videoPath, "utf8");
+    await writeFile(videoPath, "{}");
+    await expect(page.getByText("videos/example/video.json")).toBeVisible();
+    await expect(narration).toHaveValue("Unsaved text");
+
+    await page.getByRole("link", { name: "Project Home" }).click();
+    await writeFile(videoPath, original);
+    await video.click();
+    await expect(narration).toHaveValue("Unsaved text");
+    const scene = script.getByRole("listitem").filter({
+      has: page.getByRole("heading", { name: "intro", exact: true }),
+    });
+    await scene.getByRole("button", { name: "Discard draft" }).click();
+    await expect(narration).toHaveValue("");
   } finally {
     await project.close();
   }

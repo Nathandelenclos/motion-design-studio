@@ -31,6 +31,6 @@ Before a narration clip exists, the scene lasts `targetDurationSeconds`. Once th
 
 ## Editing in Studio
 
-Open a video and use **Script** beside the preview. The panel marks the scene under the playhead. Edit a scene's narration or intent, choose **Save scene**, and confirm the file replacement. Studio preserves the existing JSON formatting and keeps the draft available for review if the file changed on disk.
+Open a video and use **Script** beside the preview. The panel marks the scene under the playhead. Edit a scene's narration or intent, choose **Save scene**, and confirm the file replacement. Studio preserves the existing JSON formatting. Drafts stay available when navigating within the current Studio session. If the saved scene changes while you edit it, review the new text or discard your draft. Drafts for other scenes can still be saved.
 
 An edited narration marks its previous voice-over **Stale** when the saved clip used different text. Saving the script leaves audio files untouched. Run the separate voice command when you want to generate a new clip.

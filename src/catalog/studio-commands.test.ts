@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { commands as catalog, composeStudio } from "./compose.js";
+import { composeStudio } from "./compose.js";
 
 const temporary: string[] = [];
 afterEach(async () => {
@@ -103,7 +103,6 @@ describe("Studio project commands", () => {
       currentRevision: snapshot.revision,
     });
     expect(await readFile(path, "utf8")).toBe(original);
-    expect(catalog["script-write"].inputSchema.safeParse(input).success).toBe(true);
     await commands["script-write"].run(input);
     expect(await readFile(path, "utf8")).toBe(
       original.replace(

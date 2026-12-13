@@ -16,7 +16,7 @@ import type { Preview, Project, StudioClient, Video } from "../client.js";
 import { CommentsPanel, useCommentHistory } from "../comments/index.js";
 import { StudioErrorBoundary } from "../error-boundary.js";
 import { VideoErrors } from "../project-home/index.js";
-import { ScriptPanel } from "../script/index.js";
+import { type ChangeDraft, ScriptPanel, type ScriptDrafts } from "../script/index.js";
 import { Timeline } from "../timeline/index.js";
 import { clampFrame, frameAtTime, shortcutAction } from "./transport.js";
 
@@ -91,11 +91,15 @@ function PreviewArea({
   client,
   revision,
   commentsRevision,
+  drafts,
+  changeDraft,
 }: {
   video: Video;
   client: StudioClient;
   revision: number;
   commentsRevision: number;
+  drafts: ScriptDrafts;
+  changeDraft: ChangeDraft;
 }) {
   const [{ loaded, loading, error }, setRequest] = useState<{
     loaded?: LoadedPreview;
@@ -395,38 +399,38 @@ function PreviewArea({
   return (
     <>
       {preview}
-      <div className="workspace-inspector">
-        <StudioErrorBoundary fallback={<p role="alert">Could not display the script panel.</p>}>
-          <ScriptPanel
-            client={client}
-            videoSlug={video.id}
-            revision={revision}
-            currentScene={currentScene}
-          />
-        </StudioErrorBoundary>
-        <aside className="panel inspector" aria-labelledby="details">
-          <h2 id="details">Details</h2>
-          <dl>
-            <dt>Resolution</dt>
-            <dd>
-              {video.format.width} × {video.format.height}
-            </dd>
-            <dt>Frame rate</dt>
-            <dd>{video.fps} fps</dd>
-            <dt>Duration</dt>
-            <dd>{(video.durationInFrames / video.fps).toFixed(2)} s</dd>
-          </dl>
-          <CommentsPanel
-            client={client}
-            videoSlug={video.id}
-            history={history}
-            frame={frame}
-            duration={duration}
-            seek={seek}
-            canSeek={ready}
-          />
-        </aside>
-      </div>
+      <StudioErrorBoundary fallback={<p role="alert">Could not display the script panel.</p>}>
+        <ScriptPanel
+          client={client}
+          videoSlug={video.id}
+          revision={revision}
+          currentScene={currentScene}
+          drafts={drafts}
+          changeDraft={changeDraft}
+        />
+      </StudioErrorBoundary>
+      <aside className="panel inspector" aria-labelledby="details">
+        <h2 id="details">Details</h2>
+        <dl>
+          <dt>Resolution</dt>
+          <dd>
+            {video.format.width} × {video.format.height}
+          </dd>
+          <dt>Frame rate</dt>
+          <dd>{video.fps} fps</dd>
+          <dt>Duration</dt>
+          <dd>{(video.durationInFrames / video.fps).toFixed(2)} s</dd>
+        </dl>
+        <CommentsPanel
+          client={client}
+          videoSlug={video.id}
+          history={history}
+          frame={frame}
+          duration={duration}
+          seek={seek}
+          canSeek={ready}
+        />
+      </aside>
     </>
   );
 }
@@ -436,12 +440,16 @@ export function VideoWorkspace({
   project,
   revision,
   commentsRevision,
+  drafts,
+  changeDraft,
   client,
 }: {
   video: Video;
   project: Project;
   revision: number;
   commentsRevision: number;
+  drafts: ScriptDrafts;
+  changeDraft: ChangeDraft;
   client: StudioClient;
 }) {
   return (
@@ -470,6 +478,8 @@ export function VideoWorkspace({
           client={client}
           revision={revision}
           commentsRevision={commentsRevision}
+          drafts={drafts}
+          changeDraft={changeDraft}
         />
       </div>
     </>

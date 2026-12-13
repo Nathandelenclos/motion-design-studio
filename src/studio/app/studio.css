@@ -393,7 +393,7 @@ dialog::backdrop {
 
 @media (min-width: 72rem) {
   .workspace {
-    grid-template-columns: var(--layout-nav) minmax(0, 1fr) var(--layout-inspector);
+    grid-template-columns: var(--layout-nav) minmax(0, 1.3fr) minmax(var(--layout-inspector), 1fr);
   }
 }
 

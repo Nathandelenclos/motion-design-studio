@@ -42,7 +42,7 @@ import { RspackPreviewBundler } from "../render/infrastructure/rspack-preview-bu
 import { NodeVideoFiles } from "../render/infrastructure/node-video-files.js";
 import { RemotionVideoRenderer } from "../render/infrastructure/remotion-video-renderer.js";
 import { ReviewComments, reviewCommands } from "../review/index.js";
-import { CheckScriptUseCase, scriptCommand, scriptWriteCommand, studioScriptCommand } from "../script/index.js";
+import { CheckScriptUseCase, EditScriptSceneUseCase, ReadStudioScriptUseCase, scriptCommand, scriptWriteCommand, studioScriptCommand, studioScriptWriteCommand } from "../script/index.js";
 import { NodeScriptReader } from "../script/infrastructure/node-script-reader.js";
 import {
   costsCommand,
@@ -80,7 +80,12 @@ const writeDocument = new WriteProjectDocumentUseCase(documents);
 const review = reviewCommands(new ReviewComments(documents, writeDocument, randomUUID));
 const checkScript = new CheckScriptUseCase(new NodeScriptReader());
 const videoSlugSchema = z.string().max(255).regex(compositionIdPattern);
-const scriptWrite = scriptWriteCommand(writeDocument, documents, checkScript, videoSlugSchema);
+const scriptWrite = scriptWriteCommand(writeDocument);
+const studioScriptWrite = studioScriptWriteCommand(
+  scriptWriteCommand(writeDocument, videoSlugSchema),
+  new EditScriptSceneUseCase(documents, checkScript),
+  videoSlugSchema,
+);
 
 function narrationFiles(project: string, configuration = join(homedir(), ".motion-design-studio")) {
   let store: FileSpendingStore | undefined;
@@ -237,18 +242,16 @@ export function composeStudio(
   const commands = {
     "studio-script": studioScriptCommand(
       projectDirectory,
-      documents,
-      checkScript,
-      videoSlugSchema,
-      (videoSlug, sceneId) => {
+      new ReadStudioScriptUseCase(documents, checkScript, (videoSlug, sceneId) => {
         try {
           return clips.read({ videoSlug, sceneId }).clip?.request.narration;
         } catch {
           return undefined;
         }
-      },
+      }),
+      videoSlugSchema,
     ),
-    "script-write": bindStudioCommand({ ...scriptWrite, inputSchema: scriptWrite.sceneInput }, projectDirectory),
+    "script-write": bindStudioCommand(studioScriptWrite, projectDirectory),
     comments: bindStudioCommand(review.comments, projectDirectory),
     "comments-add": bindStudioCommand(review["comments-add"], projectDirectory),
     "comments-resolve": bindStudioCommand(review["comments-resolve"], projectDirectory),

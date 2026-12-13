@@ -3,17 +3,28 @@ import type { EditScene, ScriptSnapshot, StudioClient } from "../client.js";
 
 export type Scene = ScriptSnapshot["scenes"][number];
 
-type Draft = {
+export type Draft = {
   scene: Scene;
-  expectedRevision: string;
   narration?: string;
   intent?: string;
 };
 
-export function useScript(client: StudioClient, videoSlug: string, revision: number) {
+export type ScriptDrafts = ReadonlyMap<string, Draft>;
+export type ChangeDraft = (
+  videoSlug: string,
+  sceneId: string,
+  draft: Draft | undefined,
+  previous?: Draft,
+) => void;
+
+export function useScript(
+  client: StudioClient,
+  videoSlug: string,
+  revision: number,
+  changeDraft: ChangeDraft,
+) {
   const [snapshot, setSnapshot] = useState<ScriptSnapshot>();
   const [error, setError] = useState("");
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [attempt, setAttempt] = useState(0);
   const reading = useRef<AbortController>(null);
   const refresh = () => setAttempt((value) => value + 1);
@@ -37,16 +48,13 @@ export function useScript(client: StudioClient, videoSlug: string, revision: num
     return () => controller.abort();
   }, [client, videoSlug, revision, attempt]);
 
-  const setDraft = (id: string, draft?: Draft) => {
-    setDrafts((previous) => {
-      const updated = { ...previous };
-      if (draft) updated[id] = draft;
-      else delete updated[id];
-      return updated;
-    });
-  };
-
-  const saved = (input: EditScene, nextRevision: string) => {
+  const write = async (input: EditScene, draft: Draft, approval?: string) => {
+    const { revision: nextRevision } = await client.command(
+      "script-write",
+      input,
+      undefined,
+      approval,
+    );
     reading.current?.abort();
     setSnapshot((previous) =>
       previous?.revision === input.expectedRevision
@@ -60,11 +68,9 @@ export function useScript(client: StudioClient, videoSlug: string, revision: num
           }
         : previous,
     );
-    setDraft(input.sceneId);
+    changeDraft(videoSlug, input.sceneId, undefined, draft);
     refresh();
   };
 
-  return { snapshot, drafts, error, refresh, setDraft, saved };
+  return { snapshot, error, refresh, write };
 }
-
-export type { Draft };

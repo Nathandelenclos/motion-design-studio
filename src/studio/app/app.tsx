@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Appearance, ConnectionState, Project, StudioClient, Video } from "./client.js";
 import { StudioErrorBoundary } from "./error-boundary.js";
 import { VideoWorkspace } from "./preview/index.js";
+import type { ChangeDraft, ScriptDrafts } from "./script/index.js";
 import { ProjectHome } from "./project-home/index.js";
 
 function currentVideo() {
@@ -100,6 +101,8 @@ function Shortcuts() {
   );
 }
 
+const noDrafts: ScriptDrafts = new Map();
+
 export function Studio({ client }: { client: StudioClient }) {
   const [selected, setSelected] = useState(currentVideo);
   const [revision, setRevision] = useState(0);
@@ -107,6 +110,20 @@ export function Studio({ client }: { client: StudioClient }) {
   const [{ project, openVideos }, setProject] = useState<{ project?: Project; openVideos: Video[] }>({
     openVideos: [],
   });
+  const [draftsByVideo, setDraftsByVideo] = useState<ReadonlyMap<string, ScriptDrafts>>(new Map());
+  const changeDraft = useCallback<ChangeDraft>((videoSlug, sceneId, draft, previous) => {
+    setDraftsByVideo((state) => {
+      const current = state.get(videoSlug);
+      if (previous && current?.get(sceneId) !== previous) return state;
+      const drafts = new Map(current);
+      if (draft) drafts.set(sceneId, draft);
+      else drafts.delete(sceneId);
+      const next = new Map(state);
+      if (drafts.size) next.set(videoSlug, drafts);
+      else next.delete(videoSlug);
+      return next;
+    });
+  }, []);
   const [failure, setFailure] = useState("");
   const [connection, setConnection] = useState<ConnectionState>("connected");
 
@@ -141,14 +158,11 @@ export function Studio({ client }: { client: StudioClient }) {
         if (controller.signal.aborted) return;
         setProject(({ openVideos }) => {
           const ids = new Set(project.videos.map(({ id }) => id));
-          const invalidScripts = new Set(project.errors
-            .filter(({ code }) => code === "invalid-video-script")
-            .map(({ path }) => path));
           return {
             project,
             openVideos: [
               ...project.videos,
-              ...openVideos.filter(({ id }) => !ids.has(id) && invalidScripts.has(`videos/${id}/script.json`)),
+              ...openVideos.filter(({ id }) => !ids.has(id)),
             ],
           };
         });
@@ -210,6 +224,8 @@ export function Studio({ client }: { client: StudioClient }) {
               revision={revision}
               commentsRevision={commentsRevision}
               client={client}
+              drafts={draftsByVideo.get(video.id) ?? noDrafts}
+              changeDraft={changeDraft}
             />
           </StudioErrorBoundary>
         ) : project ? (

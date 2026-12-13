@@ -1,17 +1,23 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, memo, useEffect, useRef, useState } from "react";
 import {
   StudioApprovalRequired,
   StudioCommandFailure,
   type EditScene,
   type StudioClient,
 } from "../client.js";
-import { type Draft, type Scene, useScript } from "./use-script.js";
+import {
+  type ChangeDraft,
+  type Draft,
+  type Scene,
+  type ScriptDrafts,
+  useScript,
+} from "./use-script.js";
 import "./script.css";
 
 type SaveState =
   | { kind: "idle" | "saving" | "saved" }
   | { kind: "error"; message: string }
-  | { kind: "confirm"; input: EditScene; confirmation: StudioApprovalRequired };
+  | { kind: "confirm"; input: EditScene; confirmation: StudioApprovalRequired; draft: Draft };
 
 function SceneEditor({
   scene,
@@ -19,10 +25,10 @@ function SceneEditor({
   missing,
   draft,
   setDraft,
-  saved,
+  write,
   version,
   videoSlug,
-  client,
+  discard,
   refresh,
 }: {
   scene: Scene;
@@ -30,10 +36,10 @@ function SceneEditor({
   missing: boolean;
   draft?: Draft;
   setDraft(draft?: Draft): void;
-  saved(input: EditScene, nextRevision: string): void;
-  version: string;
+  write(input: EditScene, draft: Draft, approval?: string): Promise<void>;
+  version?: string;
   videoSlug: string;
-  client: StudioClient;
+  discard(): void;
   refresh(): void;
 }) {
   const [status, setStatus] = useState<SaveState>({ kind: "idle" });
@@ -46,26 +52,32 @@ function SceneEditor({
   const narration = draft?.narration ?? latest.narration;
   const intent = draft?.intent ?? latest.intent;
   const changed = narration !== latest.narration || intent !== latest.intent;
-  const outdated = Boolean(changed && draft?.expectedRevision !== version);
+  const outdated = Boolean(
+    draft &&
+      changed &&
+      (draft.scene.narration !== scene.narration ||
+        draft.scene.intent !== scene.intent ||
+        draft.scene.targetDurationSeconds !== scene.targetDurationSeconds ||
+        draft.scene.visualNotes !== scene.visualNotes),
+  );
 
   const update = (field: "narration" | "intent", text: string) => {
     const next = {
-      ...(draft ?? { scene, expectedRevision: version }),
+      ...(draft ?? { scene }),
       [field]: text === latest[field] ? undefined : text,
     };
     setDraft(next.narration !== undefined || next.intent !== undefined ? next : undefined);
     setStatus({ kind: "idle" });
   };
 
-  const submit = async (input: EditScene, approval?: string) => {
+  const submit = async (input: EditScene, submitted: Draft, approval?: string) => {
     setStatus({ kind: "saving" });
     try {
-      const { revision } = await client.command("script-write", input, undefined, approval);
-      saved(input, revision);
+      await write(input, submitted, approval);
       setStatus({ kind: "saved" });
     } catch (failure) {
       if (failure instanceof StudioApprovalRequired && !approval) {
-        setStatus({ kind: "confirm", input, confirmation: failure });
+        setStatus({ kind: "confirm", input, confirmation: failure, draft: submitted });
       } else {
         const message =
           failure instanceof StudioCommandFailure
@@ -85,14 +97,17 @@ function SceneEditor({
 
   const review = (event: FormEvent) => {
     event.preventDefault();
-    if (draft && changed && !missing && !outdated && !saving) {
-      void submit({
-        videoSlug,
-        sceneId: scene.id,
-        expectedRevision: draft.expectedRevision,
-        narration,
-        intent,
-      });
+    if (draft && changed && !missing && !outdated && !saving && version) {
+      void submit(
+        {
+          videoSlug,
+          sceneId: scene.id,
+          expectedRevision: version,
+          narration,
+          intent,
+        },
+        draft,
+      );
     }
   };
 
@@ -101,10 +116,15 @@ function SceneEditor({
       <h3>{scene.id}</h3>
       {current && <span className="muted">Under playhead</span>}
       <div aria-live="polite">
-        {scene.stale && !missing && <p className="script-stale">Voice-over stale</p>}
+        {scene.stale && !missing && <p className="script-stale">Narration clip: Stale</p>}
       </div>
       {missing && (
         <p role="alert">This scene was removed. Copy your draft before leaving this video.</p>
+      )}
+      {outdated && !missing && (
+        <p role="alert">
+          This scene changed on disk. Review the saved text before saving your draft.
+        </p>
       )}
       <form className="script-form" onSubmit={review}>
         <label>
@@ -125,13 +145,16 @@ function SceneEditor({
             onChange={(event) => update("intent", event.target.value)}
           />
         </label>
-        <button ref={save} type="submit" aria-disabled={!changed || missing || outdated || saving}>
+        <button
+          ref={save}
+          type="submit"
+          aria-disabled={!changed || !version || missing || outdated || saving}
+        >
           {saving ? "Saving…" : "Save scene"}
         </button>
         {outdated && !missing && (
           <details>
             <summary>Review the latest script</summary>
-            <p>The script changed on disk. Your draft is still in the fields above.</p>
             <dl>
               <dt>Saved narration</dt>
               <dd>{latest.narration}</dd>
@@ -141,14 +164,27 @@ function SceneEditor({
             <button
               type="button"
               onClick={() => {
-                if (draft) setDraft({ ...draft, expectedRevision: version });
+                if (draft) setDraft({ ...draft, scene });
                 setStatus({ kind: "idle" });
                 save.current?.focus();
               }}
             >
-              Keep draft against this revision
+              Keep draft against this version
             </button>
           </details>
+        )}
+        {draft && (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => {
+              setStatus({ kind: "idle" });
+              if (!missing) save.current?.focus();
+              discard();
+            }}
+          >
+            Discard draft
+          </button>
         )}
         {status.kind === "error" && (
           <p className="field-error" role="alert">
@@ -177,7 +213,7 @@ function SceneEditor({
             onClick={() => {
               if (!pending) return;
               dialog.current?.close();
-              void submit(pending.input, pending.confirmation.approval);
+              void submit(pending.input, pending.draft, pending.confirmation.approval);
             }}
           >
             Replace script
@@ -188,27 +224,31 @@ function SceneEditor({
   );
 }
 
-export function ScriptPanel({
+export const ScriptPanel = memo(function ScriptPanel({
   client,
   videoSlug,
   revision,
   currentScene,
+  drafts,
+  changeDraft,
 }: {
   client: StudioClient;
   videoSlug: string;
   revision: number;
   currentScene?: string;
+  drafts: ScriptDrafts;
+  changeDraft: ChangeDraft;
 }) {
-  const { snapshot, drafts, error, refresh, setDraft, saved } = useScript(
-    client,
-    videoSlug,
-    revision,
-  );
+  const { snapshot, error, refresh, write } = useScript(client, videoSlug, revision, changeDraft);
+  const title = useRef<HTMLHeadingElement>(null);
   const liveIds = new Set(snapshot?.scenes.map(({ id }) => id));
-  const removed = Object.values(drafts).filter(({ scene }) => !liveIds.has(scene.id));
+  const removed = [...drafts.values()].filter(({ scene }) => !liveIds.has(scene.id));
+  const scenes = [...(snapshot?.scenes ?? []), ...removed.map(({ scene }) => scene)];
   return (
-    <section className="panel" aria-labelledby="script-title">
-      <h2 id="script-title">Script</h2>
+    <section className="panel workspace-script" aria-labelledby="script-title">
+      <h2 id="script-title" ref={title} tabIndex={-1}>
+        Script
+      </h2>
       {error && (
         <>
           <p role="alert">{error}</p>
@@ -217,20 +257,23 @@ export function ScriptPanel({
           </button>
         </>
       )}
-      {snapshot ? (
+      {scenes.length > 0 ? (
         <ol className="script-scenes">
-          {[...snapshot.scenes, ...removed.map(({ scene }) => scene)].map((scene) => (
+          {scenes.map((scene) => (
             <SceneEditor
               key={scene.id}
               scene={scene}
               current={scene.id === currentScene && liveIds.has(scene.id)}
-              missing={!liveIds.has(scene.id)}
-              draft={Object.hasOwn(drafts, scene.id) ? drafts[scene.id] : undefined}
-              setDraft={(draft) => setDraft(scene.id, draft)}
-              saved={saved}
-              version={snapshot.revision}
+              missing={Boolean(snapshot) && !liveIds.has(scene.id)}
+              draft={drafts.get(scene.id)}
+              setDraft={(draft) => changeDraft(videoSlug, scene.id, draft)}
+              discard={() => {
+                if (!liveIds.has(scene.id)) title.current?.focus();
+                changeDraft(videoSlug, scene.id, undefined);
+              }}
+              write={write}
+              version={snapshot?.revision}
               videoSlug={videoSlug}
-              client={client}
               refresh={refresh}
             />
           ))}
@@ -240,4 +283,6 @@ export function ScriptPanel({
       )}
     </section>
   );
-}
+});
+
+export type { ChangeDraft, ScriptDrafts } from "./use-script.js";
