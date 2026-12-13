@@ -1,15 +1,18 @@
 import { commands } from "./compose.js";
 
 export function commandReference(): string {
-  const sections = Object.values(commands).map(({ name, description, cli }) =>
-    [
-      `## \`${name}\``,
-      "",
-      description,
-      "",
-      `\`\`\`sh\nmotion-design-studio ${cli.usage}\n\`\`\``,
-    ].join("\n"),
-  );
+  const sections = Object.values(commands)
+    // MDS-38 keeps narration commands outside the published reference.
+    .filter(({ name }) => name !== "voice")
+    .map(({ name, description, cli }) =>
+      [
+        `## \`${name}\``,
+        "",
+        description,
+        "",
+        `\`\`\`sh\nmotion-design-studio ${cli.usage}\n\`\`\``,
+      ].join("\n"),
+    );
 
   return [
     "---",
