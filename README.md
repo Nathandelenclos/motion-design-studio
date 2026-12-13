@@ -76,3 +76,8 @@ Set `OPENAI_API_KEY` in the environment for OpenAI Realtime narration. The comma
 `gpt-realtime-2.1-mini` with the Marin voice and reads each scene in the language of its
 text. Narration is limited to 2,000 UTF-8 bytes per scene. See [ADR-0011](docs/adr/0011-synthesize-openai-narration-over-the-realtime-api-on-nodes-built-in-websocket.md)
 for the reservation, pricing and settlement rules.
+
+## Connect an MCP client
+
+Run `motion-design-studio mcp` from your project, or pass its directory with `--project`.
+See [MCP setup](docs/product/mcp.md) for client configuration and tool access.

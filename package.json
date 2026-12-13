@@ -28,6 +28,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@remotion/bundler": "4.0.549",
     "@remotion/renderer": "4.0.549"
   },

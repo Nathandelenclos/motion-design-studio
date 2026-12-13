@@ -7,14 +7,21 @@ import {
 import { ScriptError, type ScriptReader } from "../ports/script-reader.js";
 import { scriptSchema } from "../script-document.js";
 
+type ScriptScope = {
+  projectRoot: string;
+  videoSlug: string;
+  requireProjectSchema?: boolean;
+};
+
 export class CheckScriptUseCase {
   constructor(private readonly reader: ScriptReader) {}
 
-  async execute(input: {
-    projectRoot: string;
-    videoSlug: string;
-  }): Promise<Script & { readonly $schema: string }> {
+  async execute(input: ScriptScope): Promise<Script & { readonly $schema: string }> {
     const source = await this.reader.read(input.projectRoot, input.videoSlug);
+    return this.validateRead(source, input);
+  }
+
+  async validateRead(source: string, input: ScriptScope): Promise<Script & { readonly $schema: string }> {
     let document: unknown;
     try {
       document = JSON.parse(source);
@@ -22,7 +29,11 @@ export class CheckScriptUseCase {
       throw new ScriptError("check-failed", "The script is not valid JSON.");
     }
 
-    return validateScriptDocument(document);
+    const script = validateScriptDocument(document);
+    if (input.requireProjectSchema) {
+      await this.reader.checkProjectSchema(input.projectRoot, input.videoSlug, script.$schema);
+    }
+    return script;
   }
 }
 

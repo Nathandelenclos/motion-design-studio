@@ -1,17 +1,34 @@
 import { constants } from "node:fs";
-import { open, realpath } from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { lstat, open, realpath } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { ScriptError, type ScriptReader } from "../application/ports/script-reader.js";
 
 const maxScriptBytes = 1024 * 1024;
+
+function isWithin(root: string, path: string): boolean {
+  const target = relative(root, path);
+  return target !== ".." && !target.startsWith(`..${sep}`) && !isAbsolute(target);
+}
+
+async function realExistingAncestor(path: string): Promise<string> {
+  try {
+    await lstat(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return realExistingAncestor(dirname(path));
+    }
+    throw error;
+  }
+  return realpath(path);
+}
 
 export class NodeScriptReader implements ScriptReader {
   async read(projectRoot: string, videoSlug: string): Promise<string> {
     try {
       const root = await realpath(projectRoot);
       const path = await realpath(join(root, "videos", videoSlug, "script.json"));
-      const target = relative(root, path);
-      if (target === ".." || target.startsWith(`..${sep}`) || isAbsolute(target)) {
+      if (!isWithin(root, path)) {
         throw new ScriptError("forbidden", "The script is outside the project.");
       }
 
@@ -56,5 +73,22 @@ export class NodeScriptReader implements ScriptReader {
       }
       throw new ScriptError("internal", "Could not read the script.");
     }
+  }
+
+  async checkProjectSchema(projectRoot: string, videoSlug: string, reference: string): Promise<void> {
+    const forbidden = "The script schema must refer to a file inside the project.";
+    if (!reference || reference.length > 1024 || /^[\s/\\]|^[a-z][a-z0-9+.-]*:/i.test(reference)) {
+      throw new ScriptError("forbidden", forbidden);
+    }
+    try {
+      const root = await realpath(projectRoot);
+      const script = pathToFileURL(join(root, "videos", videoSlug, "script.json"));
+      const schema = new URL(reference, script);
+      const target = fileURLToPath(schema);
+      if (isWithin(root, target) && isWithin(root, await realExistingAncestor(target))) return;
+    } catch {
+      // Do not return path or URL details from filesystem errors.
+    }
+    throw new ScriptError("forbidden", forbidden);
   }
 }
