@@ -84,13 +84,131 @@ describe("the spending audit journal", () => {
 		expect(entries[0].time).toBe(new Date(entries[0].time).toISOString());
 	});
 
-	it("refuses spending when the journal directory points into the project", async () => {
+	it("reports a redirected journal without writing to it or blocking a reservation", async () => {
 		await mkdir(configuration);
 		await symlink(project, join(configuration, "spending-audit"));
 		const guard = spending();
+		const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+		try {
+			await expect(guard.reserve.execute([request()], confirmed)).resolves.toHaveLength(1);
+			expect((await guard.costs.execute()).openCalls).toHaveLength(1);
+			expect(await readdir(project)).toEqual([".mds", "motion.json"]);
+			expect(warn).toHaveBeenCalledWith(expect.stringContaining("Could not update spending audit journal"), expect.any(String));
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	it("does not journal a reservation if claim publication fails", async () => {
+		const store = new FileSpendingStore(project, configuration);
+		const guard = createSpending(store, store, async () => false);
+		vi.spyOn(store, "reserve").mockImplementationOnce(() => {
+			throw new Error("Claim publication failed.");
+		});
 		await expect(guard.reserve.execute([request()], confirmed)).rejects.toMatchObject({ code: "internal" });
+		expect(guard.auditLog.execute()).toEqual([]);
 		expect((await guard.costs.execute()).openCalls).toEqual([]);
-		expect(await readdir(project)).toEqual([".mds", "motion.json"]);
+	});
+
+	it("does not journal a reservation if the grant debit fails", async () => {
+		const store = new FileSpendingStore(project, configuration);
+		const guard = createSpending(store, store, async () => false);
+		await guard.grant.execute(900_000);
+		vi.spyOn(store, "saveGrant").mockImplementationOnce(() => {
+			throw new Error("Grant debit failed.");
+		});
+		await expect(guard.reserve.execute([request()], unattended)).rejects.toMatchObject({ code: "internal" });
+		expect(guard.auditLog.execute().map(({ event }) => event)).toEqual(["grant-created"]);
+		expect(store.grant()?.remaining).toBe(900_000);
+	});
+
+	it("does not journal a revocation if the grant stays active", async () => {
+		const store = new FileSpendingStore(project, configuration);
+		const guard = createSpending(store, store, async () => false);
+		await guard.grant.execute(900_000);
+		vi.spyOn(store, "revokeGrant").mockImplementationOnce(() => {
+			throw new Error("Grant revocation failed.");
+		});
+		await expect(guard.grant.execute(0)).rejects.toMatchObject({ code: "internal" });
+		expect(guard.auditLog.execute().map(({ event }) => event)).toEqual(["grant-created"]);
+		expect(store.grant()?.total).toBe(900_000);
+	});
+
+	it("does not journal a settlement if the ledger write fails", async () => {
+		const store = new FileSpendingStore(project, configuration);
+		const guard = createSpending(store, store, async () => false);
+		const [permit] = await guard.reserve.execute([request()], confirmed);
+		await permit.consume();
+		vi.spyOn(store, "append").mockImplementationOnce(() => {
+			throw new Error("Ledger publication failed.");
+		});
+		await expect(guard.settle.execute(permit.callId, "succeeded")).rejects.toMatchObject({ code: "internal" });
+		expect(guard.auditLog.execute().map(({ event }) => event)).toEqual(["reservation"]);
+		expect((await guard.costs.execute()).openCalls).toHaveLength(1);
+	});
+
+	it.each([0, 900_000])("journals release without refund after changing the grant to %i", async (amount) => {
+		const guard = spending();
+		await guard.grant.execute(900_000);
+		const [permit] = await guard.reserve.execute([request()], unattended);
+		await guard.grant.execute(amount);
+		await guard.release.execute(permit.callId);
+		expect(guard.auditLog.execute().filter(({ callId }) => callId === permit.callId)).toMatchObject([
+			{ event: "reservation" },
+			{ event: "release", outcome: "released" },
+		]);
+	});
+
+	it("deduplicates replayed entries under the project lock", async () => {
+		const store = new FileSpendingStore(project, configuration);
+		const decision = {
+			event: "grant-created", actor: "terminal", operation: "spending-grant",
+			outcome: "approved", grantId: randomUUID(), estimateUsdMicros: cost(300_000),
+		} as const;
+		await store.withProjectLock(() => store.recordAudit([decision, decision]));
+		await store.withProjectLock(() => store.recordAudit([decision]));
+		expect(store.auditLog()).toMatchObject([decision]);
+	});
+
+	it("reports a corrupt line without stopping settlement, release or revocation", async () => {
+		const guard = spending();
+		await guard.grant.execute(900_000);
+		const [settled, released] = await guard.reserve.execute([
+			readPaidCall({ ...request(), estimate: 200_000 }),
+			readPaidCall({ ...request("b"), estimate: 200_000 }),
+		], unattended);
+		await settled.consume();
+		const folder = join(configuration, "spending-audit");
+		const [name] = await readdir(folder);
+		await appendFile(join(folder, name), "invalid-json\n");
+		const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+		try {
+			await guard.settle.execute(settled.callId, "succeeded");
+			await guard.release.execute(released.callId);
+			await guard.grant.execute(0);
+			expect((await guard.costs.execute()).openCalls).toEqual([]);
+			expect(new FileSpendingStore(project, configuration).grant()).toBeUndefined();
+			expect(guard.auditLog.execute().map(({ event }) => event)).toContain("grant-revoked");
+			expect(warn).toHaveBeenCalledWith(expect.stringContaining("line 4"), expect.any(String));
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	it.each(["costs-settle", "recovery"])("rejects a claim fabricated in project files during %s", async (operation) => {
+		const callId = randomUUID();
+		const folder = join(project, ".mds", "paid-calls", callId);
+		await mkdir(folder, { recursive: true });
+		await writeFile(join(folder, `${key("a")}.align`), JSON.stringify({
+			...request(), callId, status: "uncertain", time: new Date().toISOString(),
+			port: "word-aligner", deferred: true,
+			owner: { host: hostname().replace(/[^\w.-]/g, "-"), pid: 2_147_483_647, runId: randomUUID() },
+		}));
+		const guard = spending();
+		const result = operation === "recovery" ? guard.recover.execute() : guard.settleUncertain.execute(callId);
+		await expect(result).rejects.toMatchObject({ code: "conflict" });
+		expect(guard.auditLog.execute()).toEqual([]);
+		expect(new FileSpendingStore(project, configuration).ledger()).toEqual([]);
 	});
 
 	it("records the estimated and settled USD micros separately from credits", async () => {
@@ -396,7 +514,7 @@ describe("different processes sharing a project", () => {
 		expect(store.grant()).toMatchObject({ remaining: 100_000 });
 		expect(Object.values(store.grant()?.pending ?? {})).toEqual([800_000]);
 		expect(guard.auditLog.execute().filter(({ event }) => event === "refund")).toMatchObject([
-			{ outcome: "refunded", actor: "recovery", video: "demo", estimateUsdMicros: 800_000 },
+			{ outcome: "refunded", actor: "recovery", estimateUsdMicros: 800_000 },
 		]);
 	});
 
@@ -414,7 +532,7 @@ describe("different processes sharing a project", () => {
 		expect(store.grant()).toMatchObject({ remaining: 900_000, pending: {} });
 		expect(store.ledger()).toEqual([entry]);
 		expect(guard.auditLog.execute().filter(({ callId }) => callId === entry.callId).map(({ event }) => event))
-			.toEqual(["reservation", "settlement", "refund"]);
+			.toEqual(["reservation", "refund"]);
 	});
 
 	it("can reserve just one of two batches whose combined estimates exceed the budget", async () => {

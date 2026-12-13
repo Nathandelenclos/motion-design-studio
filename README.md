@@ -88,8 +88,11 @@ The command writes `narration-<scene-id>.wav` and matching JSON records under
 The composition uses those project-relative paths as bundled Remotion assets.
 If billing is uncertain, use `costs` to find the call and `costs-settle <call-id>` to reconcile it.
 Use `spending-log [--json]` to read the project's audit journal. It lives under
-`~/.motion-design-studio/spending-audit/`. The journal records decisions before
-applying them. After an interruption, `costs` shows which calls remain open.
+`~/.motion-design-studio/spending-audit/`. The journal records applied outcomes under the spending lock. An interruption
+between the state change and journal write can leave a missing audit entry. The
+spending ledger and `costs` report the spending state. Corrupt journal lines are
+reported and skipped. Outstanding calls are verified against reservations in
+the same user configuration directory.
 The journal keeps USD micros and reported provider credits in separate fields.
 
 Set `OPENAI_API_KEY` in the environment for OpenAI Realtime narration. The command uses

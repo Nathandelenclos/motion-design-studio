@@ -96,25 +96,22 @@ describe("spending commands", () => {
 	});
 
 	it("records an unresolved call after terminal confirmation", async () => {
-		const callId = "aabbccdd-eeff-1234-3456-aabbccddeeff";
-		const generationKey = "a".repeat(64);
-		const folder = join(project, ".mds", "paid-calls", callId);
-		await mkdir(folder, { recursive: true });
-		await writeFile(
-			join(folder, generationKey),
-			JSON.stringify({
-				callId,
-				generationKey,
-				provider: "openai",
-				port: "speech-synthesizer",
-				command: "voice",
-				entryPoint: "cli",
-				status: "uncertain",
-				time: "2026-01-01T00:00:00.000Z",
-				estimate: 200_000,
-				owner: { host: "other-host", pid: 1, runId: callId },
-			}),
-		);
+		const guard = composeSpending(project, configuration);
+		const request = readPaidCall({
+			generationKey: "a".repeat(64),
+			provider: "openai",
+			port: "speech-synthesizer",
+			command: "voice",
+			entryPoint: "cli",
+			estimate: 200_000,
+		});
+		const [permit] = await guard.reserve.execute([request], {
+			kind: "confirmed",
+			maxCost: request.estimate,
+		});
+		const { callId } = permit;
+		await permit.consume();
+		await guard.settle.execute(callId, "uncertain");
 		const output = { log: vi.fn(), error: vi.fn() };
 		const confirm = vi.fn(async () => true);
 
@@ -139,6 +136,7 @@ describe("spending commands", () => {
 		).toBe(0);
 		expect(JSON.parse(output.log.mock.lastCall?.[0])).toMatchObject({
 			entries: [
+				{ callId, event: "reservation" },
 				{
 					callId,
 					event: "settlement",

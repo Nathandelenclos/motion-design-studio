@@ -45,7 +45,7 @@ export class PaidCallClaims {
 		const open: Claim[] = [];
 		for (const claim of this.store.claims()) {
 			const entry = recorded.get(claim.callId);
-			if (entry) this.releaseRecordedClaim(claim, entry);
+			if (entry) this.releaseRecordedClaim(claim, entry, "recovery");
 			else open.push(claim);
 		}
 		return open;
@@ -74,6 +74,7 @@ export class PaidCallClaims {
 				actualCost: beforeGeneration ? cost(0) : actualCost,
 				time: this.process.now(),
 			});
+			this.store.append(entry);
 			this.store.recordAudit([
 				{
 					...callAuditFields(claim),
@@ -85,19 +86,24 @@ export class PaidCallClaims {
 					settledCredits: entry.usage?.credits,
 				},
 			]);
-			this.store.append(entry);
 		}
-		this.releaseRecordedClaim(claim, entry);
+		this.releaseRecordedClaim(claim, entry, actor);
 	}
 
-	releaseRecordedClaim(claim: Claim, entry: LedgerEntry) {
-		this.#finishGrant(
+	releaseRecordedClaim(
+		claim: Claim,
+		entry: LedgerEntry,
+		actor: SpendingAuditDecision["actor"] = claim.entryPoint,
+	) {
+		const refunded = this.#finishGrant(
 			claim,
 			(entry.actualCost ?? entry.estimate) === 0 &&
 				entry.usage === undefined &&
 				mayRefundBeforeGeneration(entry.outcome),
 			entry.actualCost,
 		);
+		if (refunded !== undefined)
+			this.store.recordAudit([this.#refund(claim, refunded, actor)]);
 		this.store.release(claim);
 		this.deferred.delete(claim.callId);
 	}
@@ -107,55 +113,75 @@ export class PaidCallClaims {
 		beforeGeneration = false,
 		actor: SpendingAuditDecision["actor"] = claim.entryPoint,
 	) {
-		const refundable = beforeGeneration || claim.status !== "started";
-		this.store.recordAudit([
-			{
-				...callAuditFields(claim),
-				actor,
-				operation: actor === "terminal" ? "costs-settle" : claim.command,
-				event:
-					actor === "terminal"
-						? "settlement"
-						: actor === "recovery"
-							? "expiry"
-							: refundable
-								? "refund"
-								: "release",
-				outcome:
-					actor === "recovery"
-						? "expired"
-						: refundable && actor !== "terminal"
-							? "refunded"
-							: "released",
-				settledUsdMicros: refundable ? cost(0) : undefined,
-			},
-		]);
-		this.#finishGrant(claim, refundable, undefined, actor);
-		this.store.release(claim);
+		const refunded = this.#finishGrant(
+			claim,
+			beforeGeneration || claim.status !== "started",
+		);
+		const refund =
+			refunded === undefined ? undefined : this.#refund(claim, refunded, actor);
+		try {
+			this.store.release(claim);
+		} catch (error) {
+			if (refund) this.store.recordAudit([refund]);
+			throw error;
+		}
 		this.deferred.delete(claim.callId);
-	}
 
-	#finishGrant(
-		claim: Claim,
-		refund: boolean,
-		actualCost?: Cost,
-		actor: SpendingAuditDecision["actor"] = claim.entryPoint,
-	) {
-		if (!claim.grantId) return;
-		const grant = finishGrantReservation(this.store.grant(), claim, refund, actualCost);
-		if (!grant) return;
-		if (refund) {
+		if (actor === "terminal") {
+			this.store.recordAudit([
+				{
+					...callAuditFields(claim),
+					event: "settlement",
+					operation: "costs-settle",
+					actor,
+					outcome: refund ? "refunded" : "released",
+					settledUsdMicros: cost(0),
+				},
+			]);
+		} else if (actor === "recovery") {
 			this.store.recordAudit([
 				{
 					...callAuditFields(claim),
 					actor,
-					event: "refund",
-					outcome: "refunded",
-					settledUsdMicros: cost(0),
+					event: "expiry",
+					outcome: "expired",
+				},
+				...(refund ? [refund] : []),
+			]);
+		} else {
+			this.store.recordAudit([
+				refund ?? {
+					...callAuditFields(claim),
+					event: "release",
+					outcome: "released",
 				},
 			]);
 		}
+	}
+
+	#refund(
+		claim: Claim,
+		amount: Cost,
+		actor: SpendingAuditDecision["actor"],
+	): SpendingAuditDecision {
+		return {
+			...callAuditFields(claim),
+			actor,
+			operation: actor === "terminal" ? "costs-settle" : claim.command,
+			event: "refund",
+			outcome: "refunded",
+			estimateUsdMicros: amount,
+			settledUsdMicros: cost(0),
+		};
+	}
+
+	#finishGrant(claim: Claim, refund: boolean, actualCost?: Cost): Cost | undefined {
+		if (!claim.grantId) return;
+		const previous = this.store.grant();
+		const grant = finishGrantReservation(previous, claim, refund, actualCost);
+		if (!grant) return;
 		this.store.saveGrant(grant);
+		return refund ? previous?.pending[claim.callId] : undefined;
 	}
 
 	permit(claim: Claim, signal: AbortSignal) {

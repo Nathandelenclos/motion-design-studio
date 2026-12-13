@@ -106,6 +106,8 @@ export class FileSpendingStore implements SpendingStore, SpendingProcess {
 	readonly #grant: string;
 	readonly #projectId: string;
 	readonly #journal: string;
+	readonly #reservations: string;
+	readonly #warnedAuditLines = new Set<number>();
 
 	constructor(project: string, configuration: string) {
 		this.project = realpathSync(project);
@@ -137,6 +139,11 @@ export class FileSpendingStore implements SpendingStore, SpendingProcess {
 		this.#grant = join(
 			this.#configuration,
 			"spending-grants",
+			`${this.#projectId}.json`,
+		);
+		this.#reservations = join(
+			this.#configuration,
+			"spending-reservations",
 			`${this.#projectId}.json`,
 		);
 		this.#journal = join(
@@ -272,8 +279,51 @@ export class FileSpendingStore implements SpendingStore, SpendingProcess {
 		return claims;
 	}
 
+	// Project claim files are projections. The user configuration owns the reserved amounts and call state.
+	#readReservations() {
+		if (!entries(this.#configuration).includes("spending-reservations"))
+			return new Map<string, Claim>();
+		if (
+			!entries(dirname(this.#reservations)).includes(
+				basename(this.#reservations),
+			)
+		)
+			return new Map<string, Claim>();
+		const stored: unknown = JSON.parse(read(this.#reservations) ?? "");
+		if (!Array.isArray(stored))
+			throw new Error("Invalid spending reservations.");
+		const claims = stored.map(readClaim);
+		const reservations = new Map(claims.map((claim) => [claim.callId, claim]));
+		if (reservations.size !== claims.length)
+			throw new Error("Duplicate spending reservation.");
+		return reservations;
+	}
+
+	#saveReservations(reservations: ReadonlyMap<string, Claim>) {
+		ensureDirectory(this.#configuration);
+		ensureDirectory(dirname(this.#reservations));
+		replace(this.#reservations, JSON.stringify([...reservations.values()]));
+	}
+
 	claims() {
-		return this.#claimFiles().map(({ claim }) => claim);
+		const reservations = this.#readReservations();
+		const unknown = this.#claimFiles().filter(
+			({ claim }) => !reservations.has(claim.callId),
+		);
+		if (unknown.length === 0) return [...reservations.values()];
+
+		const settled = new Set(this.ledger().map(({ callId }) => callId));
+		const leftovers = unknown.map(({ claim }) => {
+			if (!settled.has(claim.callId)) {
+				throw new SpendingError(
+					"conflict",
+					`Unverified spending claim ${claim.callId}.`,
+				);
+			}
+			// A ledger entry accounts for a leftover project file without authorizing a second refund.
+			return { ...claim, grantId: undefined };
+		});
+		return [...reservations.values(), ...leftovers];
 	}
 
 	ledger(): LedgerEntry[] {
@@ -297,29 +347,43 @@ export class FileSpendingStore implements SpendingStore, SpendingProcess {
 		mkdirSync(stage, { mode: 0o700 });
 		for (const claim of claims)
 			writeNew(join(stage, claimKey(claim)), JSON.stringify(claim));
-		renameSync(stage, join(this.#claims, id));
+		const batch = join(this.#claims, id);
+		renameSync(stage, batch);
+		try {
+			const reservations = this.#readReservations();
+			for (const claim of claims) reservations.set(claim.callId, claim);
+			this.#saveReservations(reservations);
+		} catch (error) {
+			renameSync(batch, stage);
+			throw error;
+		}
 	}
 
 	#claimPath(claim: Claim) {
-		const file = this.#claimFiles().find(
-			(file) => file.claim.callId === claim.callId,
-		);
-		if (!file) throw new Error("Missing claim.");
-		return file.path;
+		return this.#claimFiles().find((file) => file.claim.callId === claim.callId)
+			?.path;
 	}
 
 	replaceClaim(previous: Claim, next: Claim) {
 		const path = this.#claimPath(previous);
+		if (!path) throw new Error("Missing claim.");
 		replace(path, JSON.stringify(next));
 		if (claimKey(previous) !== claimKey(next))
 			renameSync(path, join(dirname(path), claimKey(next)));
+		const reservations = this.#readReservations();
+		reservations.set(next.callId, next);
+		this.#saveReservations(reservations);
 	}
 
 	release(claim: Claim) {
 		const path = this.#claimPath(claim);
-		unlinkSync(path);
-		const folder = dirname(path);
-		if (entries(folder).length === 0) rmdirSync(folder);
+		if (path) {
+			unlinkSync(path);
+			const folder = dirname(path);
+			if (entries(folder).length === 0) rmdirSync(folder);
+		}
+		const reservations = this.#readReservations();
+		if (reservations.delete(claim.callId)) this.#saveReservations(reservations);
 	}
 
 	append(entry: LedgerEntry) {
@@ -340,41 +404,43 @@ export class FileSpendingStore implements SpendingStore, SpendingProcess {
 	}
 
 	#readAuditLines(lines: string) {
+		if (!lines) return [];
 		return lines
-			? lines
-					.slice(0, -1)
-					.split("\n")
-					.map((line) =>
-						readSpendingAuditEntry(JSON.parse(line), this.#projectId),
-					)
-			: [];
+			.slice(0, -1)
+			.split("\n")
+			.flatMap((raw, index) => {
+				try {
+					return [readSpendingAuditEntry(JSON.parse(raw), this.#projectId)];
+				} catch {
+					const line = index + 1;
+					if (!this.#warnedAuditLines.has(line)) {
+						this.#warnedAuditLines.add(line);
+						process.emitWarning(
+							`Invalid spending audit entry at ${basename(this.#journal)}, line ${line}.`,
+							"SpendingAuditWarning",
+						);
+					}
+					return [];
+				}
+			});
 	}
 
 	recordAudit(decisions: readonly SpendingAuditDecision[]) {
 		if (decisions.length === 0) return;
+		try {
+			this.#appendAudit(decisions);
+		} catch {
+			process.emitWarning(
+				`Could not update spending audit journal ${basename(this.#journal)}.`,
+				"SpendingAuditWarning",
+			);
+		}
+	}
+
+	#appendAudit(decisions: readonly SpendingAuditDecision[]) {
 		const lines = this.#auditLines();
-		const decisionKey = (decision: SpendingAuditDecision) => {
-			const {
-				event,
-				callId,
-				grantId,
-				actor,
-				outcome,
-				settledUsdMicros,
-				settledCredits,
-			} = decision;
-			// A later settlement can make a different decision if the first ledger write was interrupted.
-			return event === "settlement"
-				? JSON.stringify([
-						event,
-						callId,
-						actor,
-						outcome,
-						settledUsdMicros,
-						settledCredits,
-					])
-				: JSON.stringify([event, callId ?? grantId]);
-		};
+		const decisionKey = ({ event, callId, grantId }: SpendingAuditDecision) =>
+			JSON.stringify([event, callId ?? grantId]);
 		const recorded = new Set(this.#readAuditLines(lines).map(decisionKey));
 		const time = this.now();
 		const additions = decisions.flatMap((decision) => {

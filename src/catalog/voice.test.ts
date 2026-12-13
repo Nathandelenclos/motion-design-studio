@@ -10,7 +10,7 @@ import {
 	symlink,
 	writeFile,
 } from "node:fs/promises";
-import { hostname, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cost } from "../shared/index.js";
@@ -27,12 +27,14 @@ import {
 	composeStudio,
 	composeVoice,
 	prepareVideoCompositions,
+	readPaidCall,
 } from "./compose.js";
 
 let root: string;
 let project: string;
 let configuration: string;
 let audio: string;
+
 const input = { videoSlug: "intro" };
 
 async function script(...narrations: string[]) {
@@ -829,20 +831,20 @@ describe("voice command", () => {
 			if (scenario === "overrun") line.estimate = 7;
 			if (scenario === "incomplete")
 				await rm(join(audio, "narration-scene-0.json"));
-			const batch = join(project, ".mds/paid-calls", line.callId);
-			await mkdir(batch, { recursive: true });
-			await writeFile(
-				join(batch, line.generationKey),
-				JSON.stringify({
-					...line,
-					status: "started",
-					owner: {
-						host: hostname().replace(/[^\w.-]/g, "-"),
-						pid: 2_147_483_647,
-						runId: randomUUID(),
-					},
-				}),
+			const request = readPaidCall(line);
+			const [permit] = await composeSpending(project, configuration).reserve.execute(
+				[request],
+				{ kind: "confirmed", maxCost: request.estimate },
 			);
+			await permit.consume();
+			if (scenario !== "incomplete") {
+				const metadataPath = join(audio, "narration-scene-0.json");
+				const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
+				await writeFile(metadataPath, JSON.stringify({ ...metadata, callId: permit.callId }));
+			}
+			vi.spyOn(process, "kill").mockImplementationOnce(() => {
+				throw Object.assign(new Error("No such process."), { code: "ESRCH" });
+			});
 
 			if (scenario === "incomplete") {
 				await expect(voice.run(input, scope)).rejects.toMatchObject({

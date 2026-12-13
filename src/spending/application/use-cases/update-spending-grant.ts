@@ -19,6 +19,7 @@ export class UpdateSpendingGrantUseCase {
 		return this.#store.withProjectLock(() => {
 			const previous = this.#store.grant();
 			if (total === 0) {
+				this.#store.revokeGrant();
 				if (previous) {
 					this.#store.recordAudit([
 						{
@@ -31,7 +32,6 @@ export class UpdateSpendingGrantUseCase {
 						},
 					]);
 				}
-				this.#store.revokeGrant();
 				return;
 			}
 			this.#store.budget();
@@ -40,6 +40,7 @@ export class UpdateSpendingGrantUseCase {
 				this.#store.project,
 				total,
 			);
+			this.#store.saveGrant(grant);
 			this.#store.recordAudit([
 				{
 					event: previous
@@ -54,7 +55,6 @@ export class UpdateSpendingGrantUseCase {
 					outcome: "approved",
 				},
 			]);
-			this.#store.saveGrant(grant);
 		});
 	}
 }
