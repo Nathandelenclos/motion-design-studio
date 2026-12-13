@@ -126,19 +126,25 @@ const handlers = {
   render: {
     invalidInputExitCode: 2,
     invalidArgumentsMessage: "Invalid render command arguments. See render --help.",
-    async run({ input, extra, invocation, output }: HandlerInput) {
-      if (extra.length > 0) throw new CommandError("invalid-input", this.invalidArgumentsMessage);
-      const percentages = { bundle: -1, render: -1 };
+    async run({ input, extra, options, invocation, output, json }: HandlerInput) {
+      if (extra.length > 0 || new Set(options).size !== options.length) {
+        throw new CommandError("invalid-input", this.invalidArgumentsMessage);
+      }
+      const percentages = { bundle: -1, "browser-download": -1, render: -1 };
       const result = await commands.render.run(input, {
         projectDirectory: invocation.project ?? process.cwd(),
         reportProgress(phase, fraction) {
           const percentage = Math.min(100, Math.floor(fraction * 10) * 10);
           if (percentage <= percentages[phase]) return;
           percentages[phase] = percentage;
-          output.error(`${phase === "bundle" ? "Bundling" : "Rendering"} ${percentage}%`);
+          output.error(
+            phase === "browser-download"
+              ? "Downloading Chrome Headless Shell..."
+              : `${phase === "bundle" ? "Bundling" : "Rendering"} ${percentage}%`,
+          );
         },
       });
-      return `${result.path} (${result.durationSeconds} s)`;
+      return json ? JSON.stringify(result) : `${result.path} (${result.durationSeconds} s)`;
     },
   },
   script: {

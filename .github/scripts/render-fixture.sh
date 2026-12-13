@@ -26,7 +26,8 @@ JS
 render() {
   local extension=$1 codec=$2
   local artifact="videos/example/out/example.$extension"
-  "$cli" render example | grep -Fx "$artifact (2 s)"
+  "$cli" render example --json | jq -se --arg artifact "$artifact" '
+      length == 1 and .[0] == {path: $artifact, durationSeconds: 2}'
   local fields=stream=codec_name,width,height,nb_frames,duration
   "$ffprobe" -v error -select_streams v:0 -show_entries "$fields" -of json "$artifact" | jq -e --arg codec "$codec" '
       .streams[0] | .codec_name == $codec and .width == 320 and .height == 180

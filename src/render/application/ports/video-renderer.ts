@@ -1,7 +1,7 @@
 import type { VideoComposition } from "../use-cases/prepare-video-compositions.js";
 
 export type ReportRenderProgress = (
-	phase: "bundle" | "render",
+	phase: "bundle" | "browser-download" | "render",
 	fraction: number,
 ) => void;
 

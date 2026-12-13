@@ -24,9 +24,9 @@ export function renderCommand(renderVideo: RenderVideoUseCase) {
 		effects: ["runs-code", "write-project-files"] as const,
 		cli: {
 			positional: "videoSlug",
-			usage: "render <video>",
+			usage: "render <video> [--json]",
 			flags: {},
-			json: false,
+			json: true,
 		},
 		async run(
 			input: unknown,

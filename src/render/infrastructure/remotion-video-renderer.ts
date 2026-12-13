@@ -1,4 +1,6 @@
+import { constants } from "node:fs";
 import {
+	copyFile,
 	cp,
 	link,
 	lstat,
@@ -8,8 +10,9 @@ import {
 	rm,
 	writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { BundlerInternals } from "@remotion/bundler";
 import type { RenderMediaOptions } from "@remotion/renderer";
 import {
 	RenderError,
@@ -59,6 +62,7 @@ export class RemotionVideoRenderer implements VideoRenderer {
 					: undefined;
 
 			reportProgress?.("bundle", 0);
+			let compilationError: string | undefined;
 			const serveUrl = await bundle({
 				entryPoint,
 				outDir: join(work, "bundle"),
@@ -68,6 +72,28 @@ export class RemotionVideoRenderer implements VideoRenderer {
 				ignoreRegisterRootWarning: true,
 				onProgress: (progress) => reportProgress?.("bundle", progress / 100),
 				rspackOverride: (config) => {
+					config.plugins ??= [];
+					config.plugins.push({
+						apply(
+							compiler: ReturnType<
+								typeof BundlerInternals.createRspackCompiler
+							>,
+						) {
+							compiler.hooks.done.tap(
+								"MotionDesignStudioDiagnostics",
+								(stats) => {
+									const error = stats.toJson({ all: false, errors: true })
+										.errors?.[0];
+									if (error)
+										compilationError = describeCompilationError(
+											root,
+											compiler.context,
+											error,
+										);
+								},
+							);
+						},
+					});
 					config.resolve ??= {};
 					config.resolve.alias = {
 						...config.resolve.alias,
@@ -80,23 +106,30 @@ export class RemotionVideoRenderer implements VideoRenderer {
 			}).catch(() => {
 				throw new RenderError(
 					"check-failed",
-					"Could not bundle the video scenes.",
+					compilationError ?? "Could not bundle the video scenes.",
 				);
 			});
 
 			reportProgress?.("render", 0);
+			const browserOptions = {
+				logLevel: "error",
+				onBrowserDownload() {
+					reportProgress?.("browser-download", 0);
+					return { version: null, onProgress: () => {} };
+				},
+			} as const;
 			try {
 				const composition = await selectComposition({
 					serveUrl,
 					id: video.id,
-					logLevel: "error",
+					...browserOptions,
 				});
 				await renderMedia({
 					composition,
 					serveUrl,
 					codec: video.codec,
 					outputLocation,
-					logLevel: "error",
+					...browserOptions,
 					...gif?.options,
 					onProgress: ({ progress }) =>
 						reportProgress?.("render", Math.min(progress, 0.99)),
@@ -121,6 +154,32 @@ export class RemotionVideoRenderer implements VideoRenderer {
 			await rm(work, { recursive: true, force: true });
 		}
 	}
+}
+
+function describeCompilationError(
+	root: string,
+	context: string,
+	error: { moduleName?: string; loc?: string; message: string },
+) {
+	const file = relative(root, resolve(context, error.moduleName ?? ""));
+	const reason = error.message.includes("Syntax Error:")
+		? "Syntax error in the scene source."
+		: error.message.includes("Module not found:")
+			? "A module import could not be resolved."
+			: "The source could not be compiled.";
+	if (
+		isAbsolute(file) ||
+		file.startsWith(`..${sep}`) ||
+		!/^[\p{L}\p{N}._ /\\-]{1,255}$/u.test(file) ||
+		file === ".."
+	) {
+		return `Could not bundle the video scenes. ${reason}`;
+	}
+	const line =
+		error.loc?.match(/^\d{1,9}/)?.[0] ??
+		error.message.match(/(?:^|\n)[│ ]*(\d{1,9}) *│[^\n]*\n[│ ]*·/u)?.[1];
+	const location = file.split(sep).join("/");
+	return `Could not compile ${location}${line ? `:${line}` : ""}. ${reason}`;
 }
 
 function gifTiming(frames: number, fps: number) {
@@ -193,8 +252,18 @@ async function publishRender(
 ) {
 	for (let index = 1; ; index++) {
 		const file = `${slug}${index === 1 ? "" : `-${index}`}.${extension}`;
+		const destination = join(directory, file);
 		try {
-			await link(source, join(directory, file));
+			await link(source, destination).catch((error: NodeJS.ErrnoException) => {
+				if (
+					["EXDEV", "EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(
+						error.code ?? "",
+					)
+				) {
+					return copyFile(source, destination, constants.COPYFILE_EXCL);
+				}
+				throw error;
+			});
 			return file;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;

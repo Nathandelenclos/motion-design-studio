@@ -1,4 +1,5 @@
 import {
+	link,
 	mkdir,
 	mkdtemp,
 	readFile,
@@ -16,6 +17,10 @@ import { commands } from "../catalog/compose.js";
 import { runCli } from "./run.js";
 
 vi.mock("@remotion/bundler", () => ({ bundle: vi.fn() }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+	const fs = await importOriginal<typeof import("node:fs/promises")>();
+	return { ...fs, link: vi.fn(fs.link) };
+});
 vi.mock("@remotion/renderer", () => ({
 	renderMedia: vi.fn(),
 	selectComposition: vi.fn(),
@@ -51,7 +56,7 @@ beforeEach(async () => {
 	});
 	vi.mocked(renderMedia).mockImplementation(
 		async ({ onProgress, outputLocation }) => {
-    onProgress?.({
+			onProgress?.({
 				progress: 0.5,
 				renderedFrames: 45,
 				encodedFrames: 0,
@@ -237,6 +242,110 @@ describe("render command", () => {
 
 		expect(await runCli(["render", "example"], output, project)).toBe(0);
 	});
+
+	it("announces the first browser download on stderr and emits a single JSON result", async () => {
+		const composition = await selectComposition({
+			serveUrl: "bundle",
+			id: "example",
+		});
+		vi.mocked(selectComposition).mockImplementationOnce(
+			async ({ onBrowserDownload }) => {
+				const download = onBrowserDownload?.({ chromeMode: "headless-shell" });
+				expect(download?.version).toBeNull();
+				expect(output.error).toHaveBeenLastCalledWith(
+					"Downloading Chrome Headless Shell...",
+				);
+				expect(output.log).not.toHaveBeenCalled();
+				return composition;
+			},
+		);
+
+		expect(await runCli(["render", "example", "--json"], output, project)).toBe(
+			0,
+		);
+		expect(output.log.mock.calls).toEqual([
+			[
+				JSON.stringify({
+					path: "videos/example/out/example.mp4",
+					durationSeconds: 3,
+				}),
+			],
+		]);
+	});
+
+	it("rejects duplicate JSON flags and writes a JSON error", async () => {
+		expect(
+			await runCli(["render", "example", "--json", "--json"], output, project),
+		).toBe(2);
+		expect(JSON.parse(output.error.mock.lastCall?.[0])).toMatchObject({
+			code: "invalid-input",
+		});
+		expect(output.log).not.toHaveBeenCalled();
+		expect(bundle).not.toHaveBeenCalled();
+	});
+
+	it.each(["EXDEV", "EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"])(
+		"copies a completed export without overwriting an earlier file when linking fails with %s",
+		async (code) => {
+			const previous = join(directory, "out", "example.mp4");
+			await writeFile(previous, "previous export");
+			vi.mocked(link).mockRejectedValue(
+				Object.assign(new Error("Cannot link"), { code }),
+			);
+
+			expect(await runCli(["render", "example"], output, project)).toBe(0);
+			expect(await readFile(previous, "utf8")).toBe("previous export");
+			expect(
+				await readFile(join(directory, "out", "example-2.mp4"), "utf8"),
+			).toBe("rendered video");
+			expect((await readdir(join(directory, "out"))).sort()).toEqual([
+				"example-2.mp4",
+				"example.mp4",
+			]);
+		},
+	);
+
+	it.each([
+		{
+			source:
+				"export default function Intro() { return <div>{</div>; } // private-value",
+			reason: "Syntax error in the scene source.",
+		},
+		{
+			source: 'import missing from "./private-value"; export default missing;',
+			reason: "A module import could not be resolved.",
+		},
+	])(
+		"reports $reason without printing source or build internals",
+		async ({ source, reason }) => {
+			const { bundle: realBundle } =
+				await vi.importActual<typeof import("@remotion/bundler")>(
+					"@remotion/bundler",
+				);
+			const scenePath = join(directory, "scenes", "intro.tsx");
+			await writeFile(scenePath, source);
+			vi.mocked(bundle).mockImplementationOnce(async (...[options]) => {
+				if (typeof options === "string")
+					throw new Error("Missing bundle options");
+				return realBundle({
+					...options,
+					entryPoint: scenePath,
+					enableCaching: false,
+				});
+			});
+
+			expect(
+				await runCli(["render", "example", "--json"], output, project),
+			).toBe(1);
+			expect(output.error).toHaveBeenLastCalledWith(
+				JSON.stringify({
+					code: "check-failed",
+					message: `Could not compile videos/example/scenes/intro.tsx:1. ${reason}`,
+				}),
+			);
+			expect(output.log).not.toHaveBeenCalled();
+		},
+	);
 
 	it("cleans up an interrupted export and keeps raw errors out of CLI output", async () => {
 		vi.mocked(renderMedia).mockImplementationOnce(
