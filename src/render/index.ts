@@ -6,7 +6,8 @@ export {
 } from "./application/use-cases/prepare-video-compositions.js";
 export { RenderVideoUseCase } from "./application/use-cases/render-video.js";
 export { ReadVideoStatusUseCase } from "./application/use-cases/read-video-status.js";
+export { ReadVideoStatusSummaryUseCase } from "./application/use-cases/read-video-status-summary.js";
 export { checkCommand, renderCommand, statusCommand } from "./interface/commands.js";
-export { studioVideoCommands } from "./interface/commands.js";
+export { studioVideoCommands, studioVideoStatusCommand } from "./interface/commands.js";
 export { RenderError, type StagePhysicsAssets } from "./application/ports/video-renderer.js";
 export type { PreviewVideo } from "./application/ports/preview-bundler.js";

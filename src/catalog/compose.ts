@@ -48,6 +48,7 @@ import {
   compositionIdPattern,
   PrepareVideoCompositionsUseCase,
   type PreviewVideo,
+  ReadVideoStatusSummaryUseCase,
   ReadVideoStatusUseCase,
   renderCommand,
   RenderError,
@@ -55,6 +56,7 @@ import {
   type StagePhysicsAssets,
   statusCommand,
   studioVideoCommands,
+  studioVideoStatusCommand,
 } from "../render/index.js";
 import { NodeRenderArtifacts } from "../render/infrastructure/node-render-artifacts.js";
 import { RspackPreviewBundler } from "../render/infrastructure/rspack-preview-bundler.js";
@@ -245,6 +247,23 @@ export function composeInit(
 }
 
 const renderer = composeVideoRenderer();
+const videoStatus = new ReadVideoStatusUseCase(
+  videoFiles, checkScript.execute.bind(checkScript),
+  (project, scene, narration) => {
+    const { clips } = narrationFiles(project);
+    return { ...clips.read(scene), playback: clips.readPlayback(scene, narration) };
+  },
+  prepareVideoCompositions, renderArtifacts, reviewComments, physicsBakes.inspect.bind(physicsBakes),
+  async (project) => {
+    try {
+      const tokens = await documents.read(project, "theme/tokens.json");
+      readTheme(JSON.parse(tokens?.contents ?? "null"));
+      return true;
+    } catch {
+      return false;
+    }
+  },
+);
 
 export const commands = {
   ...review,
@@ -260,25 +279,7 @@ export const commands = {
     new RenderVideoUseCase(prepareVideoCompositions, renderer, renderArtifacts),
   ),
   check: checkCommand(new CheckVideoUseCase(prepareVideoCompositions, renderer)),
-  status: statusCommand(
-    new ReadVideoStatusUseCase(
-      videoFiles, checkScript.execute.bind(checkScript),
-      (project, scene, narration) => {
-        const { clips } = narrationFiles(project);
-        return { ...clips.read(scene), playback: clips.readPlayback(scene, narration) };
-      },
-      prepareVideoCompositions, renderArtifacts, reviewComments, physicsBakes.inspect.bind(physicsBakes),
-      async (project) => {
-        try {
-          const tokens = await documents.read(project, "theme/tokens.json");
-          readTheme(JSON.parse(tokens?.contents ?? "null"));
-          return true;
-        } catch {
-          return false;
-        }
-      },
-    ),
-  ),
+  status: statusCommand(videoStatus),
   script: scriptCommand(checkScript, documents),
   "script-write": scriptWrite,
   theme: themeCommand(documents),
@@ -449,6 +450,7 @@ export function composeStudio(
     ...agentCommands(agent),
     "comments-add": bindStudioCommand(studioReview["comments-add"], projectDirectory, undo),
     "comments-resolve": bindStudioCommand(studioReview["comments-resolve"], projectDirectory, undo),
+    "studio-video-status": studioVideoStatusCommand(new ReadVideoStatusSummaryUseCase(videoStatus), projectDirectory),
     ...studioVideoCommands({
       prepare: (videoSlug) => prepareVideoCompositions({ projectDirectory, videoSlug, analyzeMusic: videoSlug !== undefined }),
       readManifest: () => files.read("motion.json"),

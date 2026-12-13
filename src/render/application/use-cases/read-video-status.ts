@@ -11,7 +11,7 @@ import { RenderError } from "../ports/video-renderer.js";
 import type { VideoFiles } from "../ports/video-files.js";
 import type { PrepareVideoCompositionsUseCase } from "./prepare-video-compositions.js";
 
-type VideoStatusInput = { projectDirectory: string; videoSlug: string };
+export type VideoStatusInput = { projectDirectory: string; videoSlug: string };
 type PipelineStep = ReturnType<typeof pipelineStep> & { simulation?: string };
 
 export class ReadVideoStatusUseCase {

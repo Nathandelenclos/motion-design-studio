@@ -1,11 +1,14 @@
-import { copyFile, link, mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { copyFile, link, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { type RequestOptions, request } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStudioApp, createPreviewApp } from "./apps.js";
-import { composeStudio } from "../../catalog/compose.js";
+import { commands as cliCommands, composeInit, composeStudio, composeVoice, previewBundler } from "../../catalog/compose.js";
+import { FakeSpeechSynthesizer } from "../../../test/fixtures/fake-speech-synthesizer.js";
+import { writeRenderReceiptFixture } from "../../../test/fixtures/render-receipt.js";
+import { PreviewBundles } from "./preview-bundles.js";
 import { listenOnLoopback, startStudio } from "./start.js";
 import { createStartFile } from "./start-file.js";
 import { z } from "zod";
@@ -42,6 +45,129 @@ afterEach(async () => {
   for (const directory of directories.splice(0)) {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+describe("Studio video status access", () => {
+  const name = "studio-video-status";
+  const videoSlug = "example";
+  const authorization = `Bearer ${token}`;
+  const headers = { Host: "127.0.0.1:3100", Authorization: authorization };
+  let project: string;
+  let bundler: ReturnType<typeof previewBundler>;
+  let app: ReturnType<typeof createStudioApp>;
+
+  beforeEach(async () => {
+    const temporary = await mkdtemp(join(tmpdir(), "mds-studio-status-"));
+    directories.push(temporary);
+    project = join(temporary, "project");
+    await composeInit({ load: async () => [] }).run({ directory: project, install: false });
+    bundler = previewBundler(project, join(temporary, "preview.mjs"), join(temporary, "runtime.mjs"));
+    const bundles = new PreviewBundles(temporary, preview, (video, directory) => bundler.build(video, directory));
+    const { commands } = composeStudio(project, temporary, bundles.prepare.bind(bundles));
+    app = createStudioApp({
+      origin: studio, previewOrigin: preview, token, appDirectory: project,
+      changes: new EventTarget(), commands, authenticated: async () => {}, trace: async () => {},
+    });
+  });
+
+  function post(input: unknown, command = name, bearer = authorization) {
+    return app.request(`${studio}/api/commands/${command}`, {
+      method: "POST",
+      headers: { ...headers, Authorization: bearer, "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+  }
+
+  it("reports the initial status for a new video, including its silent scenes", async () => {
+    const response = await post({ videoSlug });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      videoSlug,
+      script: "fresh",
+      voice: "fresh",
+      music: "fresh",
+      review: "missing",
+      render: "missing",
+      nextStep: "review",
+    });
+  });
+
+  it("follows the detailed status when a scene's narration changes", async () => {
+    const path = join(project, "videos/example/script.json");
+    const script = JSON.parse(await readFile(path, "utf8"));
+    script.scenes[0].narration = "Original";
+    await writeFile(path, JSON.stringify(script));
+    const manifestPath = join(project, "motion.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, budget: { usdMicros: 100 } }));
+    await composeVoice(new FakeSpeechSynthesizer()).run(
+      { videoSlug, maxCost: 100 },
+      { project, configuration: dirname(project), confirm: async () => true },
+    );
+    script.scenes[0].narration = "Revised";
+    await writeFile(path, JSON.stringify(script));
+
+    const response = await post({ videoSlug });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ voice: "stale", nextStep: "voice" });
+    const details = await cliCommands.status.run({ videoSlug }, { projectRoot: project });
+    expect(details.steps).toContainEqual(expect.objectContaining({
+      step: "voice", sceneId: "intro", state: "stale", reason: "The scene's narration changed.",
+    }));
+  });
+
+  it("shows that open frame comments need review", async () => {
+    const comment = { videoSlug, startFrame: 0, endFrame: 0, text: "Hold the shot" };
+    expect((await post(comment, "comments-add")).status).toBe(200);
+    const response = await post({ videoSlug });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ review: "stale", nextStep: "review" });
+  });
+
+  it("verifies the selected video's render receipt without changing inputs or outputs", async () => {
+    using build = vi.spyOn(bundler, "build").mockResolvedValue(undefined);
+    const renderFiles = await writeRenderReceiptFixture(project, videoSlug);
+    const paths = [...renderFiles, "videos/example/script.json", "videos/example/video.json"];
+    const readInputsAndOutputs = () => Promise.all(paths.map((path) => readFile(join(project, path))));
+    const before = await readInputsAndOutputs();
+    const entries = (await readdir(project, { recursive: true })).sort();
+
+    const response = await post({ videoSlug });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ videoSlug, render: "fresh" });
+    const details = await cliCommands.status.run({ videoSlug }, { projectRoot: project });
+    expect(details.steps).toContainEqual(expect.objectContaining({ step: "render", state: "fresh" }));
+    expect(await readInputsAndOutputs()).toEqual(before);
+    expect((await readdir(project, { recursive: true })).sort()).toEqual(entries);
+    expect(build).not.toHaveBeenCalled();
+  });
+
+  it("refuses a session without the launch token", async () => {
+    const response = await post({ videoSlug }, name, "");
+    expect(response.status).toBe(401);
+    expect(await response.text()).toBe("");
+  });
+
+  it.each([{ videoSlug: "../example" }, { videoSlug, projectRoot: "/other-project" }])(
+    "refuses invalid status input %j",
+    async (input) => {
+      const response = await post(input);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ code: "invalid-input", message: "Invalid command input." });
+    },
+  );
+
+  it("returns a safe error for an unknown video", async () => {
+    const response = await post({ videoSlug: "absent" });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ code: "not-found", message: "Video not found." });
+  });
+
+  it("keeps the detailed CLI status outside the Studio allowlist", async () => {
+    const response = await post({ videoSlug }, "status");
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ code: "unknown-command", message: "Unknown Studio command." });
+  });
 });
 
 describe("Studio loopback access", () => {
@@ -432,6 +558,7 @@ describe("Studio loopback access", () => {
         "studio-script",
         "studio-undo",
         "studio-undo-state",
+        "studio-video-status",
       ]);
       const render = await loopbackRequest(
         new URL("/api/commands/render", session.origin),

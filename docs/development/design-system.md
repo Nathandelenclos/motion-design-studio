@@ -117,6 +117,12 @@ Use this guide as the component reference. All components listed above are exper
 - **Script review:** identify the scene under the playhead without moving focus while typing. A successful narration edit visibly marks its audio **Stale**. Use the script write command so the project's key order stays stable.
 - **Render queue:** distinguish queued, rendering, cancel requested, canceled, failed and complete. Show the project-relative output path and offer **Copy path** when available. Start renders only when the catalog exposes them to the studio. Keep an existing output intact until an applicable overwrite is confirmed.
 
+### Video pipeline status
+
+Use **Ready** for `fresh`, **Stale** for `stale`, and **Missing** for `missing`. Labels can name the stage, such as **Script ready**, **Voice stale**, or **Not rendered**.
+
+Request `studio-video-status` for one video when its pipeline status is needed. Receipt verification can hash source and media files, so the project list keeps this read on demand. The response reports script, voice, music, review and render in that order. A stage is missing if any of its items are missing. Otherwise it is stale if any item is stale. Use `nextStep` from the response for the planned primary action. It identifies the first stage that needs work and is `null` when all five are ready.
+
 ### Confirm exact effects
 
 Use a labeled modal dialog when the catalog returns `confirmation-required`. For paid branches request `estimateOnly` through the catalog. Show the command's safe effect summary in plain language. For overwrites, identify the project or video and each project-relative target and its observed revision. For paid calls, show the provider, operation, affected content, estimate and accepted ceiling in the same currency, with remaining budget when supplied. If both effects apply, show them together.

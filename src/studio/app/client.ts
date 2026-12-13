@@ -7,6 +7,7 @@ type Result<Name extends keyof Commands> = Awaited<ReturnType<Commands[Name]["ru
 
 export type Project = Result<"studio-project">;
 export type Video = Project["videos"][number];
+export type VideoStatus = Result<"studio-video-status">;
 export type Preview = Result<"studio-preview">;
 export type ScriptSnapshot = Result<"studio-script">;
 export type EditScene = Input<"script-write">;
@@ -92,6 +93,12 @@ export function studioClient(token: string) {
     },
     readBudget(signal?: AbortSignal) {
       return this.command("studio-budget", {}, signal);
+    },
+    readVideoStatus(
+      videoSlug: Input<"studio-video-status">["videoSlug"],
+      signal?: AbortSignal,
+    ): Promise<VideoStatus> {
+      return this.command("studio-video-status", { videoSlug }, signal);
     },
     async watchAgent(signal: AbortSignal, receive: (data: unknown) => void) {
       const response = await fetch("/api/events?agent=1", { headers: authorization, signal });
