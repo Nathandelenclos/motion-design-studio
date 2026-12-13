@@ -35,27 +35,33 @@ function requireInput(condition, message) {
   if (!condition) throw new UnverifiedInput(message);
 }
 
-export function effectiveSquash(repository, pr) {
+export function effectiveSquash(metadata, pr) {
+  const preview = metadata?.pullRequest;
   requireInput(
-    repository.allow_squash_merge === true &&
-      repository.squash_merge_commit_title === "PR_TITLE" &&
-      repository.squash_merge_commit_message === "PR_BODY" &&
-      typeof pr.title === "string" && pr.title.length > 0 &&
-      (pr.body === null || typeof pr.body === "string"),
-    "Could not verify squash defaults.",
+    metadata?.squashMergeAllowed === true &&
+      metadata.squashMergeCommitTitle === "PR_TITLE" &&
+      metadata.squashMergeCommitMessage === "PR_BODY" && metadata.mergeQueue === null &&
+      typeof pr.title === "string" && pr.title.length > 0 && (pr.body === null || typeof pr.body === "string") &&
+      object(preview) && preview.number === pr.number && preview.headRefOid === pr.head?.sha && preview.baseRefName === pr.base?.ref &&
+      preview.title === pr.title && preview.body === (pr.body ?? "") &&
+      typeof preview.viewerMergeHeadlineText === "string" && preview.viewerMergeHeadlineText.trim().length > 0 &&
+      typeof preview.viewerMergeBodyText === "string",
+    "Could not verify squash defaults or preview.",
   );
-  if (pr.auto_merge === null) return [pr.title, pr.body ?? ""];
+  const title = preview.viewerMergeHeadlineText;
+  const body = preview.viewerMergeBodyText;
+  if (pr.auto_merge === null) return [title, body];
   const request = pr.auto_merge;
   requireInput(
     request?.merge_method === "squash" &&
-      (request.commit_title === null || typeof request.commit_title === "string") &&
+      (request.commit_title === null || (typeof request.commit_title === "string" && request.commit_title.trim().length > 0)) &&
       (request.commit_message === null || typeof request.commit_message === "string"),
     "Could not verify squash overrides.",
   );
-  return [request.commit_title ?? pr.title, request.commit_message ?? pr.body ?? ""];
+  return [request.commit_title ?? title, request.commit_message ?? body];
 }
 
-export function snapshot(pr, repository, baseSha, mergeSha) {
+export function snapshot(pr, repository, baseSha, mergeSha, squashMetadata) {
   requireInput(
     ID(pr.number) && ID(repository.id) && repository.default_branch === BASE_REF &&
       repository.owner?.type === "User" && ID(repository.owner.id) &&
@@ -77,8 +83,8 @@ export function snapshot(pr, repository, baseSha, mergeSha) {
     mergeSha,
     title: pr.title,
     body: pr.body,
-    squash: effectiveSquash(repository, pr),
-    autoMerge: pr.auto_merge !== null,
+    squash: effectiveSquash(squashMetadata, pr),
+    autoMerge: pr.auto_merge === null ? null : [pr.auto_merge.commit_title, pr.auto_merge.commit_message],
     hasLabel: pr.labels.some((label) => label.name === APPROVAL_LABEL),
   };
 }
@@ -235,9 +241,7 @@ export function makeApproval(event, current, latest, matches, workflowSha) {
   const request = pr.auto_merge;
   if (request === null && !current.autoMerge) return approvalName(current, latest, matches);
   if (!current.autoMerge || request?.merge_method !== "squash" ||
-      !Object.hasOwn(request, "commit_title") || !Object.hasOwn(request, "commit_message") ||
-      (request.commit_title ?? pr.title) !== current.squash[0] ||
-      (request.commit_message ?? pr.body ?? "") !== current.squash[1]) return null;
+      request.commit_title !== current.autoMerge[0] || request.commit_message !== current.autoMerge[1]) return null;
   return approvalName(current, latest, matches);
 }
 
@@ -260,9 +264,8 @@ export async function hasRecordedApproval(api, current, latest, matches) {
 }
 
 function github(repository, token) {
-  const root = "https://api.github.com/repos/" + repository;
-  const request = async (path, method = "GET", data) => {
-    const response = await fetch(root + path, {
+  const call = async (path, method, data) => {
+    const response = await fetch("https://api.github.com" + path, {
       method,
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
@@ -277,8 +280,36 @@ function github(repository, token) {
     requireInput(response.ok, "GitHub API request failed (" + response.status + ").");
     return response;
   };
+  const request = (path, method = "GET", data) => call("/repos/" + repository + path, method, data);
   return {
     read: async (path) => (await request(path)).json(),
+    squashMetadata: async (number) => {
+      const [owner, name] = repository.split("/");
+      const response = await call("/graphql", "POST", {
+        query: `query SquashMetadata($owner: String!, $name: String!, $number: Int!) {
+          repository(owner: $owner, name: $name) {
+            squashMergeAllowed
+            squashMergeCommitTitle
+            squashMergeCommitMessage
+            mergeQueue(branch: "main") { id }
+            pullRequest(number: $number) {
+              number
+              headRefOid
+              baseRefName
+              title
+              body
+              viewerMergeHeadlineText(mergeType: SQUASH)
+              viewerMergeBodyText(mergeType: SQUASH)
+            }
+          }
+        }`,
+        variables: { owner, name, number },
+      });
+      const payload = await response.json();
+      requireInput(object(payload) && (!Object.hasOwn(payload, "errors") ||
+        (Array.isArray(payload.errors) && payload.errors.length === 0)), "Could not read GitHub squash metadata.");
+      return payload.data?.repository;
+    },
     request,
     pages: async (path, limit, { key, truncate = false } = {}) => {
       const results = [];
@@ -351,7 +382,7 @@ export function verifyReadCounts(pr, files, commits) {
 }
 
 async function evaluate(api, { pr, baseSha, mergeSha }, repository) {
-  const current = snapshot(pr, repository, baseSha, mergeSha);
+  const current = snapshot(pr, repository, baseSha, mergeSha, await api.squashMetadata(pr.number));
   const endpoint = "/pulls/" + pr.number;
   const files = pr.changed_files > MAX_FILES ? null : await api.pages(endpoint + "/files", 30, { truncate: true });
   const commits = pr.commits > MAX_COMMITS ? null : await api.pages(endpoint + "/commits", 3, { truncate: true });
@@ -381,7 +412,8 @@ async function stillCurrent(api, target, approval) {
   if (!approval) return true;
   const { current, latest } = approval;
   const repository = await api.read("");
-  return JSON.stringify(snapshot(next.pr, repository, next.baseSha, next.mergeSha)) === JSON.stringify(current) &&
+  const metadata = await api.squashMetadata(current.number);
+  return JSON.stringify(snapshot(next.pr, repository, next.baseSha, next.mergeSha, metadata)) === JSON.stringify(current) &&
     (!current.hasLabel || (await latestLabel(api, current.number))?.id === latest?.id);
 }
 
@@ -432,13 +464,13 @@ export async function runForPr(api, number, event, env, mode, sweep) {
       return true;
     }
     approved = await hasRecordedApproval(api, current, latest, matches);
+    if (!await stillCurrent(api, target, evaluation)) return false;
   } catch (error) {
     if (mode !== "verify-approval" && await stillCurrent(api, target)) {
       await status(api, target.mergeSha, "failure", "Could not verify all risk gate inputs", env, sweep);
     }
     throw error;
   }
-  if (!await stillCurrent(api, target, evaluation)) return false;
   if (mode === "verify-approval") return approved;
   const { current, matches } = evaluation;
   const passes = approved || matches.length === 0;

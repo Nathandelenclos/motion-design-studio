@@ -22,9 +22,6 @@ const repository = {
   id: 21,
   default_branch: "main",
   owner: { id: 42, type: "User" },
-  allow_squash_merge: true,
-  squash_merge_commit_title: "PR_TITLE",
-  squash_merge_commit_message: "PR_BODY",
 };
 const label = { name: "human-approved", id: 17 };
 const pr = {
@@ -39,6 +36,21 @@ const pr = {
   auto_merge: null,
   labels: [label],
 };
+const squashMetadata = (subject = pr) => ({
+  squashMergeAllowed: true,
+  squashMergeCommitTitle: "PR_TITLE",
+  squashMergeCommitMessage: "PR_BODY",
+  mergeQueue: null,
+  pullRequest: {
+    number: subject.number,
+    headRefOid: subject.head.sha,
+    baseRefName: subject.base.ref,
+    title: subject.title,
+    body: subject.body ?? "",
+    viewerMergeHeadlineText: subject.title + " (#12)",
+    viewerMergeBodyText: subject.body ?? "",
+  },
+});
 const changed = (filename, line = "ordinary change", extra = {}) => ({
   filename,
   status: "modified",
@@ -63,7 +75,7 @@ const signed = (type = "patch", packageManager = "npm_and_yarn") => ({
 const inputs = (files, rest = {}) => ({
   pr,
   repository,
-  squash: effectiveSquash(repository, pr),
+  squash: effectiveSquash(squashMetadata(), pr),
   commits: [commit()],
   files,
   ...rest,
@@ -243,7 +255,7 @@ test("a signed Dependabot commit still gates workflow changes", () => {
 test("checks PR metadata for breaking changes", () => {
   for (const change of [{ title: "feat(api)!: break" }, { body: "Notes\n\nBREAKING-CHANGE: break" }]) {
     const revised = { ...pr, ...change };
-    assert.deepEqual(classify(inputs([], { pr: revised, squash: effectiveSquash(repository, revised) })), [
+    assert.deepEqual(classify(inputs([], { pr: revised, squash: effectiveSquash(squashMetadata(revised), revised) })), [
       ["breaking-change", "pull request"], ["breaking-change", "squash commit"],
     ]);
   }
@@ -257,22 +269,59 @@ test("checks each commit for breaking changes", () => {
 
 test("checks effective auto-merge overrides for breaking changes", () => {
   const override = { ...pr, auto_merge: { merge_method: "squash", commit_title: "fix!: break", commit_message: "" } };
-  assert.deepEqual(classify(inputs([], { pr: override, squash: effectiveSquash(repository, override) })), [
+  assert.deepEqual(classify(inputs([], { pr: override, squash: effectiveSquash(squashMetadata(), override) })), [
     ["breaking-change", "squash commit"],
   ]);
 });
 
 test("rejects missing squash overrides", () => {
-  assert.throws(() => effectiveSquash(repository, { ...pr, auto_merge: { merge_method: "squash" } }), /squash/);
+  assert.throws(() => effectiveSquash(squashMetadata(), { ...pr, auto_merge: { merge_method: "squash" } }), /squash/);
+});
+
+test("rejects a blank squash title override", () => {
+  for (const title of ["", " \t"]) {
+    const subject = { ...pr, auto_merge: { merge_method: "squash", commit_title: title, commit_message: null } };
+    assert.throws(() => effectiveSquash(squashMetadata(), subject), /squash overrides/);
+  }
 });
 
 test("rejects unknown squash defaults", () => {
-  assert.throws(() => effectiveSquash({ ...repository, squash_merge_commit_title: "COMMIT_OR_PR_TITLE" }, pr), /squash/);
+  assert.throws(() => effectiveSquash({ ...squashMetadata(), squashMergeCommitTitle: "COMMIT_OR_PR_TITLE" }, pr), /squash/);
+  assert.throws(() => effectiveSquash({ ...squashMetadata(), squashMergeCommitMessage: undefined }, pr), /squash/);
+});
+
+test("rejects a repository with squash merging disabled", () => {
+  assert.throws(() => effectiveSquash({ ...squashMetadata(), squashMergeAllowed: false }, pr), /squash/);
+});
+
+test("binds the squash preview with a null PR body and no REST merge settings", () => {
+  const subject = { ...pr, body: null };
+  const metadata = squashMetadata(subject);
+  assert.deepEqual(snapshot(subject, repository, base, merge, metadata).squash, ["fix: adjust layout (#12)", ""]);
+});
+
+for (const [description, change] of [
+  ["another PR number", { number: 13 }],
+  ["another head SHA", { headRefOid: base }],
+  ["another base branch", { baseRefName: "release" }],
+  ["a different PR title", { title: "fix: edited title" }],
+  ["a different PR body", { body: "Edited" }],
+  ["a blank merge headline", { viewerMergeHeadlineText: " \t" }],
+  ["a missing merge body", { viewerMergeBodyText: undefined }],
+]) {
+  test(`rejects a squash preview with ${description}`, () => {
+    const metadata = squashMetadata();
+    assert.throws(() => effectiveSquash({ ...metadata, pullRequest: { ...metadata.pullRequest, ...change } }, pr), /squash/);
+  });
+}
+
+test("rejects an active merge queue that can set a different squash message", () => {
+  assert.throws(() => effectiveSquash({ ...squashMetadata(), mergeQueue: { id: "queue" } }, pr), /squash/);
 });
 
 const labeled = { id: 123, event: "labeled", actor: { id: 42 }, created_at: pr.updated_at, label };
 const event = { action: "labeled", label, sender: { id: 42, type: "User" }, pull_request: pr };
-const current = snapshot(pr, repository, base, merge);
+const current = snapshot(pr, repository, base, merge, squashMetadata());
 const matches = [["workflows", ".github/workflows/ci.yml"]];
 const name = approvalName(current, labeled, matches);
 const run = {
@@ -300,9 +349,41 @@ test("accepts a record for the reviewed revision", async () => {
 });
 
 test("ignores a PR update timestamp when creating and reading an approval", async () => {
-  const updated = snapshot({ ...pr, updated_at: "2026-12-12T12:03:00Z" }, repository, base, merge);
+  const updated = snapshot({ ...pr, updated_at: "2026-12-12T12:03:00Z" }, repository, base, merge, squashMetadata());
   assert.equal(makeApproval(event, updated, labeled, matches, base), name);
   assert.equal(await hasRecordedApproval(approvalApi, updated, labeled, matches), true);
+});
+
+test("binds the live squash preview when an auto-merge request uses a default title", () => {
+  const autoMerge = { merge_method: "squash", commit_title: null, commit_message: "Reviewed override" };
+  const subject = { ...pr, auto_merge: autoMerge };
+  const evaluated = snapshot(subject, repository, base, merge, squashMetadata());
+  assert.deepEqual(evaluated.squash, ["fix: adjust layout (#12)", "Reviewed override"]);
+  assert.equal(makeApproval({ ...event, pull_request: subject }, evaluated, labeled, matches, base),
+    approvalName(evaluated, labeled, matches));
+  const stale = { ...subject, auto_merge: { ...autoMerge, commit_title: "fix: adjust layout (#12)" } };
+  assert.equal(makeApproval({ ...event, pull_request: stale }, evaluated, labeled, matches, base), null);
+});
+
+test("binds the preview body when only the squash title is overridden", () => {
+  const subject = { ...pr, auto_merge: { merge_method: "squash", commit_title: "fix: reviewed subject", commit_message: null } };
+  const metadata = squashMetadata();
+  metadata.pullRequest.viewerMergeBodyText = "GitHub's formatted body";
+  assert.deepEqual(effectiveSquash(metadata, subject), ["fix: reviewed subject", "GitHub's formatted body"]);
+});
+
+test("uses the squash preview for Dependabot auto-merge without overrides", () => {
+  const subject = { ...pr, user: { login: "dependabot[bot]" }, auto_merge: {
+    merge_method: "squash", commit_title: null, commit_message: null,
+  } };
+  assert.deepEqual(effectiveSquash(squashMetadata(), subject), ["fix: adjust layout (#12)", "A description"]);
+});
+
+test("rejects a label event with a stale auto-merge body", () => {
+  const subject = { ...pr, auto_merge: { merge_method: "squash", commit_title: null, commit_message: "Reviewed body" } };
+  const evaluated = snapshot(subject, repository, base, merge, squashMetadata());
+  const stale = { ...subject, auto_merge: { ...subject.auto_merge, commit_message: "Earlier body" } };
+  assert.equal(makeApproval({ ...event, pull_request: stale }, evaluated, labeled, matches, base), null);
 });
 
 test("rejects changed approval metadata", async () => {
@@ -350,6 +431,7 @@ test("rejects duplicate file or commit data and a missing head in a complete lis
 function gateFixture(file, {
   recorded = false,
   changeAfterRead = {},
+  changeSquashAfterRead = {},
   subject = pr,
   events = [labeled],
   approvalArtifact = artifact,
@@ -358,6 +440,10 @@ function gateFixture(file, {
   const writes = [];
   let checked = false;
   const api = {
+    squashMetadata: async () => {
+      const metadata = squashMetadata({ ...subject, ...(checked ? changeAfterRead : {}) });
+      return checked ? { ...metadata, pullRequest: { ...metadata.pullRequest, ...changeSquashAfterRead } } : metadata;
+    },
     read: async (path) => {
       switch (path) {
         case "/pulls/12":
@@ -373,6 +459,8 @@ function gateFixture(file, {
           return { object: { sha: base } };
         case "/git/commits/" + merge:
           return { sha: merge, parents: [{ sha: base }, { sha: head }] };
+        case "/commits/" + merge + "/status":
+          return { statuses: [] };
         case "":
           return repository;
         case "/actions/runs/55":
@@ -418,6 +506,31 @@ test("rechecks PR metadata before publication", async () => {
   const stale = gateFixture(routine, { changeAfterRead: { title: "fix!: break" }, subject: { ...pr, labels: [] } });
   assert.equal(await runForPr(stale.api, 12, {}, env, "evaluate", false), false);
   assert.deepEqual(stale.writes.map(([, , data]) => data.state), ["pending"]);
+});
+
+test("rechecks the squash preview before publishing on the same SHA", async () => {
+  const { api, writes } = gateFixture(changed("docs/readme.md"), {
+    changeSquashAfterRead: { viewerMergeBodyText: "Different squash body" },
+    subject: { ...pr, labels: [] },
+  });
+  assert.equal(await runForPr(api, 12, {}, env, "evaluate", false), false);
+  assert.deepEqual(writes.map(([, , data]) => data.state), ["pending"]);
+});
+
+test("publishes a failure when GitHub cannot supply squash metadata", async () => {
+  const { api, writes } = gateFixture(changed("docs/readme.md"), { subject: { ...pr, labels: [] } });
+  api.squashMetadata = async () => undefined;
+  await assert.rejects(runForPr(api, 12, {}, env, "evaluate", false), /squash defaults or preview/);
+  assert.deepEqual(writes.map(([, , data]) => data.state), ["pending", "failure"]);
+});
+
+test("publishes a failure when the squash preview becomes unavailable during recheck", async () => {
+  const { api, writes } = gateFixture(changed("docs/readme.md"), {
+    changeSquashAfterRead: { viewerMergeBodyText: undefined },
+    subject: { ...pr, labels: [] },
+  });
+  await assert.rejects(runForPr(api, 12, {}, env, "evaluate", true), /squash defaults or preview/);
+  assert.deepEqual(writes.map(([, , data]) => data.state), ["failure"]);
 });
 
 test("marks the event test merge pending before reading the live revision", async () => {
@@ -492,25 +605,35 @@ test("the test-guard reader requires the exact base, head and test merge and mak
 });
 
 
-test("finds a valid approval on a later artifact page", async (t) => {
-  const { api, writes } = gateFixture(changed(".github/workflows/ci.yml"));
-  const pages = [];
-  t.mock.method(globalThis, "fetch", async (input) => {
-    const url = new URL(input);
-    const path = url.pathname.slice("/repos/owner/repo".length);
-    if (path === "/actions/artifacts") {
-      assert.equal(url.searchParams.get("name"), name);
-      pages.push(url.searchParams.get("page"));
-      if (pages.length === 1) {
-        return Response.json({ artifacts: [{ ...artifact, expired: true }] }, {
-          headers: { link: '<https://api.github.com/repos/owner/repo/actions/artifacts?page=2>; rel="next"' },
-        });
+for (const [description, graphqlErrors, approved] of [
+  ["finds a valid approval on a later artifact page", {}, true],
+  ["refuses an approval when GraphQL returns errors alongside valid-looking data", { errors: [{ message: "Partial response" }] }, false],
+]) {
+  test(description, async (t) => {
+    const { api, writes } = gateFixture(changed(".github/workflows/ci.yml"));
+    const pages = [];
+    t.mock.method(globalThis, "fetch", async (input, options) => {
+      const url = new URL(input);
+      if (url.pathname === "/graphql") {
+        assert.equal(options.method, "POST");
+        assert.deepEqual(JSON.parse(options.body).variables, { owner: "owner", name: "repo", number: 12 });
+        return Response.json({ data: { repository: squashMetadata() }, ...graphqlErrors });
       }
-      return Response.json({ artifacts: [artifact] });
-    }
-    return Response.json(await (url.searchParams.has("page") ? api.pages(path) : api.read(path)));
+      const path = url.pathname.slice("/repos/owner/repo".length);
+      if (path === "/actions/artifacts") {
+        assert.equal(url.searchParams.get("name"), name);
+        pages.push(url.searchParams.get("page"));
+        if (pages.length === 1) {
+          return Response.json({ artifacts: [{ ...artifact, expired: true }] }, {
+            headers: { link: '<https://api.github.com/repos/owner/repo/actions/artifacts?page=2>; rel="next"' },
+          });
+        }
+        return Response.json({ artifacts: [artifact] });
+      }
+      return Response.json(await (url.searchParams.has("page") ? api.pages(path) : api.read(path)));
+    });
+    assert.equal(await verifyApproval({ ...env, ...reader, PR_NUMBER: "12", GH_TOKEN: "test-token" }), approved);
+    assert.deepEqual(pages, approved ? ["1", "2"] : []);
+    assert.deepEqual(writes, []);
   });
-  assert.equal(await verifyApproval({ ...env, ...reader, PR_NUMBER: "12", GH_TOKEN: "test-token" }), true);
-  assert.deepEqual(pages, ["1", "2"]);
-  assert.deepEqual(writes, []);
-});
+}
