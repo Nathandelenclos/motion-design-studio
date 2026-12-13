@@ -12,12 +12,12 @@
 
 .script-scene {
   min-width: 0;
-  border-inline-start: var(--focus-width) solid var(--color-border);
+  border-inline-start: var(--focus-width) solid var(--color-divider);
   padding: var(--space-2);
 }
 
 .script-scene[aria-current] {
-  border-inline-start-color: var(--color-accent);
+  border-inline-start-color: var(--color-selection);
   background: var(--color-selected);
 }
 

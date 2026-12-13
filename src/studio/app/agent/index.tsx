@@ -39,17 +39,31 @@ function LaunchConfirmation({ launch, start, cancel }: {
 
 function AgentResult({ result }: { result: NonNullable<NonNullable<Agent["session"]>["result"]> }) {
   const { reason, cleanupUncertain, review } = result;
+  const resultClassName = review.uncertain ? undefined : "agent-result";
   return (
     <>
       <p role="status">{reason}</p>
       {cleanupUncertain && <p role="alert">Studio could not confirm that all agent processes exited.</p>}
-      <h3>Project changes</h3>
+      <h3 className={resultClassName}>Project changes</h3>
       {review.priorEdits && <p>The worktree contained edits before launch.</p>}
       {review.uncertain && <p>Studio cannot reliably attribute changes to this agent session.</p>}
-      {review.staged !== null && <><h4>Staged diff</h4><pre>{review.staged || "Staged changes cleared."}</pre></>}
-      {review.unstaged !== null && <><h4>Unstaged diff</h4><pre>{review.unstaged || "Unstaged changes cleared."}</pre></>}
+      {review.staged !== null && (
+        <>
+          <h4 className={resultClassName}>Staged diff</h4>
+          <pre className={resultClassName}>{review.staged || "Staged changes cleared."}</pre>
+        </>
+      )}
+      {review.unstaged !== null && (
+        <>
+          <h4 className={resultClassName}>Unstaged diff</h4>
+          <pre className={resultClassName}>{review.unstaged || "Unstaged changes cleared."}</pre>
+        </>
+      )}
       {review.untracked.length > 0 && (
-        <><h4>Untracked files</h4><ul>{review.untracked.map((path) => <li key={path}>{path}</li>)}</ul></>
+        <>
+          <h4 className={resultClassName}>Untracked files</h4>
+          <ul className={resultClassName}>{review.untracked.map((path) => <li key={path}>{path}</li>)}</ul>
+        </>
       )}
       {!review.uncertain && review.staged === null && review.unstaged === null && !review.untracked.length && <p>No changes detected.</p>}
     </>
@@ -64,7 +78,7 @@ export function AgentPanel({ client, videoSlug }: { client: StudioClient; videoS
   const running = Boolean(session && !session.result && agent.connected);
   return (
     <section className="panel agent-panel" aria-labelledby="agent-title">
-      <h2 id="agent-title">Agent</h2>
+      <h2 id="agent-title" className="agent-heading">Agent</h2>
       {!agent.connected && !agent.error && <p role="status">Connecting to Studio…</p>}
       {agent.error && <p role="alert">{agent.error}</p>}
       {!agent.connected && agent.error && <button type="button" onClick={agent.reconnect}>Reconnect</button>}
@@ -99,7 +113,7 @@ export function AgentPanel({ client, videoSlug }: { client: StudioClient; videoS
         </p>
       )}
       {session?.permissions.map(({ id, request: pending }) => (
-        <div key={id}>
+        <div key={id} className="agent-permission">
           <h3>Agent permission</h3>
           <p>{pending.title}</p>
           <p>{pending.effect}</p>

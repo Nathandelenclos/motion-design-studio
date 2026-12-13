@@ -3,6 +3,24 @@
   overflow-wrap: anywhere;
 }
 
+.agent-heading,
+.agent-output,
+.agent-result,
+.agent-permission > :where(h3, p, pre) {
+  color: var(--color-agent);
+}
+
+.agent-output,
+.agent-permission,
+pre.agent-result,
+ul.agent-result {
+  background: var(--color-agent-surface);
+}
+
+.agent-panel [role="alert"] {
+  color: var(--color-danger);
+}
+
 .agent-panel form {
   display: grid;
   gap: var(--space-2);
