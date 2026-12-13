@@ -130,21 +130,31 @@ function SceneEditor({
   };
 
   return (
-    <li ref={sceneRef} className="script-scene" aria-current={current ? "true" : undefined}>
+    <li
+      ref={sceneRef}
+      className="script-scene"
+      tabIndex={-1}
+      aria-current={current ? "true" : undefined}
+      onBlur={(event) => {
+        if (!event.relatedTarget && !document.hasFocus()) return;
+        if (!event.currentTarget.contains(event.relatedTarget)) setEditing(false);
+      }}
+    >
       <details open={open}>
         {/* biome-ignore lint/a11y/noStaticElementInteractions: A details summary is a native keyboard-operable control. */}
         <summary
           onClick={(event) => {
             event.preventDefault();
             if (mustStayOpen) return;
-            if (open && editing) event.currentTarget.focus();
+            if (open && editing) {
+              event.currentTarget.focus();
+              setEditing(false);
+            }
             setDisclosure({ current, open: !open });
           }}
         >
-          <h3>
-            <span>{scene.id}</span>
-            {current && <span aria-hidden="true" className="muted script-scene-status">Under playhead</span>}
-          </h3>
+          <h3>{scene.id}</h3>
+          {current && <span className="muted script-scene-status">Under playhead</span>}
         </summary>
         {missing && (
           <p role="alert">This scene was removed. Copy your draft before leaving this video.</p>
@@ -158,10 +168,6 @@ function SceneEditor({
           className="script-form"
           onSubmit={review}
           onFocus={() => setEditing(true)}
-          onBlur={(event) => {
-            if (!event.relatedTarget && !document.hasFocus()) return;
-            if (!event.currentTarget.contains(event.relatedTarget)) setEditing(false);
-          }}
         >
           <label>
             Narration
