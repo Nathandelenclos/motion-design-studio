@@ -72,6 +72,31 @@ it("reads the typed budget through the authenticated Studio command client", asy
   });
 });
 
+describe("Studio video status", () => {
+  it("authenticates the selected video's status read and forwards cancellation", async () => {
+    const status = {
+      videoSlug: "example",
+      script: "fresh",
+      voice: "stale",
+      music: "fresh",
+      review: "missing",
+      render: "missing",
+      nextStep: "voice",
+    } as const;
+    const fetch = vi.fn(async () => Response.json(status));
+    vi.stubGlobal("fetch", fetch);
+    const { signal } = new AbortController();
+
+    await expect(studioClient("fixture").readVideoStatus("example", signal)).resolves.toEqual(status);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/commands/studio-video-status", {
+      method: "POST",
+      headers: { Authorization: "Bearer fixture", "Content-Type": "application/json" },
+      body: JSON.stringify({ videoSlug: "example" }),
+      signal,
+    });
+  });
+});
+
 describe("Studio comment requests", () => {
   it("uses the displayed overwrite approval only on the confirmed request", async () => {
     const approval = "one-use-approval";

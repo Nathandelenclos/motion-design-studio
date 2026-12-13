@@ -1,3 +1,33 @@
+export const studioPipelineSteps = ["script", "voice", "music", "review", "render"] as const;
+
+type StudioPipelineStep = (typeof studioPipelineSteps)[number];
+type PipelineState = "fresh" | "stale" | "missing";
+
+export function summarizeVideoStatus(
+  videoSlug: string,
+  steps: readonly { step: string; state: PipelineState }[],
+) {
+  function stateFor(name: StudioPipelineStep): PipelineState {
+    const matches = steps.filter(({ step }) => step === name);
+    if (matches.some(({ state }) => state === "missing")) return "missing";
+    if (matches.some(({ state }) => state === "stale")) return "stale";
+    return "fresh";
+  }
+
+  const states = {
+    script: stateFor("script"),
+    voice: stateFor("voice"),
+    music: stateFor("music"),
+    review: stateFor("review"),
+    render: stateFor("render"),
+  };
+  return {
+    videoSlug,
+    ...states,
+    nextStep: studioPipelineSteps.find((step) => states[step] !== "fresh") ?? null,
+  };
+}
+
 export function musicFreshness(
   validVideo: boolean,
   hasMusicBeds: boolean,

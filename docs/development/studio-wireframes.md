@@ -24,6 +24,8 @@ Use Geist for the Studio UI, with 20 px page titles, 16 px section headings, 14 
 
 **Open video** on the selected row resumes work. Other video links stay secondary. Include the video title in each **Open video** accessible name. With no videos, use the list region for “Create the first video with your agent” and **Copy prompt**.
 
+Project Home cards (MDS-73) use the per-video `studio-video-status` response for labels such as **Script ready**, **Voice stale**, or **Not rendered**.
+
 ## Video workspace
 
 ```text
@@ -47,6 +49,8 @@ Use Geist for the Studio UI, with 20 px page titles, 16 px section headings, 14 
 ```
 
 **Review script** is primary when the script is the next step. Playback and seeking stay available alongside review. The inspector's Comments view shows the start and end frames, comment text and status and can open a comment at its pinned frame. A preview error replaces the frame area with its status and recovery action. The transport shows when the preview is reloading or unavailable.
+
+The planned workspace shell (MDS-66) uses `nextStep` from `studio-video-status` to choose the primary pipeline action. If `nextStep` is `null`, the pipeline has no pending step.
 
 ## Script review
 

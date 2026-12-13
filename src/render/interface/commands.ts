@@ -7,7 +7,7 @@ import { pipelineStates } from "../../project/index.js";
 import { RenderError, type ReportRenderProgress } from "../application/ports/video-renderer.js";
 import type { PreviewVideo } from "../application/ports/preview-bundler.js";
 import type { CheckVideoUseCase } from "../application/use-cases/check-video.js";
-import type { ReadVideoStatusUseCase } from "../application/use-cases/read-video-status.js";
+import { type ReadVideoStatusUseCase, studioPipelineSteps } from "../application/use-cases/read-video-status.js";
 import {
   compositionIdPattern,
   type PrepareVideoCompositionsUseCase,
@@ -27,8 +27,9 @@ const outputSchema = z.strictObject({
   warnings: z.array(z.string()).optional(),
 });
 
+const statusInputSchema = inputSchema.pick({ videoSlug: true });
+
 export function statusCommand(status: ReadVideoStatusUseCase) {
-  const statusInputSchema = inputSchema.pick({ videoSlug: true });
   const outputSchema = z.strictObject({
     videoSlug: z.string(),
     steps: z.array(z.strictObject({
@@ -59,6 +60,34 @@ export function statusCommand(status: ReadVideoStatusUseCase) {
       }
     },
   };
+}
+
+export function studioVideoStatusCommand(status: ReadVideoStatusUseCase, projectDirectory: string) {
+  const state = z.enum(pipelineStates);
+  return studioCommand(
+    "Read the selected video's pipeline status",
+    ["read"],
+    statusInputSchema,
+    z.strictObject({
+      videoSlug: statusInputSchema.shape.videoSlug,
+      script: state,
+      voice: state,
+      music: state,
+      review: state,
+      render: state,
+      nextStep: z.enum(studioPipelineSteps).nullable(),
+    }),
+    async ({ videoSlug }) => {
+      try {
+        return await status.readSummary({ projectDirectory, videoSlug });
+      } catch (error) {
+        if (error instanceof RenderError && error.code === "not-found") {
+          throw new CommandError("not-found", "Video not found.");
+        }
+        throw error;
+      }
+    },
+  );
 }
 
 export function renderCommand(renderVideo: RenderVideoUseCase) {
