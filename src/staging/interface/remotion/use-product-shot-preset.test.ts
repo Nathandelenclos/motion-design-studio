@@ -2,13 +2,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { useCurrentFrame } from "remotion";
 import { describe, expect, it, vi } from "vitest";
-import { readTheme, type Theme, ThemeProvider } from "./theme-provider.js";
-import { useProductShot } from "./use-product-shot.js";
+import { readTheme, type Theme, type ThemeTokens } from "../../../theme/index.js";
+import { useProductShotPreset } from "./use-product-shot-preset.js";
+
+const composition = vi.hoisted(() => ({ width: 1920, height: 1080 }));
 
 vi.mock("remotion", async (importOriginal) => ({
   ...(await importOriginal<typeof import("remotion")>()),
   useCurrentFrame: vi.fn(),
-  useVideoConfig: () => ({ fps: 30 }),
+  useVideoConfig: () => ({ fps: 30, ...composition }),
 }));
 
 const tokens = {
@@ -29,17 +31,26 @@ const tokens = {
   },
 };
 
-function Scene({ capture }: { capture: (shot: ReturnType<typeof useProductShot>) => void }) {
-  capture(useProductShot());
+function Scene({
+  capture,
+  tokens,
+}: {
+  capture: (shot: ReturnType<typeof useProductShotPreset>) => void;
+  tokens: ThemeTokens;
+}) {
+  capture(useProductShotPreset(tokens));
   return null;
 }
 
-function shotAt(frame: number, theme: Theme = readTheme(tokens)) {
+function shotAt(
+  frame: number,
+  theme: Theme = readTheme(tokens),
+  { width, height } = { width: 1920, height: 1080 },
+) {
+  Object.assign(composition, { width, height });
   vi.mocked(useCurrentFrame).mockReturnValue(frame);
-  const capture = vi.fn<(shot: ReturnType<typeof useProductShot>) => void>();
-  renderToStaticMarkup(
-    createElement(ThemeProvider, { theme }, createElement(Scene, { capture })),
-  );
+  const capture = vi.fn<(shot: ReturnType<typeof useProductShotPreset>) => void>();
+  renderToStaticMarkup(createElement(Scene, { capture, tokens: theme.tokens }));
   return capture.mock.calls[0][0];
 }
 
@@ -48,6 +59,15 @@ describe("the product shot preset", () => {
     const first = shotAt(12);
     expect(shotAt(29).camera.position).not.toEqual(first.camera.position);
     expect(shotAt(12)).toEqual(first);
+  });
+
+  it("pulls the camera back for a portrait composition throughout the move", () => {
+    const theme = readTheme(tokens);
+    for (const frame of [0, 15, 30]) {
+      const landscape = shotAt(frame, theme).camera.position;
+      const portrait = shotAt(frame, theme, { width: 360, height: 640 }).camera.position;
+      expect(portrait).toEqual(landscape.map((coordinate) => coordinate * (640 / 360)));
+    }
   });
 
   it("uses the theme's camera easing for the dolly and holds its end pose", () => {

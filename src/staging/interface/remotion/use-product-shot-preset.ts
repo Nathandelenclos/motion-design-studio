@@ -1,10 +1,9 @@
 import { Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
-import { useTheme } from "./theme-provider.js";
+import type { ThemeTokens } from "../../../theme/index.js";
 
-export function useProductShot() {
-  const { tokens } = useTheme();
+export function useProductShotPreset(tokens: ThemeTokens) {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
+  const { fps, width, height } = useVideoConfig();
   const { value, unit } = tokens.motion.entrance.$value;
   const entranceFrames = Math.max(1, Math.round(value * fps * (unit === "ms" ? 0.001 : 1)));
   const cameraEasing = tokens.motion.camera;
@@ -18,7 +17,13 @@ export function useProductShot() {
     extrapolateRight: "clamp",
   });
   const { background, text, light, accent } = tokens.color;
-  const position: [number, number, number] = [2.4 - 1.6 * progress, 1.1, 7 - 2 * progress];
+  // Keep the square frame's horizontal coverage when the canvas gets narrower.
+  const fit = Math.max(1, height / width);
+  const position: [number, number, number] = [
+    (2.4 - 1.6 * progress) * fit,
+    1.1 * fit,
+    (7 - 2 * progress) * fit,
+  ];
   const lightPosition: [number, number, number] = [3, 5, 6];
   return {
     background: background.$value.hex,

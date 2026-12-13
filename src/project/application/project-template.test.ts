@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { createRequire } from "node:module";
+import { act, type ComponentType, createElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
+import { describe, expect, it, vi } from "vitest";
 import { createProjectManifest } from "../domain/project-manifest.js";
 import { projectTemplate } from "./project-template.js";
 
@@ -21,13 +25,81 @@ it("includes a 3D product shot in the example script with matching scene depende
   const { files } = projectTemplate(createProjectManifest("Example"));
   const script = JSON.parse(files["videos/example/script.json"]);
   expect(script.scenes.map(({ id }: { id: string }) => id)).toEqual(["intro", "product-shot"]);
-  expect(files["videos/example/scenes/product-shot.tsx"]).toContain("useProductShot");
+  expect(files["videos/example/scenes/product-shot.tsx"]).toBeDefined();
   const { dependencies } = JSON.parse(files["package.json"]);
   expect(dependencies).toMatchObject({
     "@react-three/fiber": "9.8.2",
     "@remotion/three": dependencies.remotion,
     three: "0.187.0",
   });
+});
+
+it("renders the generated product with its camera preset at the requested pixel density", async () => {
+  const { files } = projectTemplate(createProjectManifest("Example"));
+  const loadPackage = createRequire(import.meta.url);
+  const fiber = loadPackage("@react-three/fiber");
+  fiber.extend(loadPackage("three"));
+  const canvas = vi.fn(
+    (_props: {
+      camera: { fov: number };
+      children: ReactNode;
+      dpr: number;
+      height: number;
+      width: number;
+    }) => null,
+  );
+  const position = [1.25, 2.5, 6];
+  const modules: Record<string, unknown> = {
+    "@react-three/fiber": fiber,
+    "@remotion/three": { ThreeCanvas: canvas },
+    "motion-design-studio/runtime": {
+      useProductShot: () => ({
+        background: "#101a2e",
+        camera: { fov: 34, position },
+        ambientLight: { intensity: 1.1 },
+        keyLight: { intensity: 2.8 },
+        material: { color: "#4091c7" },
+      }),
+    },
+    remotion: { usePixelDensity: () => 2, useVideoConfig: () => ({ width: 360, height: 640 }) },
+    react: loadPackage("react"),
+    "react/jsx-runtime": loadPackage("react/jsx-runtime"),
+  };
+  const { outputText } = ts.transpileModule(files["videos/example/scenes/product-shot.tsx"], {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  });
+  const sceneModule: { default?: ComponentType } = {};
+  new Function("require", "exports", outputText)((name: string) => modules[name], sceneModule);
+  if (!sceneModule.default) throw new Error("The generated product shot must export a scene");
+  renderToStaticMarkup(createElement(sceneModule.default));
+  const [canvasProps] = canvas.mock.calls[0];
+  expect(canvasProps).toMatchObject({ width: 360, height: 640, dpr: 2 });
+
+  const renderer = { render: vi.fn(), setPixelRatio: vi.fn(), setSize: vi.fn() };
+  const root = fiber.createRoot({ width: 0, height: 0 });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    await root.configure({
+      gl: renderer,
+      camera: canvasProps.camera,
+      dpr: canvasProps.dpr,
+      size: { width: canvasProps.width, height: canvasProps.height, top: 0, left: 0 },
+      frameloop: "never",
+    });
+    const store = await act(async () => root.render(canvasProps.children));
+    const state = store.getState();
+    expect(state.camera.fov).toBe(34);
+    expect(state.camera.position.toArray()).toEqual(position);
+    expect(state.scene.children.filter((child: { isMesh?: boolean }) => child.isMesh)).toHaveLength(
+      3,
+    );
+    expect(renderer.setPixelRatio).toHaveBeenLastCalledWith(2);
+    state.advance(0);
+    expect(renderer.render).toHaveBeenCalledWith(state.scene, state.camera);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
 });
 
 it("advertises an optional budget in integer millionths of a dollar", () => {

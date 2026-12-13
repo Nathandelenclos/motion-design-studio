@@ -1,7 +1,13 @@
 import { type ComponentType, createElement } from "react";
 import { type AnyZodObject, Composition, registerRoot } from "remotion";
 import type { VideoComposition } from "../render/index.js";
-import { readTheme, type Theme, ThemeProvider } from "../theme/interface/remotion/theme-provider.js";
+import { useProductShotPreset } from "../staging/interface/remotion/use-product-shot-preset.js";
+import {
+  readTheme,
+  type Theme,
+  ThemeProvider,
+  useTheme,
+} from "../theme/interface/remotion/theme-provider.js";
 
 export {
   readTheme,
@@ -11,9 +17,12 @@ export {
   type ThemeTokens,
   useTheme,
 } from "../theme/interface/remotion/theme-provider.js";
-export { useProductShot } from "../theme/interface/remotion/use-product-shot.js";
 export type { VideoComposition };
 export type VideoCompositionProps = { video: VideoComposition };
+
+export function useProductShot() {
+  return useProductShotPreset(useTheme().tokens);
+}
 
 type VideoCompositionsProps = {
   videos: readonly VideoComposition[];

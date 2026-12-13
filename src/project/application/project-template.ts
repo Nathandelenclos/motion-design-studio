@@ -186,7 +186,7 @@ export default function Intro() {
 const productShotScene = `import { useThree } from "@react-three/fiber";
 import { ThreeCanvas } from "@remotion/three";
 import { useLayoutEffect } from "react";
-import { useVideoConfig } from "remotion";
+import { usePixelDensity, useVideoConfig } from "remotion";
 import { useProductShot } from "motion-design-studio/runtime";
 
 function ProductCamera({ position }: { position: [number, number, number] }) {
@@ -206,9 +206,10 @@ function ProductCamera({ position }: { position: [number, number, number] }) {
 export default function ProductShot() {
   const { width, height } = useVideoConfig();
   const shot = useProductShot();
+  const pixelDensity = usePixelDensity();
 
   return (
-    <ThreeCanvas width={width} height={height} dpr={1} frameloop="demand" camera={{ fov: shot.camera.fov }}>
+    <ThreeCanvas width={width} height={height} dpr={pixelDensity} frameloop="demand" camera={{ fov: shot.camera.fov }}>
       <ProductCamera position={shot.camera.position} />
       <color attach="background" args={[shot.background]} />
       <ambientLight {...shot.ambientLight} />
