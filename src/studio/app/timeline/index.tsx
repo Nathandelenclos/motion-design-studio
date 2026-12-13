@@ -1,15 +1,18 @@
 import { snapToBeat } from "../../../music/index.js";
-import { type CSSProperties, memo, useEffect, useRef, useState } from "react";
+import { type CSSProperties, memo, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { Comments, Preview } from "../client.js";
 import "./timeline.css";
 
 type AudioTrackItem = Preview["audio"][number];
 type Waveforms = Readonly<Partial<Record<number, readonly number[] | null>>>;
 const trackLabels = {
+  ruler: "Seconds",
+  comments: "Comments",
+  scenes: "Scenes",
   narration: "Narration",
   music: "Music",
   "sound-effects": "Sound effects",
-} satisfies Record<AudioTrackItem["track"], string>;
+};
 
 const emptyTracks = { narration: "No narration clips", music: "No music beds", "sound-effects": "No timed cues" };
 
@@ -27,6 +30,36 @@ function placeInRow(ends: number[], start: number, end: number) {
   ends[row] = end;
   return row + 1;
 }
+
+function TimelineLane({ lane, children }: { lane: keyof typeof trackLabels; children: ReactNode }) {
+  const label = useId();
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: Timeline lanes group read-only content and seek buttons outside a form.
+    <div className="timeline-row" data-lane={lane} role="group" aria-labelledby={label}>
+      <span className="timeline-label" id={label}>{trackLabels[lane]}</span>
+      {children}
+    </div>
+  );
+}
+
+const SecondsRuler = memo(function SecondsRuler({ duration, fps }: { duration: number; fps: number }) {
+  const seconds = duration / fps;
+  const interval = Math.ceil(seconds / 60);
+  return (
+    <TimelineLane lane="ruler">
+      <div className="timeline-axis">
+        {Array.from({ length: Math.ceil(seconds / interval) }, (_, index) => {
+          const second = index * interval;
+          return (
+            <span key={second} className="timeline-tick" style={{ insetInlineStart: framePosition(second * fps, duration) }}>
+              <span>{second}s</span>
+            </span>
+          );
+        })}
+      </div>
+    </TimelineLane>
+  );
+});
 
 const AudioTrack = memo(function AudioTrack({
   track,
@@ -47,8 +80,7 @@ const AudioTrack = memo(function AudioTrack({
     .sort((left, right) => left.from - right.from);
   const laneEnds: number[] = [];
   return (
-    <div className="timeline-row">
-      <span className="timeline-label">{trackLabels[track]}</span>
+    <TimelineLane lane={track}>
       <div className="timeline-axis">
         {items.length === 0 && (
           <span className="timeline-empty muted">
@@ -120,7 +152,7 @@ const AudioTrack = memo(function AudioTrack({
           );
         })}
       </div>
-    </div>
+    </TimelineLane>
   );
 });
 
@@ -148,23 +180,24 @@ export function Timeline({
   musicDucking: number;
 }) {
   const [follow, setFollow] = useState(true);
-  const scroll = useRef<HTMLDivElement>(null);
+  const scroll = useRef<HTMLElement>(null);
   const cursor = useRef<HTMLDivElement>(null);
+  const markerDescription = useId();
   const duration = preview.video.durationInFrames;
   const scenes = preview.scenes.filter(({ duration }) => duration > 0);
   const axisUnits = Math.max(1, (duration / preview.video.fps) * 2);
   const sceneRows: number[] = [];
-  const pins = new Map<number, { open: number; resolved: number }>();
-  for (const { startFrame, status: state } of comments ?? []) {
+  const pins = new Map<number, { open: number; resolved: number; ends: Set<number> }>();
+  for (const { startFrame, endFrame, status: state } of comments ?? []) {
     if (startFrame < duration) {
-      const pin = pins.get(startFrame) ?? { open: 0, resolved: 0 };
+      const pin = pins.get(startFrame) ?? { open: 0, resolved: 0, ends: new Set<number>() };
       pin[state]++;
+      pin.ends.add(endFrame);
       pins.set(startFrame, pin);
     }
   }
   const pinRows: number[] = [];
   const markerWidth = (2 * duration) / axisUnits;
-  const end = duration - 1;
   useEffect(() => {
     const viewport = scroll.current;
     const axis = cursor.current;
@@ -202,20 +235,68 @@ export function Timeline({
           {status}
         </p>
       )}
-      <div ref={scroll} className="timeline-scroll">
+      <section
+        ref={scroll}
+        className="timeline-scroll"
+        aria-label="Timeline tracks"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users can scroll the read-only tracks.
+        tabIndex={0}
+        onFocusCapture={({ target, currentTarget }) => {
+          if (target !== currentTarget && target.matches(":focus-visible")) {
+            target.scrollIntoView({ block: "nearest", inline: "nearest" });
+          }
+        }}
+      >
         <div
           className="timeline-content"
           style={{ "--timeline-units": axisUnits } as CSSProperties}
         >
-          <div className="timeline-row">
-            <span className="timeline-label">Frames</span>
-            <div className="timeline-axis timeline-ruler">
-              <span>0</span>
-              <span>{end}</span>
+          <SecondsRuler duration={duration} fps={preview.video.fps} />
+          <TimelineLane lane="comments">
+            <div className="timeline-axis">
+              {pins.size === 0 && (
+                <span className="timeline-empty muted">
+                  {commentsError ? "Unavailable" : comments ? "No comments yet" : "Loading comments…"}
+                </span>
+              )}
+              {[...pins]
+                .sort(([left], [right]) => left - right)
+                .map(([at, { open, resolved, ends }]) => {
+                  const count = open + resolved;
+                  const state = open && resolved ? "mixed" : resolved ? "resolved" : "open";
+                  const label = `${count} ${count === 1 ? "comment" : "comments"} at frame ${at} (${open} open, ${resolved} resolved)`;
+                  const ranges = [...ends].map((last) => frameRange(at, last - at + 1)).join(", ");
+                  const description = `${markerDescription}-${at}`;
+                  const alignEnd = at > duration / 2 && at + markerWidth > duration;
+                  const row = placeInRow(
+                    pinRows,
+                    alignEnd ? at - markerWidth : at,
+                    alignEnd ? at : at + markerWidth,
+                  );
+                  return (
+                    <button
+                      key={at}
+                      type="button"
+                      className="timeline-marker"
+                      data-end={alignEnd}
+                      style={{ insetInlineStart: framePosition(at, duration), gridRow: row }}
+                      aria-label={label}
+                      aria-describedby={description}
+                      title={`${label}\n${ranges}`}
+                      disabled={!ready}
+                      onClick={() => seek(at)}
+                    >
+                      <span aria-hidden="true">
+                        {state === "mixed" ? "◐" : state === "resolved" ? "✓" : "●"}
+                      </span>
+                      {count}
+                      <span id={description} hidden>{ranges}</span>
+                    </button>
+                  );
+                })}
             </div>
-          </div>
-          <div className="timeline-row">
-            <span className="timeline-label">Scenes</span>
+          </TimelineLane>
+          <TimelineLane lane="scenes">
             <div className="timeline-axis">
               {scenes.map(({ id, from, duration: length }) => {
                 const label = `${id}, ${frameRange(from, length)}`;
@@ -245,7 +326,7 @@ export function Timeline({
                 );
               })}
             </div>
-          </div>
+          </TimelineLane>
           <AudioTrack
             track="narration"
             audio={preview.audio}
@@ -267,47 +348,6 @@ export function Timeline({
             waveforms={waveforms}
             musicDucking={0}
           />
-          {pins.size > 0 && (
-            <div className="timeline-row">
-              <span className="timeline-label">Comments</span>
-              <div className="timeline-axis">
-                {[...pins]
-                  .sort(([left], [right]) => left - right)
-                  .map(([at, { open, resolved }]) => {
-                    const count = open + resolved;
-                    const state = open && resolved ? "mixed" : resolved ? "resolved" : "open";
-                    const label = `${count} ${count === 1 ? "comment" : "comments"} at frame ${at} (${open} open, ${resolved} resolved)`;
-                    const alignEnd = at > duration / 2 && at + markerWidth > duration;
-                    const row = placeInRow(
-                      pinRows,
-                      alignEnd ? at - markerWidth : at,
-                      alignEnd ? at : at + markerWidth,
-                    );
-                    return (
-                      <button
-                        key={at}
-                        type="button"
-                        className="timeline-marker"
-                        data-end={alignEnd}
-                        style={{
-                          insetInlineStart: framePosition(at, duration),
-                          gridRow: row,
-                        }}
-                        aria-label={label}
-                        title={label}
-                        disabled={!ready}
-                        onClick={() => seek(at)}
-                      >
-                        <span aria-hidden="true">
-                          {state === "mixed" ? "◐" : state === "resolved" ? "✓" : "●"}
-                        </span>
-                        {count}
-                      </button>
-                    );
-                  })}
-              </div>
-            </div>
-          )}
           <div ref={cursor} className="timeline-cursor" aria-hidden="true">
             <div
               className="timeline-playhead"
@@ -315,7 +355,7 @@ export function Timeline({
             />
           </div>
         </div>
-      </div>
+      </section>
       {commentsError && (
         <p className="muted" role="status">
           Comment markers unavailable. {commentsError}

@@ -70,6 +70,8 @@
   --color-warning: #ffd082;
   --color-success: #89e0b0;
   --color-info: #9ad8ff;
+  --color-track-music: #2dd4bf;
+  --color-track-comments: #f2a0cb;
 }
 
 :root[data-appearance="light"] {
@@ -97,6 +99,8 @@
   --color-warning: #7b4200;
   --color-success: #17613d;
   --color-info: #175a85;
+  --color-track-music: #11665d;
+  --color-track-comments: #8c3468;
 }
 
 @media (prefers-color-scheme: light) {
@@ -125,6 +129,8 @@
     --color-warning: #7b4200;
     --color-success: #17613d;
     --color-info: #175a85;
+    --color-track-music: #11665d;
+    --color-track-comments: #8c3468;
   }
 }
 
