@@ -1,5 +1,6 @@
 import { type ComponentType, createElement } from "react";
 import { type AnyZodObject, Composition, registerRoot } from "remotion";
+import { MusicBeds } from "../mix/interface/remotion/music-beds.js";
 import type { VideoComposition } from "../render/index.js";
 import { useProductShotPreset } from "../staging/interface/remotion/use-product-shot-preset.js";
 import {
@@ -43,7 +44,18 @@ function ThemedScene(
   { component, theme }: { component: ComponentType<VideoCompositionProps>; theme: Theme },
   props: VideoCompositionProps,
 ) {
-  return createElement(ThemeProvider, { theme }, createElement(component, props));
+  const { musicBeds, narration } = props.video;
+  return createElement(
+    ThemeProvider,
+    { theme },
+    createElement(component, props),
+    musicBeds &&
+      createElement(MusicBeds, {
+        beds: musicBeds,
+        narration: narration ?? [],
+        duckingAmount: theme.musicDucking,
+      }),
+  );
 }
 
 function VideoCompositions({ videos, component }: VideoCompositionsProps) {

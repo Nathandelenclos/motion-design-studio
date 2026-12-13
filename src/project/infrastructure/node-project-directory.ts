@@ -11,10 +11,18 @@ import {
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import process from "node:process";
-import type { ProjectContents, ProjectDirectory } from "../application/ports/project-directory.js";
+import type {
+  ProjectContents,
+  ProjectDirectory,
+  ProjectWriteResult,
+} from "../application/ports/project-directory.js";
 
 export class NodeProjectDirectory implements ProjectDirectory {
-  async write(directory: string, contents: ProjectContents, overwrite: boolean): Promise<void> {
+  async write(
+    directory: string,
+    contents: ProjectContents,
+    overwrite: boolean,
+  ): Promise<ProjectWriteResult> {
     const existing = await entry(directory);
     if (existing && !existing.isDirectory()) {
       throw new Error("The project path must be a directory.");
@@ -49,8 +57,21 @@ export class NodeProjectDirectory implements ProjectDirectory {
           throw new Error(`Cannot create project directory: ${path}.`);
         }
       }
-      const files = Object.entries(contents.files);
-      for (const [index, [path, content]] of files.entries()) {
+      const { audio, library, video } = contents.exampleMusic;
+      const keepLibrary = Boolean(await entry(join(directory, library.path)));
+      const generatedFiles = keepLibrary
+        ? contents.files
+        : { ...contents.files, [video.path]: video.content };
+      const files = [
+        ...(keepLibrary ? [] : [audio, library].map((file) => ({ ...file, replace: false }))),
+        ...Object.entries(generatedFiles).map(([path, content]) => ({
+          path,
+          content,
+          replace: overwrite,
+        })),
+      ];
+
+      for (const [index, { path, content }] of files.entries()) {
         const existing = await entry(join(directory, path));
         if (existing && !existing.isFile()) {
           throw new Error(`Cannot replace project file: ${path}.`);
@@ -66,12 +87,13 @@ export class NodeProjectDirectory implements ProjectDirectory {
           process.platform === "win32" ? resolve(directory, ".agents/skills") : "../.agents/skills";
         await symlink(target, claudeSkills, "junction");
       }
-      for (const [index, [path]] of files.entries()) {
+      for (const [index, { path, replace }] of files.entries()) {
         const staged = join(staging, String(index));
         const destination = join(directory, path);
-        if (overwrite) await rename(staged, destination);
+        if (replace) await rename(staged, destination);
         else await copyFile(staged, destination, constants.COPYFILE_EXCL);
       }
+      return keepLibrary ? { preservedMusicLibrary: library.path } : {};
     } finally {
       await rm(staging, { recursive: true, force: true });
     }

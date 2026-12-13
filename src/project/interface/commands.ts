@@ -7,7 +7,10 @@ const inputSchema = z.strictObject({
   force: z.boolean().default(false),
   install: z.boolean().default(true),
 });
-const outputSchema = z.strictObject({ created: z.literal(true) });
+const outputSchema = z.strictObject({
+  created: z.literal(true),
+  preservedMusicLibrary: z.string().optional(),
+});
 
 export function initCommand(createProject: CreateProjectUseCase) {
   return {
@@ -39,12 +42,12 @@ export function initCommand(createProject: CreateProjectUseCase) {
         throw new Error("Provide a project directory and valid init options.");
       }
       const directory = resolve(result.data.directory);
-      await createProject.execute({
+      const project = await createProject.execute({
         ...result.data,
         directory,
         name: basename(directory),
       });
-      return outputSchema.parse({ created: true });
+      return outputSchema.parse({ created: true, ...project });
     },
   };
 }

@@ -1,3 +1,5 @@
+import { type MusicBed, type NarrationInterval, placeMusicBed } from "../../../mix/index.js";
+import { musicLibraryPath, musicLibrarySchema } from "../../../music/index.js";
 import { videoFileSchema } from "../../../project/index.js";
 import {
   type CheckScriptUseCase,
@@ -14,6 +16,8 @@ export type VideoComposition = Readonly<{
   fps: number;
   codec: "h264";
   durationInFrames: number;
+  musicBeds?: readonly MusicBed[];
+  narration?: readonly NarrationInterval[];
 }>;
 
 type VideoCompositionError = Readonly<
@@ -27,7 +31,7 @@ type VideoCompositionError = Readonly<
       path: string;
     }
   | {
-      code: "invalid-video-file";
+      code: "invalid-video-file" | "invalid-music-library";
       path: string;
       fields: readonly Readonly<{ path: string; message: string }>[];
     }
@@ -58,6 +62,7 @@ export class PrepareVideoCompositionsUseCase {
 
     const videos: VideoComposition[] = [];
     const errors: VideoCompositionError[] = [];
+    let library: Awaited<ReturnType<typeof loadMusicLibrary>> | undefined;
     for (const { slug, contents } of files) {
       const path = `videos/${slug}/video.json`;
       if (!/^[a-zA-Z0-9\u4e00-\u9fff-]+$/.test(slug)) {
@@ -90,7 +95,7 @@ export class PrepareVideoCompositionsUseCase {
         continue;
       }
 
-      const { title, format, fps, render } = parsed.data;
+      const { title, format, fps, render, musicBeds = [] } = parsed.data;
       const scriptPath = `videos/${slug}/script.json`;
       let script: Script;
       try {
@@ -114,6 +119,69 @@ export class PrepareVideoCompositionsUseCase {
         continue;
       }
 
+      const beds: MusicBed[] = [];
+      if (musicBeds.length > 0) {
+        if (!library) {
+          library = await loadMusicLibrary(this.videoFiles, projectDirectory);
+          if (!library.success) {
+            errors.push({
+              code: "invalid-music-library",
+              path: musicLibraryPath,
+              fields: library.fields,
+            });
+          }
+        }
+        if (!library.success) continue;
+
+        const { tracks } = library;
+        const previousErrors = errors.length;
+        for (const [index, bed] of musicBeds.entries()) {
+          if (!Object.hasOwn(tracks, bed.trackId)) {
+            errors.push({
+              code: "invalid-video-file",
+              path,
+              fields: [
+                {
+                  path: `musicBeds.${index}.trackId`,
+                  message: "Unknown music track.",
+                },
+              ],
+            });
+            continue;
+          }
+          const { file } = tracks[bed.trackId];
+          if (!(await this.videoFiles.hasMusicFile(projectDirectory, file))) {
+            errors.push({
+              code: "invalid-music-library",
+              path: musicLibraryPath,
+              fields: [
+                {
+                  path: `tracks.${bed.trackId}.file`,
+                  message: "Music file is missing or is not a regular file.",
+                },
+              ],
+            });
+            continue;
+          }
+          const placement = placeMusicBed(file, bed, { fps, durationInFrames });
+          if (!placement) {
+            errors.push({
+              code: "invalid-video-file",
+              path,
+              fields: [
+                {
+                  path: `musicBeds.${index}.startSeconds`,
+                  message: "Music bed does not overlap a video frame.",
+                },
+              ],
+            });
+            continue;
+          }
+          beds.push(placement);
+        }
+        if (errors.length !== previousErrors) continue;
+      }
+
       videos.push({
         id: slug,
         title,
@@ -121,8 +189,36 @@ export class PrepareVideoCompositionsUseCase {
         fps,
         codec: render.codec,
         durationInFrames,
+        ...(beds.length > 0 && { musicBeds: beds }),
       });
     }
     return { videos, errors };
   }
+}
+
+async function loadMusicLibrary(files: VideoFiles, directory: string) {
+  const contents = await files.readMusicLibrary(directory);
+  if (contents === null) {
+    return {
+      success: false,
+      fields: [{ path: "", message: "Cannot read the music library file." }],
+    } as const;
+  }
+
+  let data: unknown;
+  try {
+    data = JSON.parse(contents);
+  } catch {
+    return { success: false, fields: [{ path: "", message: "Expected valid JSON." }] } as const;
+  }
+
+  const parsed = musicLibrarySchema.safeParse(data);
+  if (parsed.success) return { success: true, tracks: parsed.data.tracks } as const;
+  return {
+    success: false,
+    fields: parsed.error.issues.map((issue) => ({
+      path: issue.path.map(String).join("."),
+      message: issue.message,
+    })),
+  } as const;
 }

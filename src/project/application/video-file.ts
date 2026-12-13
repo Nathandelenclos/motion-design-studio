@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { musicBedSchema } from "../../music/index.js";
 
 export const videoFileSchema = z.strictObject({
   $schema: z.string(),
@@ -9,4 +10,5 @@ export const videoFileSchema = z.strictObject({
   }),
   fps: z.int().positive().max(240),
   render: z.strictObject({ codec: z.literal("h264") }),
+  musicBeds: z.array(musicBedSchema).optional(),
 });

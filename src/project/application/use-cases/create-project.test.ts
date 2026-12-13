@@ -3,7 +3,7 @@ import { CreateProjectUseCase } from "./create-project.js";
 
 describe("create a project", () => {
   it.each([true, false])("installs dependencies only when requested (%s)", async (install) => {
-    const write = vi.fn(async () => undefined);
+    const write = vi.fn(async () => ({}));
     const installDependencies = vi.fn(async () => {
       expect(write).toHaveBeenCalledOnce();
     });
