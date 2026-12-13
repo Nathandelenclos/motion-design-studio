@@ -122,6 +122,7 @@ ul {
 button,
 .button,
 select,
+textarea,
 input:not([type="range"]) {
   display: inline-flex;
   align-items: center;
@@ -345,6 +346,33 @@ dt {
 }
 dd {
   margin: 0;
+}
+.comment-form,
+.comment-form label {
+  display: grid;
+  gap: var(--space-2);
+}
+.comment-form {
+  margin-block: var(--space-3);
+}
+.comment-form input,
+.comment-form textarea {
+  min-width: 0;
+  width: 100%;
+}
+.comment-form textarea {
+  resize: vertical;
+}
+.comment-history {
+  display: grid;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+.comment-history p {
+  white-space: pre-wrap;
+}
+.comments dialog p {
+  overflow-wrap: anywhere;
 }
 dialog {
   width: min(28rem, calc(100% - var(--space-5)));

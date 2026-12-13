@@ -13,6 +13,7 @@ import {
   type StudioMessage,
 } from "../../protocol.js";
 import type { Preview, Project, StudioClient, Video } from "../client.js";
+import { CommentsPanel } from "../comments/index.js";
 import { VideoErrors } from "../project-home/index.js";
 import { clampFrame, frameAtTime, shortcutAction } from "./transport.js";
 
@@ -241,7 +242,7 @@ function PreviewArea({
     }
   };
   const failed = error || (status?.failed ? "This video could not be previewed." : "");
-  return (
+  const preview = (
     <section className="panel preview" aria-labelledby="preview-title">
       <div className="section-heading">
         <h2 id="preview-title">Preview</h2>
@@ -342,6 +343,33 @@ function PreviewArea({
       </section>
     </section>
   );
+  return (
+    <>
+      {preview}
+      <aside className="panel inspector" aria-labelledby="details">
+        <h2 id="details">Details</h2>
+        <dl>
+          <dt>Resolution</dt>
+          <dd>
+            {video.format.width} × {video.format.height}
+          </dd>
+          <dt>Frame rate</dt>
+          <dd>{video.fps} fps</dd>
+          <dt>Duration</dt>
+          <dd>{(video.durationInFrames / video.fps).toFixed(2)} s</dd>
+        </dl>
+        <CommentsPanel
+          client={client}
+          videoSlug={video.id}
+          revision={revision}
+          frame={frame}
+          duration={duration}
+          seek={seek}
+          canSeek={ready}
+        />
+      </aside>
+    </>
+  );
 }
 
 export function VideoWorkspace({
@@ -376,19 +404,6 @@ export function VideoWorkspace({
           <VideoErrors errors={project.errors} />
         </nav>
         <PreviewArea key={video.id} video={video} client={client} revision={revision} />
-        <aside className="panel inspector" aria-labelledby="details">
-          <h2 id="details">Details</h2>
-          <dl>
-            <dt>Resolution</dt>
-            <dd>
-              {video.format.width} × {video.format.height}
-            </dd>
-            <dt>Frame rate</dt>
-            <dd>{video.fps} fps</dd>
-            <dt>Duration</dt>
-            <dd>{(video.durationInFrames / video.fps).toFixed(2)} s</dd>
-          </dl>
-        </aside>
       </div>
     </>
   );
