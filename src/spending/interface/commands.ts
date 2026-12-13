@@ -65,6 +65,7 @@ export function costsCommand(openSpending: OpenSpending) {
 		inputSchema: costsInput,
 		outputSchema: costsOutput,
 		effects: ["read"] as const,
+		mcpRead: true,
 		cli: { usage: "costs", flags: {}, json: false },
 		async run(input: unknown, scope: ProjectScope) {
 			if (!costsInput.safeParse(input).success) {

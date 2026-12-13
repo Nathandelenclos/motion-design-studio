@@ -1,5 +1,20 @@
 import type { z } from "zod";
 
+export type DispatchErrorCode = CommandError["code"] | "budget-exceeded" | "unknown-command";
+
+export type McpProjectScope = Readonly<{ project: string; projectRoot: string; entryPoint: "mcp" }>;
+
+export type McpReadCommand = {
+  name: string;
+  description: string;
+  inputSchema: z.ZodType;
+  outputSchema: z.ZodType;
+  effects: readonly string[];
+  cliOnly?: boolean;
+  mcpRead?: boolean;
+  run(input: unknown, scope: McpProjectScope): Promise<unknown>;
+};
+
 export class CommandError extends Error {
   constructor(
     readonly code:

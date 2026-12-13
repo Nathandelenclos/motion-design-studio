@@ -329,6 +329,10 @@ export async function runCli(
       stdoutIsTTY: scope.terminal?.stdoutIsTTY ?? process.stdout.isTTY,
     });
   }
+  if (name === "mcp") {
+    const { runMcp } = await import("../mcp/launch.js");
+    return runMcp(commandArgs, output, scope.project ?? process.cwd());
+  }
   const catalog = Object.values(commands);
   const command = catalog.find((entry) => entry.name === name);
   if (!command) {
@@ -338,6 +342,7 @@ export async function runCli(
       [
         ...catalog.map((entry) => `  ${entry.name}  ${entry.description}`),
         "  studio  Open the local Studio",
+        "  mcp  Start a project MCP server over stdio",
       ].join("\n"),
     );
   }

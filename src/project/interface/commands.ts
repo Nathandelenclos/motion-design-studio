@@ -27,6 +27,7 @@ export function initCommand(createProject: CreateProjectUseCase) {
     inputSchema,
     outputSchema,
     effects: ["write-project-files", "runs-code"] as const,
+    cliOnly: true,
     confirmation: { overwrite: "force", execute: "install" } as const,
     cli: {
       positional: "directory",

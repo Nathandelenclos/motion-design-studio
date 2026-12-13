@@ -44,6 +44,7 @@ import { FileSpendingStore } from "../spending/infrastructure/file-spending-stor
 import { themeCommand, themeWriteCommand } from "../theme/index.js";
 import { WriteProjectDocumentUseCase } from "./application/use-cases/write-project-document.js";
 import { NodeDocumentWriter } from "./infrastructure/node-document-writer.js";
+import { createReadDispatcher } from "./read-dispatcher.js";
 
 import { CommandError } from "./command.js";
 
@@ -183,3 +184,10 @@ export function composeStudio(
 export function previewBundler(project: string, work: string, entry: string, runtime: string) {
   return new RspackPreviewBundler(project, work, entry, runtime);
 }
+
+export const composeMcpCatalog = (project: string, allowedNames?: readonly string[]) =>
+  createReadDispatcher(
+    Object.values(commands).filter((command) => "mcpRead" in command),
+    { project, projectRoot: project, entryPoint: "mcp" },
+    allowedNames,
+  );
