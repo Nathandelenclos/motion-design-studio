@@ -75,25 +75,33 @@ describe("render job queue", () => {
     ]));
   });
 
-  it("rejects repeat starts while the same target is rendering or queued", async () => {
-    const { queue, workers } = renderQueue();
+  it("rejects repeat starts while the same target is rendering or queued", () => {
+    const { queue } = renderQueue();
     const first = queue.enqueue(intro);
     const second = queue.enqueue(demo);
     expect(queue.enqueue(intro)).toEqual({ ok: false, reason: "duplicate-target" });
     expect(queue.enqueue(demo)).toEqual({ ok: false, reason: "duplicate-target" });
     expect(queue.snapshot().rendering?.id).toBe(first.ok && first.id);
     expect(queue.snapshot().queued.map(({ id }) => id)).toEqual([second.ok && second.id]);
+  });
+
+  it("accepts a repeat start after the previous render of that target completes", async () => {
+    const { queue, workers } = renderQueue();
+    queue.enqueue(intro);
+    queue.enqueue(demo);
 
     await vi.waitFor(() => expect(workers).toHaveLength(1));
     workers[0].cleanup.resolve(intro);
     await vi.waitFor(() => expect(workers).toHaveLength(2));
     expect(queue.enqueue(intro)).toMatchObject({ ok: true });
-    const shutdown = queue.shutdown();
-    workers[1].cleanup.reject(workers[1].signal.reason);
-    await shutdown;
+
+    workers[1].cleanup.resolve(demo);
+    await vi.waitFor(() => expect(workers).toHaveLength(3));
+    workers[2].cleanup.resolve(intro);
+    await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
   });
 
-  it("bounds queued jobs independently of recent results and evicts the oldest result first", async () => {
+  it("bounds queued jobs independently of recent results", async () => {
     const { queue, workers } = renderQueue(1, 1);
     queue.enqueue(intro);
     queue.enqueue(demo);
@@ -106,10 +114,24 @@ describe("render job queue", () => {
 
     workers[1].cleanup.resolve(demo);
     await vi.waitFor(() => expect(workers).toHaveLength(3));
-    expect(queue.snapshot().recent.map(({ target }) => target)).toEqual([demo]);
     expect(queue.snapshot().rendering?.target).toBe(credits);
     workers[2].cleanup.resolve(credits);
     await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
+  });
+
+  it("evicts the oldest result when recent results reach their limit", async () => {
+    const { queue, workers } = renderQueue(2, 1);
+    queue.enqueue(intro);
+    queue.enqueue(demo);
+
+    await vi.waitFor(() => expect(workers).toHaveLength(1));
+    workers[0].cleanup.resolve(intro);
+    await vi.waitFor(() => expect(workers).toHaveLength(2));
+    expect(queue.snapshot().recent.map(({ target }) => target)).toEqual([intro]);
+
+    workers[1].cleanup.resolve(demo);
+    await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
+    expect(queue.snapshot().recent.map(({ target }) => target)).toEqual([demo]);
   });
 
   it("closes admission, drops queued jobs and waits for cancellation cleanup on shutdown", async () => {
