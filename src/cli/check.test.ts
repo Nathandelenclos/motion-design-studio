@@ -99,7 +99,7 @@ afterEach(async () => {
 });
 
 describe("check command", () => {
-	it("writes ordered midpoint stills and a contact sheet with the measured loudness", async () => {
+	it("writes ordered midpoint stills and a contact sheet", async () => {
 		const root = join(project, "project");
 		const scenePath = join(root, videoPath, "scenes/intro.tsx");
 		const scene = await readFile(scenePath, "utf8");
@@ -113,12 +113,8 @@ describe("check command", () => {
 			"write-project-files",
 		]);
 		expect(bundle).toHaveBeenCalledTimes(1);
-		expect(renderMedia).toHaveBeenCalledWith(
-			expect.objectContaining({ codec: "wav" }),
-		);
 		expect(close).toHaveBeenCalledTimes(1);
 		const report = JSON.parse(output.log.mock.lastCall?.[0]);
-		expect(report.loudnessLufs).toBe(-18.2);
 		expect(report.stills.map(({ frame }: { frame: number }) => frame)).toEqual([
 			15, 52,
 		]);
@@ -132,15 +128,59 @@ describe("check command", () => {
 			expect(await readFile(join(root, path), "utf8")).toBe(String(frame));
 	});
 
+	it("reports the integrated loudness of the rendered mix", async () => {
+		const root = join(project, "project");
+		expect(await runCli(["check", "example", "--json"], output, root)).toBe(0);
+		expect(renderMedia).toHaveBeenCalledWith(
+			expect.objectContaining({ codec: "wav" }),
+		);
+		expect(JSON.parse(output.log.mock.lastCall?.[0]).loudnessLufs).toBe(-18.2);
+	});
+
+	it.each([
+		"<div style={{ border: 0, outline: 0, background: 0 }} />",
+		'<div>{["#100", "#2026", "lab(s)"].join(" ")}</div>',
+		'{ const data = { Date: "Monday", colorStops: 3 }; return <div>{data.Date}</div>; }',
+	])("accepts scene text and layout %s", async (scene) => {
+		const root = join(project, "project");
+		await writeFile(
+			join(root, videoPath, "scenes/intro.tsx"),
+			`export default () => ${scene};`,
+		);
+		expect(await runCli(["check", "example"], output, root)).toBe(0);
+	});
+
 	it.each([
 		['<div style={{ color: "#fff" }} />', "Use a theme token for colors."],
 		['<rect fill="rebeccapurple" />', "Use a theme token for colors."],
+		[
+			'<div style={{ border: "1px solid red" }} />',
+			"Use a theme token for colors.",
+		],
+		[
+			'<div style={{ color: true ? `red` : "blue" }} />',
+			"Use a theme token for colors.",
+		],
+		[
+			'{ const colors = ["red", "blue"]; return <div>{colors[0]}</div>; }',
+			"Use a theme token for colors.",
+		],
+		[
+			'{ const fill = (color = "red") => color; return <div>{fill()}</div>; }',
+			"Use a theme token for colors.",
+		],
 		[
 			'<div style={{ background: "linear-gradient(#fff, currentColor)" }} />',
 			"Use a theme token for colors.",
 		],
 		["Math.random()", "Use seeded randomness instead of Math.random."],
 		["Math['random']()", "Use seeded randomness instead of Math.random."],
+		["window.Math.random()", "Use seeded randomness instead of Math.random."],
+		["Math[`random`]()", "Use seeded randomness instead of Math.random."],
+		[
+			"{ const { random } = Math; return random(); }",
+			"Use seeded randomness instead of Math.random.",
+		],
 		["Date.now()", "Use the frame clock instead of Date."],
 		["new Date()", "Use the frame clock instead of Date."],
 		["globalThis['Date'].now()", "Use the frame clock instead of Date."],

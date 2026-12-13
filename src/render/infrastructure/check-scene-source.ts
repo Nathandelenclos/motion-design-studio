@@ -21,9 +21,10 @@ const colorNames = new Set(
   turquoise violet wheat white whitesmoke yellow yellowgreen`.split(/\s+/),
 );
 const colorProperty =
-	/(?:color|^(?:fill|stroke|background|border|outline|shadow)$)/i;
+	/(?:colou?rs?$|^(?:palette|fill|stroke|background|border(?:top|right|bottom|left)?|outline|(?:box|text)?shadow)$)/i;
 const colorLiteral =
-	/(?:^|[\s,(])#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})(?=$|[\s,;)]|\s*!important)|\b(?:rgba?|hsla?|hwb|(?:ok)?(?:lab|lch)|color)\([^()]+\)/i;
+	/(?:^|[\s,(])#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})(?=$|[\s,;)]|!important)|\b(?:rgba?|hsla?|hwb|(?:ok)?(?:lab|lch))\(\s*[-+.\d]|\bcolor\(\s*[a-z-]+\s+[-+.\d]/i;
+const globalObjects = new Set(["globalThis", "window", "self"]);
 
 type SyntaxNode = {
 	type: string;
@@ -40,12 +41,62 @@ function isSyntaxNode(value: unknown): value is SyntaxNode {
 	);
 }
 
+function literalText(node: SyntaxNode): string | undefined {
+	if (node.type === "Literal" && typeof node.value === "string")
+		return node.value;
+	if (
+		node.type === "TemplateElement" &&
+		typeof node.value === "object" &&
+		node.value !== null &&
+		"cooked" in node.value &&
+		typeof node.value.cooked === "string"
+	) {
+		return node.value.cooked;
+	}
+}
+
 function syntaxName(value: unknown): string | undefined {
 	if (!isSyntaxNode(value)) return;
 	if (value.type === "Identifier" && typeof value.name === "string")
 		return value.name;
-	if (value.type === "Literal" && typeof value.value === "string")
-		return value.value;
+	if (
+		value.type === "TemplateLiteral" &&
+		Array.isArray(value.quasis) &&
+		value.quasis.length === 1
+	) {
+		const [part] = value.quasis;
+		if (isSyntaxNode(part)) return literalText(part);
+	}
+	return literalText(value);
+}
+
+function propertyName(
+	property: unknown,
+	computed: unknown,
+): string | undefined {
+	if (computed && isSyntaxNode(property) && property.type === "Identifier")
+		return;
+	return syntaxName(property);
+}
+
+function isGlobal(value: unknown, name: string) {
+	if (!isSyntaxNode(value)) return false;
+	return (
+		(value.type === "Identifier" && value.name === name) ||
+		(value.type === "MemberExpression" &&
+			propertyName(value.property, value.computed) === name &&
+			globalObjects.has(syntaxName(value.object) ?? ""))
+	);
+}
+
+function hasHardCodedColor(text: string) {
+	const value = text
+		.toLowerCase()
+		.replace(/\burl\([^)]*\)|\bvar\(\s*--[\w-]+/g, "");
+	return (
+		colorLiteral.test(value) ||
+		(value.match(/[a-z]+/g) ?? []).some((word) => colorNames.has(word))
+	);
 }
 
 export async function checkSceneSource(
@@ -54,6 +105,7 @@ export async function checkSceneSource(
 ) {
 	const { BundlerInternals, webpack } = await import("@remotion/bundler");
 	const source = await readFile(absolutePath, "utf8");
+	const lines = source.split(/\r\n|[\r\n\u2028\u2029]/);
 	const { code, map } = await BundlerInternals.esbuild
 		.transform(source, {
 			loader: "tsx",
@@ -77,54 +129,64 @@ export async function checkSceneSource(
 	});
 	parser.parse(code, { source: code } as Parameters<typeof parser.parse>[1]);
 
-	function visit(value: unknown, parent?: SyntaxNode): void {
+	function visit(
+		value: unknown,
+		parent?: SyntaxNode,
+		colorValue = false,
+	): void {
 		if (Array.isArray(value)) {
-			for (const child of value) visit(child, parent);
+			for (const child of value) visit(child, parent, colorValue);
 			return;
 		}
 		if (!isSyntaxNode(value)) return;
 		let message: string | undefined;
-		if (value.type === "Identifier" && value.name === "Date") {
+		if (
+			isGlobal(value, "Date") &&
+			!(parent?.type === "MemberExpression" && parent.property === value) &&
+			!(parent?.type === "Property" && parent.key === value)
+		) {
 			message = "Use the frame clock instead of Date.";
 		}
-		if (value.type === "MemberExpression") {
-			const name = syntaxName(value.property);
-			const receiver = value.object;
-			if (name === "Date" && syntaxName(receiver) === "globalThis") {
-				message = "Use the frame clock instead of Date.";
-			}
-			if (
-				name === "random" &&
-				(syntaxName(receiver) === "Math" ||
-					(isSyntaxNode(receiver) &&
-						receiver.type === "MemberExpression" &&
-						syntaxName(receiver.object) === "globalThis" &&
-						syntaxName(receiver.property) === "Math"))
-			) {
-				message = "Use seeded randomness instead of Math.random.";
-			}
+		if (
+			value.type === "MemberExpression" &&
+			isGlobal(value.object, "Math") &&
+			propertyName(value.property, value.computed) === "random"
+		) {
+			message = "Use seeded randomness instead of Math.random.";
 		}
-		if (value.type === "Literal") {
-			const key =
-				parent?.type === "Property" && parent.value === value
-					? parent.key
-					: parent?.type === "VariableDeclarator"
-						? parent.id
-						: undefined;
-			const colorContext = colorProperty.test(syntaxName(key) ?? "");
+		if (
+			value.type === "VariableDeclarator" &&
+			isGlobal(value.init, "Math") &&
+			isSyntaxNode(value.id) &&
+			value.id.type === "ObjectPattern" &&
+			Array.isArray(value.id.properties) &&
+			value.id.properties.some(
+				(property: unknown) =>
+					isSyntaxNode(property) &&
+					property.type === "Property" &&
+					propertyName(property.key, property.computed) === "random",
+			)
+		) {
+			message = "Use seeded randomness instead of Math.random.";
+		}
+		const start = value.loc?.start;
+		const origin = start && sourceMap.findEntry(start.line - 1, start.column);
+		if (colorValue) {
+			const text = literalText(value);
 			if (
-				(typeof value.value === "string" &&
-					(colorLiteral.test(value.value.replace(/\burl\([^)]*\)/gi, "")) ||
-						(colorContext &&
-							colorNames.has(value.value.trim().toLowerCase())))) ||
-				(typeof value.value === "number" && colorContext)
+				(text !== undefined && hasHardCodedColor(text)) ||
+				(value.type === "Literal" &&
+					typeof value.value === "number" &&
+					origin &&
+					"originalLine" in origin &&
+					/^0x[\da-f]{1,6}\b/i.test(
+						lines[origin.originalLine]?.slice(origin.originalColumn) ?? "",
+					))
 			) {
 				message = "Use a theme token for colors.";
 			}
 		}
 		if (message) {
-			const start = value.loc?.start;
-			const origin = start && sourceMap.findEntry(start.line - 1, start.column);
 			const line =
 				origin && "originalLine" in origin ? `:${origin.originalLine + 1}` : "";
 			throw new RenderError(
@@ -132,6 +194,25 @@ export async function checkSceneSource(
 				`${relativePath}${line} ${message}`,
 			);
 		}
-		for (const child of Object.values(value)) visit(child, value);
+
+		for (const [field, child] of Object.entries(value)) {
+			const key =
+				value.type === "Property" && field === "value"
+					? value.key
+					: value.type === "VariableDeclarator" && field === "init"
+						? value.id
+						: value.type === "AssignmentPattern" && field === "right"
+							? value.left
+							: undefined;
+			const isColor =
+				colorProperty.test(syntaxName(key) ?? "") ||
+				(colorValue &&
+					((value.type === "ConditionalExpression" &&
+						(field === "consequent" || field === "alternate")) ||
+						value.type === "LogicalExpression" ||
+						value.type === "ArrayExpression" ||
+						(value.type === "TemplateLiteral" && field === "quasis")));
+			visit(child, value, isColor);
+		}
 	}
 }

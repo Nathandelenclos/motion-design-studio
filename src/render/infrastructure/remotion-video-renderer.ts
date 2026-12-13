@@ -114,16 +114,16 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 	}
 
 	async check(input: Parameters<VideoChecker["check"]>[0]) {
-		const { video, reportProgress } = input;
+		const { video, midpoints, reportProgress } = input;
 		return this.withVideoBundle(input, async ({ work, out, serveUrl, browserOptions }) => {
 			const { ensureBrowser, openBrowser, renderMedia, renderStill, selectComposition } = await import("@remotion/renderer");
 			const directory = `check-${randomUUID()}`;
 			const artifacts = join(work, "artifacts");
 			const projectPath = `videos/${video.id}/out/${directory}`;
 			const contactSheet = "contact-sheet.png";
-			const stills = video.scenes.map(({ id, from, durationInFrames }, index) => ({
-				sceneId: id,
-				frame: from + Math.floor(durationInFrames / 2),
+			const stills = midpoints.map(({ sceneId, frame }, index) => ({
+				sceneId,
+				frame,
 				file: `scene-${index + 1}.png`,
 			}));
 			await mkdir(artifacts);
