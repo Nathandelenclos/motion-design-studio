@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { type BigIntStats, constants } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { alignmentReceiptDirectory, alignmentReceiptPath } from "../../narration/index.js";
@@ -15,6 +15,7 @@ import { publishFile } from "./publish-file.js";
 const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const maxEntries = 4096;
 const maxFingerprintBytes = 2 * 1024 ** 3;
+export const maxRenderMediaBytes = 2 * 1024 ** 3;
 const textInputs = /\.(?:[cm]?[jt]s|[jt]sx|jsonc?|ya?ml|toml|css|scss|less|html?|svg|mdx?|txt|csv|xml|gltf|glsl|vert|frag|wgsl|lock)$/i;
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const sourcePath = z.string().min(1).max(1024).refine((path) =>
@@ -34,7 +35,7 @@ function receiptInputs(fingerprint: string, extension: string) {
     : fingerprint;
 }
 
-async function localEntry(path: string) {
+export async function localEntry(path: string) {
   const entry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
     return null;
@@ -45,12 +46,15 @@ async function localEntry(path: string) {
   return entry;
 }
 
-async function fileDigest(path: string, limit: number, normalizeText = false, readStartedAt?: number) {
+async function fileDigest(
+  path: string, limit: number, normalizeText = false, readStartedAt?: number, expected?: BigIntStats,
+) {
   const file = await open(path, readFlags);
   try {
-    const before = await file.stat();
+    const before = await file.stat({ bigint: true });
     if (!before.isFile() || before.size > limit || (await realpath(path)) !== path ||
-        (readStartedAt !== undefined && Math.floor(before.ctimeMs) > readStartedAt)) {
+        (expected && !sameRenderFile(before, expected)) ||
+        (readStartedAt !== undefined && before.ctimeMs > readStartedAt)) {
       throw new Error("Expected a local render file within the fingerprint limit.");
     }
     const hash = createHash("sha256");
@@ -74,8 +78,8 @@ async function fileDigest(path: string, limit: number, normalizeText = false, re
       hash.update(chunk);
       addText(chunk);
     }
-    const after = await file.stat();
-    if (before.size !== bytes || before.size !== after.size || before.ctimeMs !== after.ctimeMs) {
+    const after = await file.stat({ bigint: true });
+    if (before.size !== BigInt(bytes) || before.size !== after.size || before.ctimeNs !== after.ctimeNs) {
       throw new Error("A render file changed while being read.");
     }
     addText();
@@ -96,13 +100,65 @@ async function fingerprintImports(root: string, paths: readonly string[], readSt
   return hash.digest("hex");
 }
 
-async function readReceipt(path: string) {
+async function readReceipt(path: string, revision?: string) {
   try {
     if (!(await localEntry(path))?.isFile()) return null;
-    return receiptSchema.safeParse(JSON.parse(await readDocument(path) ?? "null")).data ?? null;
+    const contents = await readDocument(path);
+    if (contents === null || (revision && createHash("sha256").update(contents).digest("hex") !== revision)) return null;
+    return receiptSchema.safeParse(JSON.parse(contents)).data ?? null;
   } catch {
     return null;
   }
+}
+
+export async function renderFileStat(path: string) {
+  const entry = await lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+  if (entry && (!entry.isFile() || entry.nlink !== 1n || (await realpath(path)) !== path)) {
+    throw new Error("Expected an unshared regular render file.");
+  }
+  return entry;
+}
+
+export function sameRenderFile(current: BigIntStats | null, expected: BigIntStats, moved = false) {
+  return current?.isFile() && current.nlink === 1n && current.dev === expected.dev && current.ino === expected.ino &&
+    current.size === expected.size && current.mtimeNs === expected.mtimeNs && (moved || current.ctimeNs === expected.ctimeNs);
+}
+
+export async function inspectRenderFile(path: string, limit: number) {
+  const before = await renderFileStat(path);
+  if (!before) return null;
+  const { digest } = await fileDigest(path, limit, false, undefined, before);
+  if (!sameRenderFile(await renderFileStat(path), before)) {
+    throw new Error("The render file changed during verification.");
+  }
+  return { digest, stat: before };
+}
+
+async function matchesReceiptInputs(root: string, output: string, receipt: z.infer<typeof receiptSchema>, inputs: string | null) {
+  return inputs !== null && receipt.inputs === receiptInputs(inputs, extname(output)) &&
+    await fingerprintImports(root, receipt.imports.paths).catch(() => null) === receipt.imports.fingerprint;
+}
+
+export async function canRestoreRenderReceipt(
+  root: string, output: string, path: string, inputs: string | null, media: string | null, revision: string,
+) {
+  const receipt = await readReceipt(path, revision);
+  return !!receipt && receipt.media === media && await matchesReceiptInputs(root, output, receipt, inputs);
+}
+
+export async function renderReceiptContents(
+  root: string, output: string, fingerprint: string, sources: Parameters<RenderArtifacts["record"]>[3], mediaDigest?: string,
+) {
+  const paths = z.array(sourcePath).max(maxEntries).parse([...new Set(sources.paths)].sort());
+  const imports = await fingerprintImports(root, paths, sources.readStartedAt);
+  const media = mediaDigest ?? (await fileDigest(join(root, output), maxFingerprintBytes)).digest;
+  const contents = JSON.stringify({
+    version: 1, inputs: receiptInputs(fingerprint, extname(output)), media, imports: { paths, fingerprint: imports },
+  });
+  if (Buffer.byteLength(contents) < maxDocumentBytes) return `${contents}\n`;
 }
 
 export class NodeRenderArtifacts implements RenderArtifacts {
@@ -167,9 +223,7 @@ export class NodeRenderArtifacts implements RenderArtifacts {
       if (!receipt) continue;
       verified = true;
       if (inputs === undefined) inputs = await this.fingerprint(root, videoSlug);
-      if (inputs === null || receipt.inputs !== receiptInputs(inputs, `.${extension}`)) continue;
-      const imports = await fingerprintImports(root, receipt.imports.paths).catch(() => null);
-      if (imports !== receipt.imports.fingerprint) continue;
+      if (!(await matchesReceiptInputs(root, name, receipt, inputs))) continue;
       const media = await fileDigest(join(out, name), maxFingerprintBytes).catch(() => null);
       if (media?.digest === receipt.media) return { verified: true, matches: true };
     }
@@ -185,16 +239,11 @@ export class NodeRenderArtifacts implements RenderArtifacts {
       if (error.code !== "EEXIST") throw error;
     });
     if (!(await localEntry(directory))?.isDirectory()) return;
-    const paths = z.array(sourcePath).max(maxEntries).parse([...new Set(sources.paths)].sort());
-    const imports = await fingerprintImports(root, paths, sources.readStartedAt);
-    const media = await fileDigest(join(root, output), maxFingerprintBytes);
-    const receipt = JSON.stringify({
-      version: 1, inputs: receiptInputs(fingerprint, extname(output)), media: media.digest, imports: { paths, fingerprint: imports },
-    });
-    if (Buffer.byteLength(receipt) >= maxDocumentBytes) return;
+    const receipt = await renderReceiptContents(root, output, fingerprint, sources);
+    if (!receipt) return;
     const stage = join(directory, `.${randomUUID()}.tmp`);
     try {
-      await writeFile(stage, `${receipt}\n`, { flag: "wx" });
+      await writeFile(stage, receipt, { flag: "wx" });
       await publishFile(stage, join(video, renderReceiptPath(basename(output))));
     } finally {
       await rm(stage, { force: true });
