@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import type { RenderJobRenderer } from "./ports/render-job-renderer.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { RenderJobError, type RenderJobRenderer } from "./ports/render-job-renderer.js";
 import { RenderJobQueue } from "./render-job-queue.js";
 
 const projectDirectory = "/projects/demo";
@@ -8,12 +8,18 @@ const demo = "videos/demo/out/video.mp4";
 const credits = "videos/credits/out/video.mp4";
 
 function renderQueue(queued = 2, recent = 2, launchId = "launch-1") {
-  const workers: Array<{ target: string; signal: AbortSignal; cleanup: PromiseWithResolvers<string> }> = [];
+  const workers: Array<Parameters<RenderJobRenderer["render"]>[0] & {
+    cleanup: PromiseWithResolvers<string>;
+    publish(): void;
+  }> = [];
   const renderer: RenderJobRenderer = {
     render(input) {
       expect(input.projectDirectory).toBe(projectDirectory);
       const cleanup = Promise.withResolvers<string>();
-      workers.push({ target: input.target, signal: input.signal, cleanup });
+      workers.push({ ...input, cleanup, publish() {
+        expect(input.beginPublication()).toBe(true);
+        cleanup.resolve(input.target);
+      } });
       return cleanup.promise;
     },
   };
@@ -21,6 +27,8 @@ function renderQueue(queued = 2, recent = 2, launchId = "launch-1") {
 }
 
 describe("render job queue", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
   it("starts distinct targets in FIFO order even when a render fails", async () => {
     const { queue, workers } = renderQueue();
     queue.enqueue(intro);
@@ -29,11 +37,11 @@ describe("render job queue", () => {
 
     await vi.waitFor(() => expect(workers[0]?.target).toBe(intro));
     expect(queue.snapshot().queued.map(({ target }) => target)).toEqual([demo, credits]);
-    workers[0].cleanup.resolve(intro);
+    workers[0].publish();
     await vi.waitFor(() => expect(workers[1]?.target).toBe(demo));
     workers[1].cleanup.reject(new Error("worker failure"));
     await vi.waitFor(() => expect(workers[2]?.target).toBe(credits));
-    workers[2].cleanup.resolve(credits);
+    workers[2].publish();
     await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
   });
 
@@ -45,21 +53,25 @@ describe("render job queue", () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(workers.map(({ target }) => target)).toEqual([intro]);
 
-    workers[0].cleanup.resolve(intro);
+    workers[0].publish();
     await vi.waitFor(() => expect(workers[1]?.target).toBe(demo));
-    workers[1].cleanup.resolve(demo);
+    workers[1].publish();
     await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
   });
 
-  it("retains a failed result without the worker diagnostic", async () => {
+  it.each([undefined, -1, 0, 27])("projects a safe failure with reported frame %s", async (frame) => {
     const { queue, workers } = renderQueue();
     queue.enqueue(intro);
     await vi.waitFor(() => expect(workers).toHaveLength(1));
 
-    workers[0].cleanup.reject(new Error("private worker diagnostic"));
+    workers[0].reportProgress({ phase: "rendering", renderedFrames: 8, totalFrames: 20, percentage: 40 });
+    workers[0].cleanup.reject(new RenderJobError("private diagnostic at /projects/demo/scene.ts", frame));
 
     await vi.waitFor(() => expect(queue.snapshot().recent).toEqual([
-      { id: "launch-1:1", target: intro, state: "failed" },
+      {
+        id: "launch-1:1", target: intro, state: "failed", phase: "rendering",
+        code: "render-failed", message: "The render failed.", ...(frame === 0 || frame === 27 ? { frame } : {}),
+      },
     ]));
   });
 
@@ -68,7 +80,7 @@ describe("render job queue", () => {
     queue.enqueue(intro);
     await vi.waitFor(() => expect(workers).toHaveLength(1));
 
-    workers[0].cleanup.resolve(intro);
+    workers[0].publish();
 
     await vi.waitFor(() => expect(queue.snapshot().recent).toEqual([
       { id: "launch-1:1", target: intro, state: "complete", path: intro },
@@ -91,13 +103,13 @@ describe("render job queue", () => {
     queue.enqueue(demo);
 
     await vi.waitFor(() => expect(workers).toHaveLength(1));
-    workers[0].cleanup.resolve(intro);
+    workers[0].publish();
     await vi.waitFor(() => expect(workers).toHaveLength(2));
     expect(queue.enqueue(intro)).toMatchObject({ ok: true });
 
-    workers[1].cleanup.resolve(demo);
+    workers[1].publish();
     await vi.waitFor(() => expect(workers).toHaveLength(3));
-    workers[2].cleanup.resolve(intro);
+    workers[2].publish();
     await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
   });
 
@@ -108,14 +120,14 @@ describe("render job queue", () => {
     expect(queue.enqueue(credits)).toEqual({ ok: false, reason: "queue-full" });
 
     await vi.waitFor(() => expect(workers).toHaveLength(1));
-    workers[0].cleanup.resolve(intro);
+    workers[0].publish();
     await vi.waitFor(() => expect(workers).toHaveLength(2));
     expect(queue.enqueue(credits)).toMatchObject({ ok: true });
 
-    workers[1].cleanup.resolve(demo);
+    workers[1].publish();
     await vi.waitFor(() => expect(workers).toHaveLength(3));
     expect(queue.snapshot().rendering?.target).toBe(credits);
-    workers[2].cleanup.resolve(credits);
+    workers[2].publish();
     await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
   });
 
@@ -125,33 +137,35 @@ describe("render job queue", () => {
     queue.enqueue(demo);
 
     await vi.waitFor(() => expect(workers).toHaveLength(1));
-    workers[0].cleanup.resolve(intro);
+    workers[0].publish();
     await vi.waitFor(() => expect(workers).toHaveLength(2));
     expect(queue.snapshot().recent.map(({ target }) => target)).toEqual([intro]);
 
-    workers[1].cleanup.resolve(demo);
+    workers[1].publish();
     await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
     expect(queue.snapshot().recent.map(({ target }) => target)).toEqual([demo]);
   });
 
   it("closes admission, drops queued jobs and waits for cancellation cleanup on shutdown", async () => {
+    vi.useFakeTimers();
     const { queue, workers } = renderQueue();
     queue.enqueue(intro);
     queue.enqueue(demo);
-    await vi.waitFor(() => expect(workers).toHaveLength(1));
+    await Promise.resolve();
 
     const stopped = vi.fn();
     const shutdown = queue.shutdown().then(stopped);
     expect(queue.enqueue(credits)).toEqual({ ok: false, reason: "queue-closed" });
     expect(queue.snapshot().queued).toEqual([]);
     expect(workers[0].signal.aborted).toBe(true);
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(9_999);
     expect(stopped).not.toHaveBeenCalled();
     expect(queue.snapshot().rendering?.target).toBe(intro);
 
     workers[0].cleanup.reject(workers[0].signal.reason);
     await shutdown;
-    expect(stopped).toHaveBeenCalledOnce();
+    expect(stopped).toHaveBeenCalledExactlyOnceWith("stopped");
+    expect(vi.getTimerCount()).toBe(0);
     expect(workers).toHaveLength(1);
     expect(queue.snapshot().rendering).toBeNull();
     expect(queue.snapshot().recent).toEqual([{ id: "launch-1:1", target: intro, state: "canceled" }]);
@@ -162,8 +176,12 @@ describe("render job queue", () => {
     queue.enqueue(intro);
     await vi.waitFor(() => expect(workers).toHaveLength(1));
 
+    expect(workers[0].beginPublication()).toBe(true);
+    const shutdown = queue.shutdown();
+    expect(workers[0].signal.aborted).toBe(false);
+    expect(queue.snapshot().rendering?.progress.phase).toBe("publication");
     workers[0].cleanup.resolve(intro);
-    await queue.shutdown();
+    await expect(shutdown).resolves.toBe("stopped");
 
     expect(queue.snapshot().recent).toEqual([{ id: "launch-1:1", target: intro, state: "complete", path: intro }]);
   });
@@ -173,11 +191,79 @@ describe("render job queue", () => {
     queue.enqueue(intro);
     await vi.waitFor(() => expect(workers).toHaveLength(1));
 
+    expect(workers[0].beginPublication()).toBe(true);
     const shutdown = queue.shutdown();
     workers[0].cleanup.reject(new Error("publication failed"));
     await shutdown;
 
-    expect(queue.snapshot().recent).toEqual([{ id: "launch-1:1", target: intro, state: "failed" }]);
+    expect(queue.snapshot().recent).toEqual([{
+      id: "launch-1:1", target: intro, state: "failed", phase: "publication",
+      code: "publication-failed", message: "The render could not be published.",
+    }]);
+  });
+
+  it("cancels a waiting job without starting its worker", async () => {
+    const { queue, workers } = renderQueue();
+    queue.enqueue(intro);
+    queue.enqueue(demo);
+    expect(queue.cancel("elsewhere:1")).toBe("unknown-job");
+    expect(queue.cancel("launch-1:2")).toBe("canceled");
+    expect(queue.cancel("launch-1:2")).toBe("unchanged");
+    await Promise.resolve();
+    workers[0].publish();
+    await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
+    expect(workers.map(({ target }) => target)).toEqual([intro]);
+    expect(queue.snapshot().recent[0]).toEqual({ id: "launch-1:2", target: demo, state: "canceled" });
+  });
+
+  it("denies publication and keeps the slot when cancellation wins", async () => {
+    const { queue, workers } = renderQueue();
+    queue.enqueue(intro);
+    queue.enqueue(demo);
+    await Promise.resolve();
+    const worker = workers[0];
+    const progress = { phase: "rendering", renderedFrames: 5, totalFrames: 20, percentage: 25 } as const;
+    worker.reportProgress(progress);
+    const onAbort = vi.fn(() => [queue.snapshot().rendering?.state, worker.beginPublication()]);
+    worker.signal.addEventListener("abort", onAbort);
+    expect(queue.cancel("launch-1:1")).toBe("cancel-requested");
+    expect(queue.cancel("launch-1:1")).toBe("unchanged");
+    expect(onAbort.mock.results).toEqual([{ type: "return", value: ["cancel-requested", false] }]);
+    worker.reportProgress({ phase: "encoding" });
+    expect(queue.snapshot().rendering?.progress).toEqual(progress);
+    expect(queue.enqueue(intro)).toEqual({ ok: false, reason: "duplicate-target" });
+    expect(workers).toHaveLength(1);
+
+    worker.cleanup.reject(worker.signal.reason);
+    await vi.waitFor(() => expect(workers).toHaveLength(2));
+    worker.reportProgress({ phase: "bundling" });
+    expect(worker.beginPublication()).toBe(false);
+    expect(queue.snapshot().rendering?.progress).toEqual({ phase: "preparation" });
+    expect(queue.snapshot().recent[0]?.state).toBe("canceled");
+    workers[1].publish();
+    await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
+  });
+
+  it("reports pending cleanup at the shared shutdown deadline and records a later failure", async () => {
+    vi.useFakeTimers();
+    const { queue, workers } = renderQueue();
+    queue.enqueue(intro);
+    await Promise.resolve();
+    const shutdown = queue.shutdown();
+    expect(queue.shutdown()).toBe(shutdown);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(shutdown).resolves.toBe("cleanup-pending");
+    expect(queue.snapshot().rendering).toMatchObject({ target: intro, state: "cancel-requested" });
+    expect(queue.enqueue(demo)).toEqual({ ok: false, reason: "queue-closed" });
+
+    workers[0].cleanup.reject(new Error("unrelated worker failure"));
+    await Promise.resolve();
+    await expect(queue.shutdown()).resolves.toBe("stopped");
+    expect(queue.snapshot().rendering).toBeNull();
+    expect(queue.snapshot().recent).toEqual([{
+      id: "launch-1:1", target: intro, state: "failed", phase: "preparation",
+      code: "render-failed", message: "The render failed.",
+    }]);
   });
 
   it("can render with no waiting space or retained results", async () => {
@@ -185,7 +271,7 @@ describe("render job queue", () => {
     expect(queue.enqueue(intro)).toMatchObject({ ok: true });
     expect(queue.enqueue(demo)).toEqual({ ok: false, reason: "queue-full" });
     await vi.waitFor(() => expect(workers).toHaveLength(1));
-    workers[0].cleanup.resolve(intro);
+    workers[0].publish();
     await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
     expect(queue.snapshot().recent).toEqual([]);
   });
@@ -199,7 +285,7 @@ describe("render job queue", () => {
     const { queue, workers } = renderQueue();
     const first = queue.enqueue(intro);
     await vi.waitFor(() => expect(workers).toHaveLength(1));
-    workers[0].cleanup.resolve(intro);
+    workers[0].publish();
     await vi.waitFor(() => expect(queue.snapshot().recent).toHaveLength(1));
     await queue.shutdown();
 

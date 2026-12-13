@@ -1,13 +1,30 @@
 export type RenderJobId = `${string}:${number}`;
 
-type RenderJob = Readonly<{ id: RenderJobId; target: string }>;
+export type RenderJob = Readonly<{ id: RenderJobId; target: string }>;
 
 export type QueuedRenderJob = RenderJob & Readonly<{ state: "queued" }>;
-export type RenderingRenderJob = RenderJob & Readonly<{ state: "rendering" }>;
+export type RenderJobPhase = "preparation" | "bundling" | "browser-download" | "rendering" | "encoding" | "publication";
+export type RenderJobProgress = Readonly<{
+  phase: RenderJobPhase;
+  renderedFrames?: number;
+  totalFrames?: number;
+  percentage?: number;
+}>;
+type ActiveRenderJob = RenderJob & Readonly<{ state: "rendering" | "cancel-requested"; progress: RenderJobProgress }>;
 export type RenderOutcome = Readonly<
-  { state: "complete"; path: string } | { state: "failed" | "canceled" }
+  { state: "complete"; path: string } | { state: "canceled" } | { state: "failed"; frame?: number }
 >;
-type TerminalRenderJob = RenderJob & RenderOutcome;
+type RenderFailure = Readonly<{
+  state: "failed";
+  phase: RenderJobPhase;
+  code: "render-failed" | "publication-failed";
+  message: string;
+  frame?: number;
+}>;
+type TerminalOutcome = Exclude<RenderOutcome, { state: "failed" }> | RenderFailure;
+type TerminalRenderJob = RenderJob & TerminalOutcome;
+
+export type RenderCancelResult = "canceled" | "cancel-requested" | "unchanged" | "unknown-job";
 
 export type RenderAdmission =
   | { ok: true; id: RenderJobId }
@@ -15,7 +32,7 @@ export type RenderAdmission =
 
 export type RenderQueueSnapshot = Readonly<{
   queued: readonly QueuedRenderJob[];
-  rendering: RenderingRenderJob | null;
+  rendering: ActiveRenderJob | null;
   recent: readonly TerminalRenderJob[];
 }>;
 
@@ -25,7 +42,7 @@ export class RenderQueue {
   readonly #queued: QueuedRenderJob[] = [];
   readonly #recent: TerminalRenderJob[] = [];
   readonly #limits: RenderQueueLimits;
-  #rendering?: RenderingRenderJob;
+  #rendering?: ActiveRenderJob;
   #sequence = 0;
   #closed = false;
 
@@ -38,34 +55,65 @@ export class RenderQueue {
     this.#limits = { ...limits };
   }
 
-  enqueue(target: string): RenderAdmission {
+  enqueue(target: string): RenderAdmission & { reserved?: RenderJob } {
     if (this.#closed) return { ok: false, reason: "queue-closed" };
     if (this.#rendering?.target === target || this.#queued.some((job) => job.target === target)) {
       return { ok: false, reason: "duplicate-target" };
     }
-    const capacity = this.#rendering ? this.#limits.queued : this.#limits.queued + 1;
-    if (this.#queued.length >= capacity) {
+    if (this.#rendering && this.#queued.length >= this.#limits.queued) {
       return { ok: false, reason: "queue-full" };
     }
 
     const id: RenderJobId = `${this.launchId}:${++this.#sequence}`;
+    if (!this.#rendering) return { ok: true, id, reserved: this.#reserve({ id, target }) };
     this.#queued.push({ id, target, state: "queued" });
     return { ok: true, id };
   }
 
-  startNext(): RenderingRenderJob | undefined {
-    if (this.#rendering) return;
-    const queued = this.#queued.shift();
-    if (!queued) return;
-    this.#rendering = { ...queued, state: "rendering" };
-    return { ...this.#rendering };
+  cancel(id: RenderJobId): RenderCancelResult {
+    const active = this.#rendering;
+    if (active?.id === id) {
+      if (active.state === "cancel-requested" || active.progress.phase === "publication") return "unchanged";
+      this.#rendering = { ...active, state: "cancel-requested" };
+      return "cancel-requested";
+    }
+
+    const index = this.#queued.findIndex((job) => job.id === id);
+    if (index < 0) return this.#recent.some((job) => job.id === id) ? "unchanged" : "unknown-job";
+    const [queued] = this.#queued.splice(index, 1);
+    this.#record(queued, { state: "canceled" });
+    return "canceled";
   }
 
-  finish(id: RenderJobId, outcome: RenderOutcome): void {
-    if (this.#rendering?.id !== id) return;
-    this.#recent.push({ ...outcome, id, target: this.#rendering.target });
-    if (this.#recent.length > this.#limits.recent) this.#recent.shift();
+  reportProgress(id: RenderJobId, progress: RenderJobProgress): void {
+    if (progress.phase !== "publication") this.#updateProgress(id, progress);
+  }
+
+  beginPublication(id: RenderJobId): boolean {
+    const { renderedFrames, totalFrames } = this.#rendering?.progress ?? {};
+    return this.#updateProgress(id, { phase: "publication", renderedFrames, totalFrames });
+  }
+
+  finish(id: RenderJobId, outcome: RenderOutcome): RenderJob | undefined {
+    const active = this.#rendering;
+    if (active?.id !== id) return;
+    if (outcome.state === "complete" && active.progress.phase !== "publication") outcome = { state: "failed" };
+    if (outcome.state === "failed") {
+      const { phase } = active.progress;
+      const { frame } = outcome;
+      const publication = phase === "publication";
+      this.#record(active, {
+        state: "failed", phase,
+        code: publication ? "publication-failed" : "render-failed",
+        message: publication ? "The render could not be published." : "The render failed.",
+        ...(frame !== undefined && Number.isSafeInteger(frame) && frame >= 0 ? { frame } : {}),
+      });
+    } else {
+      this.#record(active, outcome);
+    }
     this.#rendering = undefined;
+    const next = this.#queued.shift();
+    return next && this.#reserve(next);
   }
 
   close(): void {
@@ -74,10 +122,28 @@ export class RenderQueue {
   }
 
   snapshot(): RenderQueueSnapshot {
+    const active = this.#rendering;
     return {
       queued: this.#queued.map((job) => ({ ...job })),
-      rendering: this.#rendering ? { ...this.#rendering } : null,
+      rendering: active ? { ...active, progress: { ...active.progress } } : null,
       recent: this.#recent.map((job) => ({ ...job })),
     };
+  }
+
+  #reserve({ id, target }: RenderJob): RenderJob {
+    this.#rendering = { id, target, state: "rendering", progress: { phase: "preparation" } };
+    return { id, target };
+  }
+
+  #updateProgress(id: RenderJobId, { phase, renderedFrames, totalFrames, percentage }: RenderJobProgress): boolean {
+    const active = this.#rendering;
+    if (active?.id !== id || active.state !== "rendering" || active.progress.phase === "publication") return false;
+    this.#rendering = { ...active, progress: { phase, renderedFrames, totalFrames, percentage } };
+    return true;
+  }
+
+  #record({ id, target }: RenderJob, outcome: TerminalOutcome): void {
+    this.#recent.push({ ...outcome, id, target });
+    if (this.#recent.length > this.#limits.recent) this.#recent.shift();
   }
 }
