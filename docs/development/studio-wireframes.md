@@ -59,7 +59,7 @@ Brackets mark controls. The bold action described below each wireframe gets the 
 +---------------+----------------------------------+---------------------------------+
 ```
 
-**Save script** is primary while there are changes. After saving, the same region shows confirmation and **Undo**. The playhead marker updates while narration edits and keyboard focus stay on the selected scene. With no script, the editor area offers an agent prompt to draft it.
+**Save script** is primary while there are changes. After saving, the same region shows confirmation and **Undo**. With no unsaved edits and a stale or missing narration clip, **Generate voice** is primary and opens the confirmation with the estimate. The playhead marker updates while narration edits and keyboard focus stay on the selected scene. With no script, the editor area offers an agent prompt to draft it.
 
 ## Render queue
 
@@ -72,7 +72,7 @@ Brackets mark controls. The bold action described below each wireframe gets the 
 | Video            State                    Output / Action                   |
 | Launch Teaser    Rendering 48%            [Cancel render]                   |
 | Portrait Cut     Queued                   [Cancel render]                   |
-| Loop             Complete                 [Open MP4]                        |
+| Loop             Complete                 out/loop.mp4 [Copy path]          |
 | Earlier take     Failed                   [View error]                      |
 +-----------------------------------------------------------------------------+
 ```
