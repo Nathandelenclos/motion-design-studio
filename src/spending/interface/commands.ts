@@ -61,7 +61,7 @@ function terminalConfirmation(confirm?: Confirm): Confirm {
 export function costsCommand(openSpending: OpenSpending) {
 	return {
 		name: "costs" as const,
-		description: "Show estimated totals by video and provider",
+		description: "Show recorded and reserved costs by video and provider",
 		inputSchema: costsInput,
 		outputSchema: costsOutput,
 		effects: ["read"] as const,

@@ -1,3 +1,4 @@
+import type { Cost } from "../../../shared/index.js";
 import {
 	markUncertain,
 	paidCallSettlement,
@@ -13,7 +14,7 @@ export class SettlePaidCallUseCase {
 		this.#claims = claims;
 	}
 
-	execute(id: string, outcome: Outcome, usage?: Usage) {
+	execute(id: string, outcome: Outcome, usage?: Usage, actualCost?: Cost) {
 		const { store, process } = this.#claims;
 		return store.withProjectLock(() => {
 			const claim = this.#claims.find(id);
@@ -31,7 +32,7 @@ export class SettlePaidCallUseCase {
 					this.#claims.releaseUnsent(owned);
 					break;
 				case "record":
-					this.#claims.recordOutcome(owned, outcome, usage);
+					this.#claims.recordOutcome(owned, outcome, usage, actualCost);
 					break;
 			}
 		});

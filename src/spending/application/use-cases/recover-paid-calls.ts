@@ -32,8 +32,15 @@ export class RecoverPaidCallsUseCase {
 			await store.withProjectLock(() => {
 				const claim = this.#claims.find(candidate.callId);
 				if (!claim) return;
-				if (complete) this.#claims.recordOutcome(claim, "succeeded");
-				else if (claim.status !== "uncertain") {
+				if (complete === true) this.#claims.recordOutcome(claim, "succeeded");
+				else if (complete && complete.actualCost <= claim.estimate) {
+					this.#claims.recordOutcome(
+						claim,
+						"succeeded",
+						complete.usage,
+						complete.actualCost,
+					);
+				} else if (claim.status !== "uncertain") {
 					store.replaceClaim(claim, markUncertain(claim));
 				}
 			});

@@ -1,3 +1,4 @@
+import type { Cost } from "../../shared/index.js";
 import {
 	rejectedBeforeGeneration,
 	requireOwnedClaim,
@@ -45,7 +46,12 @@ export class PaidCallClaims {
 		return open;
 	}
 
-	recordOutcome(claim: Claim, outcome: Outcome, usage?: Usage) {
+	recordOutcome(
+		claim: Claim,
+		outcome: Outcome,
+		usage?: Usage,
+		actualCost?: Cost,
+	) {
 		let entry = this.store
 			.ledger()
 			.find(({ callId }) => callId === claim.callId);
@@ -55,6 +61,7 @@ export class PaidCallClaims {
 				estimate: rejectedBeforeGeneration(outcome) ? 0 : claim.estimate,
 				outcome,
 				usage,
+				actualCost,
 				time: this.process.now(),
 			});
 			this.store.append(entry);
