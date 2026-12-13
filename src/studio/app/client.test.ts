@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
   studioClient,
   StudioApprovalRequired,
@@ -52,6 +52,23 @@ describe("Studio connection", () => {
     ).rejects.toThrow(
       "Could not reach Studio. Check that the project dev server is still running.",
     );
+  });
+});
+
+it("reads the typed budget through the authenticated Studio command client", async () => {
+  const budget = { spent: 125_000, budget: null, currency: "USD" } as const;
+  const signal = new AbortController().signal;
+  const fetch = vi.fn(async () => Response.json(budget));
+  vi.stubGlobal("fetch", fetch);
+
+  const result = await studioClient("fixture").readBudget(signal);
+  expectTypeOf(result).toEqualTypeOf<{ spent: number; budget: number | null; currency: "USD" }>();
+  expect(result).toEqual(budget);
+  expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/commands/studio-budget", {
+    method: "POST",
+    headers: { Authorization: "Bearer fixture", "Content-Type": "application/json" },
+    body: "{}",
+    signal,
   });
 });
 

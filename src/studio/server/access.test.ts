@@ -130,6 +130,54 @@ describe("Studio loopback access", () => {
     expect(trace).toHaveBeenCalledWith("appearance", "accepted", 200);
   });
 
+  it("discovers and reads the budget only for the authenticated Studio project", async () => {
+    const root = await mkdtemp(join(tmpdir(), "mds-budget-access-"));
+    directories.push(root);
+    const project = join(root, "project");
+    await mkdir(project);
+    const manifest = join(project, "motion.json");
+    await writeFile(manifest, '{"budget":{"usdMicros":1250000}}');
+    const { commands } = composeStudio(project, join(root, "config"), vi.fn());
+    const app = createStudioApp({
+      origin: studio, previewOrigin: preview, token, appDirectory: project,
+      changes: new EventTarget(), commands, authenticated: async () => {},
+    });
+    const host = { Host: "127.0.0.1:3100" };
+    const headers = { ...host, Authorization: `Bearer ${token}` };
+    const catalogUrl = `${studio}/api/commands`;
+    const readBudget = (value: object, authorization: Record<string, string> = headers) =>
+      app.request(`${catalogUrl}/studio-budget`, {
+        method: "POST",
+        headers: { ...authorization, "Content-Type": "application/json" },
+        body: JSON.stringify(value),
+      });
+
+    expect((await app.request(catalogUrl, { headers: host })).status).toBe(401);
+    expect((await readBudget({}, host)).status).toBe(401);
+    const catalog = await app.request(catalogUrl, { headers });
+    expect(await catalog.json()).toContainEqual(expect.objectContaining({ name: "studio-budget", effects: ["read"] }));
+    expect((await readBudget({ project: join(root, "other") })).status).toBe(400);
+    const response = await readBudget({});
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ spent: 0, budget: 1_250_000, currency: "USD" });
+
+    await writeFile(manifest, '{"budget":{"usdMicros":"private"}}');
+    const malformed = await readBudget({});
+    expect(malformed.status).toBe(400);
+    expect(await malformed.json()).toEqual({
+      code: "invalid-input",
+      message: "Set a valid project budget in motion.json.",
+    });
+
+    await rm(manifest);
+    const missing = await readBudget({});
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({
+      code: "not-found",
+      message: "No motion.json in the project directory.",
+    });
+  });
+
   it("binds a one-use overwrite approval to the request and current revision", async () => {
     const project = await mkdtemp(join(tmpdir(), "mds-comments-approval-"));
     directories.push(project);
@@ -346,6 +394,7 @@ describe("Studio loopback access", () => {
         "comments-add",
         "comments-resolve",
         "script-write",
+        "studio-budget",
         "studio-preview",
         "studio-project",
         "studio-script",

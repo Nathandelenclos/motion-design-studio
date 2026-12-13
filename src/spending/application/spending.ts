@@ -6,6 +6,7 @@ import type {
 } from "./ports/spending-store.js";
 import { ActivateAlignmentUseCase } from "./use-cases/activate-alignment.js";
 import { CreateLocalAlignmentPermitUseCase } from "./use-cases/create-local-alignment-permit.js";
+import { ReadBudgetUseCase } from "./use-cases/read-budget.js";
 import { ReadCostsUseCase } from "./use-cases/read-costs.js";
 import { ReadSpendingAuditLogUseCase } from "./use-cases/read-spending-audit-log.js";
 import { RecoverPaidCallsUseCase } from "./use-cases/recover-paid-calls.js";
@@ -31,6 +32,7 @@ export function createSpending(
 		settleUncertain: new SettleUncertainCallUseCase(claims),
 		recover: new RecoverPaidCallsUseCase(claims, hasCompletedOutput),
 		costs: new ReadCostsUseCase(store),
+		budget: new ReadBudgetUseCase(store),
 		auditLog: new ReadSpendingAuditLogUseCase(store),
 		grant: new UpdateSpendingGrantUseCase(store, process),
 	};

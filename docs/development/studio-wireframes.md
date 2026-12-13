@@ -4,6 +4,8 @@ Brackets mark controls. The bold action described below each wireframe gets the 
 
 Use coral for the active view's primary action or the confirmation action in an open dialog. Blue marks current navigation, the selected scene, the scrubber and the playhead. Pair current items with an outline or marker. Violet identifies labelled agent content. The panel, row and clip lines shown below are structural dividers. Buttons and fields retain contrasting outlines.
 
+The MDS-66 project bar reads the project's spent amount and budget through `studio-budget` via the authenticated Studio client. For example, `{ "spent": 240000, "budget": 1000000, "currency": "USD" }` displays **$0.24 / $1.00**. When `budget` is `null`, show **No budget set**. A configured zero displays as $0.
+
 ## Project home
 
 ```text

@@ -74,6 +74,7 @@ import {
   readUsage,
   spendingGrantCommand,
   spendingLogCommand,
+  studioBudgetCommand,
 } from "../spending/index.js";
 import { FileSpendingStore } from "../spending/infrastructure/file-spending-store.js";
 import { bakeCommand, BakePhysicsUseCase, PhysicsBakeError } from "../staging/index.js";
@@ -412,6 +413,7 @@ export function composeStudio(
     return parsed.data.id;
   }
   const commands = {
+    "studio-budget": studioBudgetCommand(openSpending, { project: projectDirectory, configuration }),
     "studio-undo-state": studioCommand(
       "Read the last Studio edit available to undo",
       ["read"],

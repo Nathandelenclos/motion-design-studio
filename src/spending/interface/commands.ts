@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CommandError, studioCommand } from "../../catalog/command.js";
 import {
 	auditActors,
 	auditEvents,
@@ -16,6 +17,11 @@ type OpenSpending = (scope: ProjectScope) => Spending;
 
 const usdMicros = z.int().nonnegative();
 const costsInput = z.strictObject({});
+const studioBudgetOutput = z.strictObject({
+	spent: usdMicros,
+	budget: usdMicros.nullable(),
+	currency: z.literal("USD"),
+});
 const costGroup = z.strictObject({
 	id: z.string().nullable(),
 	total: usdMicros,
@@ -99,6 +105,32 @@ export function costsCommand(openSpending: OpenSpending) {
 			return costsOutput.parse(await openSpending(scope).costs.execute());
 		},
 	};
+}
+
+export function studioBudgetCommand(openSpending: OpenSpending, scope: ProjectScope) {
+	return studioCommand(
+		"Read the project's recorded spending and configured budget",
+		["read"],
+		costsInput,
+		studioBudgetOutput,
+		async () => {
+			try {
+				return await openSpending(scope).budget.execute();
+			} catch (error) {
+				if (error instanceof SpendingError) {
+					switch (error.code) {
+						case "invalid-input":
+							throw new CommandError("invalid-input", error.message);
+						case "not-found":
+							throw new CommandError("not-found", "No motion.json in the project directory.");
+						case "conflict":
+							throw new CommandError("conflict", "Project spending is busy. Try again.");
+					}
+				}
+				throw new CommandError("internal", "Could not read project spending.");
+			}
+		},
+	);
 }
 
 export function spendingLogCommand(openSpending: OpenSpending) {

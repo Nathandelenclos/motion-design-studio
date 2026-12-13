@@ -47,6 +47,10 @@ function hasCode(error: unknown, code: string): boolean {
 	return error instanceof Error && "code" in error && error.code === code;
 }
 
+function invalidBudget() {
+	return new SpendingError("invalid-input", "Set a valid project budget in motion.json.");
+}
+
 function read(path: string): string | undefined {
 	try {
 		if (!lstatSync(path).isFile())
@@ -55,6 +59,17 @@ function read(path: string): string | undefined {
 	} catch (error) {
 		if (!hasCode(error, "ENOENT")) throw error;
 	}
+}
+
+function readManifest(project: string): string {
+	const manifest = read(join(project, "motion.json"));
+	if (manifest === undefined) {
+		throw new SpendingError(
+			"not-found",
+			"No motion.json in the project directory.",
+		);
+	}
+	return manifest;
 }
 
 function ensureDirectory(path: string) {
@@ -111,12 +126,7 @@ export class FileSpendingStore implements SpendingStore, SpendingProcess {
 
 	constructor(project: string, configuration: string) {
 		this.project = realpathSync(project);
-		if (read(join(this.project, "motion.json")) === undefined) {
-			throw new SpendingError(
-				"not-found",
-				"No motion.json in the project directory.",
-			);
-		}
+		readManifest(this.project);
 		this.#state = join(this.project, ".mds");
 		this.#claims = join(this.#state, "paid-calls");
 		this.#ledger = join(this.#state, "costs.jsonl");
@@ -228,15 +238,26 @@ export class FileSpendingStore implements SpendingStore, SpendingProcess {
 
 	budget() {
 		try {
-			const manifest = record(
-				JSON.parse(read(join(this.project, "motion.json")) ?? ""),
-			);
+			const budget = this.configuredBudget();
+			if (budget !== undefined) return budget;
+		} catch (error) {
+			if (!(error instanceof SpendingError) || error.code !== "not-found") {
+				throw error;
+			}
+		}
+		throw invalidBudget();
+	}
+
+	configuredBudget() {
+		try {
+			const manifest = record(JSON.parse(readManifest(this.project)));
+			if (manifest.budget === undefined) return undefined;
 			return cost(record(manifest.budget).usdMicros);
-		} catch {
-			throw new SpendingError(
-				"invalid-input",
-				"Set a valid project budget in motion.json.",
-			);
+		} catch (error) {
+			if (error instanceof SpendingError && error.code === "not-found") {
+				throw error;
+			}
+			throw invalidBudget();
 		}
 	}
 

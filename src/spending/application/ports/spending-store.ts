@@ -16,6 +16,7 @@ export interface SpendingStore {
 	readonly project: string;
 	withProjectLock<T>(operation: () => T | Promise<T>): Promise<T>;
 	budget(): Cost;
+	configuredBudget(): Cost | undefined;
 	claims(): Claim[];
 	ledger(): LedgerEntry[];
 	auditLog(): SpendingAuditEntry[];
