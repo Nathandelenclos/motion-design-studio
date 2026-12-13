@@ -45,6 +45,7 @@ describe("bake command", () => {
     const path = join(physics, "main.mdsb");
     const first = await readFile(path);
     const { fingerprint, revision, bakeKey } = JSON.parse(output.log.mock.lastCall?.[0]);
+    expect(revision).toBe("909293a6728225ec5071277238bc14909c50f16a52870239e3cda18fc42913f8");
     expect(bakeKey).not.toBe(fingerprint);
     expect(await run("--expected-revision", revision)).toBe(0);
     expect(await readFile(path)).toEqual(first);
