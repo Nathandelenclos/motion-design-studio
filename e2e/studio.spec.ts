@@ -738,6 +738,7 @@ for (const terminal of [
       const stack = page.getByRole("region", { name: "Studio notifications" });
       const main = page.getByRole("main");
       await expect(page.locator(".budget-gauge")).not.toContainText("Loading budget…");
+      await expect(main.getByRole("status", { name: "Pipeline status" })).toHaveText("Loaded status for 1 of 1 videos.");
       const bounds = await main.boundingBox();
       const status = page.getByTestId("studio-status-announcements");
       const alert = page.getByTestId("studio-alert-announcements");

@@ -6,7 +6,7 @@ Use coral for the active view's primary action or the confirmation action in an 
 
 Home, Video, Render and Settings share a navigation rail and top bar. The bar shows the breadcrumb, **Ask the agent or run a command… ⌘K**, agent state, the budget and a connection pill labeled Connected, Reconnecting, Expired, or Disconnected. A spend of 240,000 USD millionths against a limit of 1,000,000 displays **$0.24 / $1.00** with a meter. The Render and Settings placeholders offer **Back to video** or **Back to Home**.
 
-**Studio options** opens over the page and contains the Appearance selector and the Shortcuts button. **Go to Appearance** opens the same disclosure and focuses the selector. The Shortcuts dialog returns focus to its button on Close or Escape, leaving the disclosure open.
+**Studio options** expands within the top bar and contains the Appearance selector and the Shortcuts button. **Go to Appearance** opens the same disclosure and focuses the selector. The Shortcuts dialog returns focus to its button on Close or Escape, leaving the disclosure open.
 
 Project feedback stacks at the bottom right without moving the content. Reconnect and recovery are polite. Status toasts expire after 10 seconds. Expiry, disconnect and command failures are assertive. Actions wrap at narrow widths and stay keyboard accessible in the scrollable stack. Dismiss or recover from a persistent error using **Retry** for failed refreshes or **Review latest version** for undo conflicts. When the project has never loaded, the main area shows an error state and the top bar offers **Retry**.
 
