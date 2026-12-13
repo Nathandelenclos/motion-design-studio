@@ -1,8 +1,8 @@
 import { z } from "zod";
 import studioPackage from "../../../package.json" with { type: "json" };
-import { musicLibraryPath, musicLibrarySchema } from "../../music/index.js";
+import { createExampleMusic, musicLibraryPath, musicLibrarySchema } from "../../music/index.js";
 import { scriptSchema } from "../../script/index.js";
-import { themeSoundsSchema, themeTokensSchema } from "../../theme/index.js";
+import { musicDuckingSetting, themeSoundsSchema, themeTokensSchema } from "../../theme/index.js";
 import { type ProjectManifest, projectFormatVersion } from "../domain/project-manifest.js";
 import type { ProjectContents } from "./ports/project-directory.js";
 import { videoFileSchema } from "./video-file.js";
@@ -19,6 +19,7 @@ export function projectTemplate(
   manifest: ProjectManifest,
   release: { name: string; version: string; private?: boolean } = studioPackage,
 ): ProjectContents {
+  const loop = createExampleMusic();
   return {
     directories: [
       ".agents",
@@ -42,12 +43,13 @@ export function projectTemplate(
       "videos/example/physics",
       "videos/example/out",
     ],
+    binaryFiles: { [loop.track.file]: loop.audio },
     files: {
       "motion.json": json(projectSchema.parse({ $schema: "./.schemas/motion.json", ...manifest })),
       [musicLibraryPath]: json(
         musicLibrarySchema.parse({
           $schema: "../../.schemas/music-library.json",
-          tracks: {},
+          tracks: { [loop.id]: loop.track },
         }),
       ),
       "theme/tokens.json": json(
@@ -55,7 +57,7 @@ export function projectTemplate(
           $schema: "../.schemas/theme.json",
           $extensions: {
             "motion-design-studio": {
-              musicDucking: { $type: "number", $value: 0.65 },
+              musicDucking: musicDuckingSetting.parse(undefined),
             },
           },
           color: {
@@ -108,6 +110,16 @@ export function projectTemplate(
           format: { width: 1920, height: 1080 },
           fps: 30,
           render: { codec: "h264" },
+          musicBeds: [
+            {
+              trackId: loop.id,
+              startSeconds: 0,
+              endSeconds: loop.durationSeconds,
+              fadeInSeconds: 0.15,
+              fadeOutSeconds: 0.4,
+              volume: 0.3,
+            },
+          ],
         }),
       ),
       "videos/example/script.json": json(
@@ -118,7 +130,7 @@ export function projectTemplate(
               id: "intro",
               narration: "",
               intent: "Introduce the example project.",
-              targetDurationSeconds: 3,
+              targetDurationSeconds: loop.durationSeconds,
               visualNotes: "Fade in the title against the theme background.",
             },
             {
@@ -135,7 +147,7 @@ export function projectTemplate(
       ".schemas/motion.json": json(z.toJSONSchema(projectSchema)),
       ".schemas/theme.json": json(z.toJSONSchema(themeTokensSchema)),
       ".schemas/theme-sounds.json": json(z.toJSONSchema(themeSoundsSchema)),
-      ".schemas/video.json": json(z.toJSONSchema(videoFileSchema)),
+      ".schemas/video.json": json(z.toJSONSchema(videoFileSchema, { io: "input" })),
       ".schemas/script.json": json(z.toJSONSchema(scriptSchema)),
       "videos/example/scenes/intro.tsx": introScene,
       "videos/example/scenes/product-shot.tsx": productShotScene,

@@ -49,7 +49,7 @@ export class NodeProjectDirectory implements ProjectDirectory {
           throw new Error(`Cannot create project directory: ${path}.`);
         }
       }
-      const files = Object.entries(contents.files);
+      const files = Object.entries({ ...contents.files, ...contents.binaryFiles });
       for (const [index, [path, content]] of files.entries()) {
         const existing = await entry(join(directory, path));
         if (existing && !existing.isFile()) {

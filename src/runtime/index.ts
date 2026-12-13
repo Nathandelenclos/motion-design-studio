@@ -45,8 +45,6 @@ function ThemedScene(
   props: VideoCompositionProps,
 ) {
   const { musicBeds, narration } = props.video;
-  const duckingAmount =
-    theme.tokens.$extensions?.["motion-design-studio"]?.musicDucking?.$value ?? 0.65;
   return createElement(
     ThemeProvider,
     { theme },
@@ -55,7 +53,7 @@ function ThemedScene(
       createElement(MusicBeds, {
         beds: musicBeds,
         narration: narration ?? [],
-        duckingAmount,
+        duckingAmount: theme.musicDucking,
       }),
   );
 }

@@ -48,5 +48,6 @@ declare const validated: unique symbol;
 export type Theme = Readonly<{
   [validated]: true;
   tokens: ThemeTokens;
+  musicDucking: number;
   sounds: Readonly<Record<string, Readonly<{ file?: string; prompt?: string }>>>;
 }>;

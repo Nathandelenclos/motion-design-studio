@@ -36,6 +36,21 @@ describe("reading a theme", () => {
     expect(theme.sounds).toEqual({});
   });
 
+  it("uses the ducking setting default for existing themes", () => {
+    expect(readTheme(tokens()).musicDucking).toBe(0.65);
+  });
+
+  it.each([-0.01, 1.01])("rejects a ducking value of %s", (value) => {
+    expect(() =>
+      readTheme({
+        ...tokens(),
+        $extensions: {
+          "motion-design-studio": { musicDucking: { $type: "number", $value: value } },
+        },
+      }),
+    ).toThrow("musicDucking.$value");
+  });
+
   it.each([
     [
       "color.background.$value.components.0",

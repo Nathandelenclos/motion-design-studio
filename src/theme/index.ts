@@ -1,4 +1,5 @@
 export {
+  musicDuckingSetting,
   readTheme,
   type Theme,
   themeSoundsSchema,

@@ -47,6 +47,9 @@ const font = z.strictObject({
   style: z.enum(["normal", "italic", "oblique"]).optional(),
 });
 
+const musicDuckingToken = z.strictObject({ $type: z.literal("number"), $value: channel });
+export const musicDuckingSetting = musicDuckingToken.default({ $type: "number", $value: 0.65 });
+
 export const themeTokensSchema = z.strictObject({
   $schema: z.string().optional(),
   ...description,
@@ -55,7 +58,7 @@ export const themeTokensSchema = z.strictObject({
       "motion-design-studio": z
         .strictObject({
           fonts: z.array(font).optional(),
-          musicDucking: z.strictObject({ $type: z.literal("number"), $value: channel }).optional(),
+          musicDucking: musicDuckingToken.optional(),
         })
         .optional(),
     })
@@ -113,9 +116,12 @@ function read<Schema extends z.ZodType>(
 }
 
 export function readTheme(tokens: unknown, sounds: unknown = { sounds: {} }): Theme {
+  const parsedTokens = read(themeTokensSchema, tokens, "theme/tokens.json");
+  const musicDucking = parsedTokens.$extensions?.["motion-design-studio"]?.musicDucking;
   return {
-    tokens: read(themeTokensSchema, tokens, "theme/tokens.json"),
+    tokens: parsedTokens,
     sounds: read(themeSoundsSchema, sounds, "theme/sounds.json").sounds,
+    musicDucking: musicDuckingSetting.parse(musicDucking).$value,
   } as unknown as Theme;
 }
 

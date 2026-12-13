@@ -111,3 +111,18 @@ it("advertises an optional budget in integer millionths of a dollar", () => {
     minimum: 0,
   });
 });
+
+it("advertises fades and volume as optional inputs in the video editor schema", () => {
+  const { files } = projectTemplate(createProjectManifest("Example"));
+  const schema = JSON.parse(files[".schemas/video.json"]);
+  expect(schema.properties.musicBeds.items.required).toEqual([
+    "trackId",
+    "startSeconds",
+    "endSeconds",
+  ]);
+  expect(schema.properties.musicBeds.items.properties).toMatchObject({
+    fadeInSeconds: { default: 0 },
+    fadeOutSeconds: { default: 0 },
+    volume: { default: 1 },
+  });
+});
