@@ -46,7 +46,7 @@ async function fixture(page: Page, empty = false) {
     session = await startStudio(project, join(root, "config")) as Session;
     await page.goto(pathToFileURL(session.startFile).href, { waitUntil: "commit" });
     await expect(page.getByRole("heading", { name: "Videos", exact: true })).toBeVisible();
-    return { close, scene, tokens };
+    return { close, scene, tokens, directory: project };
   } catch (error) {
     await close();
     throw error;
@@ -76,6 +76,82 @@ for (const appearance of ["Dark", "Light"]) {
       await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
       expect((await new AxeBuilder({ page }).withTags(wcag).exclude('iframe[title="Video preview"]').analyze()).violations).toEqual([]);
       expect((await new AxeBuilder({ page }).withTags(wcag).include(['iframe[title="Video preview"]', "main"]).analyze()).violations).toEqual([]);
+    } finally {
+      await project.close();
+    }
+  });
+
+  test(`reviews frame comments in ${appearance} appearance without reloading the preview`, async ({ page }) => {
+    const project = await fixture(page);
+    try {
+      await page.getByLabel("Appearance").selectOption({ label: appearance });
+      await expect(page.locator("html")).toHaveAttribute("data-appearance", appearance.toLowerCase());
+      await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+      const iframe = page.locator('iframe[title="Video preview"]');
+      await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
+      const originalPreview = await iframe.elementHandle();
+      const reloads: string[] = [];
+      page.on("request", (request) => {
+        if (new URL(request.url()).pathname === "/api/commands/studio-preview") reloads.push(request.url());
+      });
+      const comments = page.getByRole("region", { name: "Comments" });
+      await expect(comments.getByText("No comments yet")).toBeVisible();
+      const add = comments.getByRole("button", { name: "Add comment" });
+      const frame = page.getByRole("textbox", { name: "Frame", exact: true });
+      await frame.fill("3");
+      await frame.press("Enter");
+      await add.press("Enter");
+      await expect(comments.getByRole("spinbutton", { name: "Start frame" })).toHaveValue("3");
+      const comment = comments.getByRole("textbox", { name: "Comment" });
+      const save = comments.getByRole("button", { name: "Save comment" });
+      await comment.fill("   ");
+      await save.press("Enter");
+      await expect(comments.getByRole("alert")).toHaveText("Enter a comment.");
+      await comment.fill("Keep the title visible");
+      await comments.getByRole("spinbutton", { name: "End frame" }).fill("8");
+      await save.press("Enter");
+      await expect(comments.getByText("Keep the title visible")).toBeVisible();
+
+      await add.press("Enter");
+      await comment.fill("Review the ending");
+      await save.press("Enter");
+      const dialog = page.getByRole("dialog", { name: "Save comment" });
+      await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+      expect((await new AxeBuilder({ page }).withTags(wcag).exclude('iframe[title="Video preview"]').analyze()).violations).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(save).toBeFocused();
+      await expect(comments.getByText("Review the ending", { exact: true })).toHaveCount(0);
+
+      const catalog = async (command: string, input: object) => {
+        const { stdout } = await promisify(execFile)(
+          process.execPath, [cli, command, "--input-json", JSON.stringify(input), "--json"],
+          { cwd: project.directory },
+        );
+        return JSON.parse(stdout);
+      };
+      expect((await catalog("comments", { videoSlug: "example" })).comments).toHaveLength(1);
+      await save.press("Enter");
+      await dialog.getByRole("button", { name: "Confirm save" }).press("Enter");
+      await expect(dialog).toBeHidden();
+      await expect(comments.getByText("Review the ending", { exact: true })).toBeVisible();
+
+      const history = await catalog("comments", { videoSlug: "example" });
+      expect(history.comments).toHaveLength(2);
+      await catalog("comments-resolve", {
+        videoSlug: "example", id: history.comments[0].id,
+        note: "Held the title longer.", expectedRevision: history.revision,
+      });
+      await expect(comments.getByText("Resolved", { exact: true })).toBeVisible();
+      await expect(comments.getByText("Held the title longer.")).toBeVisible();
+      const pinnedRange = comments.getByRole("button", { name: "Frames 3–8" });
+      await expect(pinnedRange).toBeEnabled();
+      await frame.fill("0");
+      await frame.press("Enter");
+      await pinnedRange.press("Enter");
+      await expect(frame).toHaveValue("3");
+      expect((await new AxeBuilder({ page }).withTags(wcag).exclude('iframe[title="Video preview"]').analyze()).violations).toEqual([]);
+      expect(reloads).toEqual([]);
+      expect(await originalPreview.evaluate((element) => element.isConnected)).toBe(true);
     } finally {
       await project.close();
     }

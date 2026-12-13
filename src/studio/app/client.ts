@@ -8,6 +8,15 @@ type Result<Name extends keyof Commands> = Awaited<ReturnType<Commands[Name]["ru
 export type Project = Result<"studio-project">;
 export type Video = Project["videos"][number];
 export type Preview = Result<"studio-preview">;
+export type Comments = Result<"comments">;
+export type AddComment = Input<"comments-add">;
+
+export class StudioApprovalRequired extends Error {
+  constructor(message: string, readonly approval: string) {
+    super(message);
+  }
+}
+
 export type Appearance = Result<"appearance">["appearance"];
 
 export type ConnectionState = "connected" | "reconnecting" | "expired" | "disconnected";
@@ -20,10 +29,15 @@ export function studioClient(token: string) {
       name: Name,
       input: Input<Name>,
       signal?: AbortSignal,
+      approval?: string,
     ): Promise<Result<Name>> {
       const response = await fetch(`/api/commands/${name}`, {
         method: "POST",
-        headers: { ...authorization, "Content-Type": "application/json" },
+        headers: {
+          ...authorization,
+          "Content-Type": "application/json",
+          ...(approval && { "X-Studio-Approval": approval }),
+        },
         body: JSON.stringify(input),
         signal,
       }).catch(() => {
@@ -34,6 +48,13 @@ export function studioClient(token: string) {
       if (response.status === 401) throw new Error(expiredMessage);
       if (!response.ok) {
         const error = await response.json().catch(() => undefined);
+        if (
+          error?.code === "confirmation-required" &&
+          typeof error.message === "string" &&
+          typeof error.approval === "string"
+        ) {
+          throw new StudioApprovalRequired(error.message, error.approval);
+        }
         throw new Error(
           typeof error?.message === "string"
             ? error.message
@@ -44,7 +65,7 @@ export function studioClient(token: string) {
     },
     async watch(
       signal: AbortSignal,
-      refresh: () => void,
+      refresh: (event: "change" | "comments") => void,
       status: (state: ConnectionState) => void,
     ) {
       let failures = 0;
@@ -72,10 +93,11 @@ export function studioClient(token: string) {
               const events = (pending + value).split("\n\n");
               pending = events.pop() ?? "";
               for (const event of events) {
-                if (!event.startsWith("event: change\n")) continue;
+                const kind = event.split("\n", 1)[0];
+                if (kind !== "event: change" && kind !== "event: comments") continue;
                 failures = 0;
                 status("connected");
-                refresh();
+                refresh(kind === "event: comments" ? "comments" : "change");
               }
             }
           } finally {

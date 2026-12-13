@@ -63,6 +63,7 @@ describe("user-facing skill sources", () => {
           "render",
           "create-video",
           "voice",
+          "apply-comments",
         ]),
       );
       expect(
@@ -105,6 +106,15 @@ describe("user-facing skill sources", () => {
     }
   });
 
+  it("runs the comment skill from the project package and streams both JSON requests", async () => {
+    const source = await readSkill("apply-comments");
+    const snippets = [...source.matchAll(shellBlock)].map(([, shell]) => shell.trim());
+    expect(snippets).toEqual([
+      'npm exec --offline -- motion-design-studio comments --input-json - --json < "$selector"',
+      'npm exec --offline -- motion-design-studio comments-resolve --input-json - --json < "$request"',
+    ]);
+  });
+
   it("references packaged skills from the create-video workflow", async () => {
     const source = await readSkill("create-video");
     const references = [...source.matchAll(/\]\(\.\.\/([^/]+)\/SKILL\.md\)/g)];
@@ -115,6 +125,7 @@ describe("user-facing skill sources", () => {
   it.each([
     ["create-theme", "theme-write"],
     ["write-script", "script-write"],
+    ["apply-comments", "comments-resolve"],
   ] as const)("%s provides schema-valid request examples", async (name, command) => {
     const source = await readSkill(name);
     const examples = [...source.matchAll(/^```json\n([\s\S]*?)^```/gm)];

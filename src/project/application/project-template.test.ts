@@ -21,6 +21,13 @@ describe("project template dependencies", () => {
   });
 });
 
+it("ships the JSON Schema for video comment histories", () => {
+  const { files } = projectTemplate(createProjectManifest("Example"));
+  const schema = JSON.parse(files[".schemas/comments.json"]);
+  expect(schema.properties.$schema).toMatchObject({ const: "../../.schemas/comments.json" });
+  expect(schema.required).toContain("comments");
+});
+
 it("includes a 3D product shot in the example script with matching scene dependencies", () => {
   const { files } = projectTemplate(createProjectManifest("Example"));
   const script = JSON.parse(files["videos/example/script.json"]);

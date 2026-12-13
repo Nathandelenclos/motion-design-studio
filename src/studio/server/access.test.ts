@@ -105,6 +105,51 @@ describe("Studio loopback access", () => {
     expect(trace).toHaveBeenCalledWith("appearance", "accepted", 200);
   });
 
+  it("binds a one-use overwrite approval to the request and current revision", async () => {
+    const project = await mkdtemp(join(tmpdir(), "mds-comments-approval-"));
+    directories.push(project);
+    await mkdir(join(project, "videos", "example"), { recursive: true });
+    await writeFile(join(project, "videos", "example", "video.json"), "{}");
+    const { commands } = composeStudio(project, project, vi.fn());
+    const trace = vi.fn(async () => {});
+    const app = createStudioApp({
+      origin: studio, previewOrigin: preview, token, appDirectory: project,
+      changes: new EventTarget(), commands, authenticated: async () => {}, trace,
+    });
+    const body = { videoSlug: "example", startFrame: 0, endFrame: 0, text: "First" };
+    const post = (text: string, approval?: string) =>
+      app.request(`${studio}/api/commands/comments-add`, {
+        method: "POST",
+        headers: {
+          Host: "127.0.0.1:3100",
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          ...(approval && { "X-Studio-Approval": approval }),
+        },
+        body: JSON.stringify({ ...body, text }),
+      });
+    await expect(commands["comments-add"].prepare?.(body)).resolves.toEqual({
+      path: "videos/example/comments.json", currentRevision: null,
+    });
+    expect((await post("First")).status).toBe(200);
+    const denied = await post("Second");
+    expect(denied.status).toBe(409);
+    expect(trace).toHaveBeenLastCalledWith("comments-add", "refused", 409);
+    const challenge = await denied.json();
+    expect(challenge.message).toMatch(/videos\/example\/comments\.json at revision [a-f0-9]{64}/);
+    expect((await post("Different", challenge.approval)).status).toBe(409);
+    expect((await post("Second", challenge.approval)).status).toBe(409);
+    const approved = await (await post("Second")).json();
+    const competing = await (await post("Meanwhile")).json();
+    expect((await post("Meanwhile", competing.approval)).status).toBe(200);
+    expect((await post("Second", approved.approval)).status).toBe(409);
+    const latest = await (await post("Second")).json();
+    expect((await post("Second", latest.approval)).status).toBe(200);
+    expect((await post("Second", latest.approval)).status).toBe(409);
+    const saved = await commands.comments.run({ videoSlug: "example" });
+    expect(saved.comments.map(({ text }) => text)).toEqual(["First", "Meanwhile", "Second"]);
+  });
+
   it("blocks embedding the Studio document and binds the real listener to IPv4 loopback", async () => {
     const directory = await mkdtemp(join(tmpdir(), "mds-loopback-"));
     directories.push(directory);
@@ -198,6 +243,9 @@ describe("Studio loopback access", () => {
       const commands: { name: string }[] = JSON.parse(response.body);
       expect(commands.map(({ name }) => name).sort()).toEqual([
         "appearance",
+        "comments",
+        "comments-add",
+        "comments-resolve",
         "studio-preview",
         "studio-project",
       ]);

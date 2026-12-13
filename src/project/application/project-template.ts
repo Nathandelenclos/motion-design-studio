@@ -1,6 +1,7 @@
 import { z } from "zod";
 import studioPackage from "../../../package.json" with { type: "json" };
 import { createExampleMusic, musicLibraryPath, musicLibrarySchema } from "../../music/index.js";
+import { commentHistorySchema } from "../../review/index.js";
 import { scriptSchema } from "../../script/index.js";
 import { musicDuckingSetting, themeSoundsSchema, themeTokensSchema } from "../../theme/index.js";
 import { type ProjectManifest, projectFormatVersion } from "../domain/project-manifest.js";
@@ -157,6 +158,7 @@ export function projectTemplate(
           ],
         }),
       ),
+      ".schemas/comments.json": json(z.toJSONSchema(commentHistorySchema)),
       ".schemas/music-library.json": json(z.toJSONSchema(musicLibrarySchema)),
       ".schemas/motion.json": json(z.toJSONSchema(projectSchema)),
       ".schemas/theme.json": json(z.toJSONSchema(themeTokensSchema)),

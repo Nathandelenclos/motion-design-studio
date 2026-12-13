@@ -8,7 +8,7 @@ import {
 type WriteDocument = DocumentTarget & {
   projectRoot: string;
   data: unknown;
-  expectedRevision?: string;
+  expectedRevision?: string | null;
   confirm?: (message: string) => Promise<boolean>;
 };
 

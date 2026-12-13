@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { studioClient, takeLaunchToken } from "./client.js";
+import {
+  studioClient,
+  StudioApprovalRequired,
+  takeLaunchToken,
+} from "./client.js";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -11,7 +15,11 @@ describe("Studio connection", () => {
     const fetch = vi.fn(async () => new Response(null, { status: 401 }));
     vi.stubGlobal("fetch", fetch);
     const status = vi.fn();
-    await studioClient("fixture").watch(new AbortController().signal, vi.fn(), status);
+    await studioClient("fixture").watch(
+      new AbortController().signal,
+      vi.fn(),
+      status,
+    );
     expect(fetch).toHaveBeenCalledOnce();
     expect(status).toHaveBeenCalledExactlyOnceWith("expired");
   });
@@ -21,7 +29,11 @@ describe("Studio connection", () => {
     const fetch = vi.fn(async () => new Response(null, { status: 503 }));
     vi.stubGlobal("fetch", fetch);
     const status = vi.fn();
-    const watching = studioClient("fixture").watch(new AbortController().signal, vi.fn(), status);
+    const watching = studioClient("fixture").watch(
+      new AbortController().signal,
+      vi.fn(),
+      status,
+    );
     await vi.runAllTimersAsync();
     await watching;
     expect(fetch).toHaveBeenCalledTimes(4);
@@ -35,9 +47,82 @@ describe("Studio connection", () => {
         throw new TypeError("Failed to fetch");
       }),
     );
-    await expect(studioClient("fixture").command("studio-project", {})).rejects.toThrow(
+    await expect(
+      studioClient("fixture").command("studio-project", {}),
+    ).rejects.toThrow(
       "Could not reach Studio. Check that the project dev server is still running.",
     );
+  });
+});
+
+describe("Studio comment requests", () => {
+  it("uses the displayed overwrite approval only on the confirmed request", async () => {
+    const approval = "one-use-approval";
+    const message = "Replace videos/example/comments.json at revision abc?";
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        Response.json(
+          { code: "confirmation-required", message, approval },
+          { status: 409 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          path: "videos/example/comments.json",
+          revision: "def",
+        }),
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    const client = studioClient("fixture");
+    const input = {
+      videoSlug: "example",
+      startFrame: 0,
+      endFrame: 0,
+      text: "Hold the shot",
+    };
+    const refusal = await client
+      .command("comments-add", input)
+      .catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(StudioApprovalRequired);
+    expect(refusal).toMatchObject({ message, approval });
+    if (!(refusal instanceof StudioApprovalRequired)) throw refusal;
+
+    expect(fetch).toHaveBeenCalledOnce();
+    await client.command("comments-add", input, undefined, refusal.approval);
+    const first = fetch.mock.calls[0][1];
+    const confirmed = fetch.mock.calls[1][1];
+    expect(new Headers(first?.headers).get("X-Studio-Approval")).toBeNull();
+    expect(new Headers(confirmed?.headers).get("X-Studio-Approval")).toBe(
+      approval,
+    );
+    expect(confirmed?.body).toBe(first?.body);
+  });
+
+  it("dispatches comment events separately from preview-affecting file changes", async () => {
+    const controller = new AbortController();
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          "event: change\ndata: {}\n\nevent: comments\ndata: {}\n\n",
+        ),
+      )
+      .mockResolvedValue(new Response(null, { status: 401 }));
+    vi.stubGlobal("fetch", fetch);
+    const refresh = vi.fn((event: string) => {
+      if (event === "comments") controller.abort();
+    });
+    vi.useFakeTimers();
+    const watching = studioClient("fixture").watch(
+      controller.signal,
+      refresh,
+      vi.fn(),
+    );
+    await vi.runAllTimersAsync();
+    await watching;
+    expect(refresh.mock.calls).toEqual([["change"], ["comments"]]);
   });
 });
 
@@ -64,7 +149,11 @@ describe("Studio launch fragment", () => {
     const fetch = vi.fn(async () => new Response(null, { status: 403 }));
     vi.stubGlobal("fetch", fetch);
     const status = vi.fn();
-    await studioClient("fixture").watch(new AbortController().signal, vi.fn(), status);
+    await studioClient("fixture").watch(
+      new AbortController().signal,
+      vi.fn(),
+      status,
+    );
     expect(status).toHaveBeenCalledExactlyOnceWith("disconnected");
   });
 });

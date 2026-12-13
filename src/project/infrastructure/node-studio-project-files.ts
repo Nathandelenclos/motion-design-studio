@@ -3,6 +3,7 @@ import { lstat, mkdir, open, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type {
   StudioCommandTrace,
+  StudioProjectChange,
   StudioProjectFiles,
 } from "../application/ports/studio-project-files.js";
 
@@ -50,11 +51,12 @@ export class NodeStudioProjectFiles implements StudioProjectFiles {
     }
   }
 
-  watch(onChange: (change: "scene" | "data") => void, signal: AbortSignal) {
+  watch(onChange: (change: StudioProjectChange) => void, signal: AbortSignal) {
     const watcher = watch(this.root, { recursive: true, signal }, (_event, file) => {
       const path = file?.split(sep).join("/");
       if (!path) return onChange("scene");
       if (path.split("/").some((part) => part.startsWith(".") || part === "node_modules")) return;
+      if (/^videos\/[^/]+\/comments\.json$/.test(path)) return onChange("comments");
       if (
         /^(motion\.json|theme\/(tokens|sounds)\.json|videos\/[^/]+\/(video|script)\.json)$/.test(
           path,
