@@ -619,6 +619,77 @@ for (const appearance of ["Dark", "Light"]) {
   });
 }
 
+test("undoes a Studio comment from the command palette with accessible confirmation", async ({ page }) => {
+  const project = await fixture(page);
+  try {
+    await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    const comments = page.getByRole("region", { name: "Comments" });
+    await comments.getByRole("button", { name: "Add comment" }).click();
+    await comments.getByRole("textbox", { name: "Comment" }).fill("Review this frame");
+    await comments.getByRole("button", { name: "Save comment" }).click();
+    await expect(comments.getByRole("button", { name: "Undo last edit" })).toBeVisible();
+    const paletteButton = page.getByRole("button", { name: "Command palette" });
+    await paletteButton.focus();
+    await page.keyboard.press("ControlOrMeta+k");
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    const search = palette.getByRole("searchbox", { name: "Search commands" });
+    await expect(search).toBeFocused();
+    await search.fill("missing");
+    await expect(palette.getByRole("status")).toHaveText("No matching commands.");
+    await palette.getByRole("button", { name: "Clear search" }).click();
+    await expect(search).toBeFocused();
+    await search.fill("undo");
+    expect((await new AxeBuilder({ page }).withTags(wcag).exclude('iframe[title="Video preview"]').analyze()).violations).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(paletteButton).toBeFocused();
+    await paletteButton.click();
+    await expect(search).toHaveValue("");
+    await palette.getByRole("button", { name: "Undo last edit" }).click();
+    const undo = page.getByRole("dialog", { name: "Undo last edit" });
+    await expect(undo.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await expect(undo).toContainText("Remove videos/example/comments.json at revision");
+    expect((await new AxeBuilder({ page }).withTags(wcag).exclude('iframe[title="Video preview"]').analyze()).violations).toEqual([]);
+    await undo.getByRole("button", { name: "Confirm undo" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Undid the last edit" })).toContainText("comments.json");
+    await expect(comments.getByText("No comments yet")).toBeVisible();
+  } finally {
+    await project.close();
+  }
+});
+
+test("Studio undo shortcut preserves the script draft and refuses an external revision", async ({ page }) => {
+  const project = await fixture(page);
+  try {
+    await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    const scene = page.getByRole("region", { name: "Script", exact: true })
+      .getByRole("listitem").filter({ has: page.getByRole("heading", { name: "intro", exact: true }) });
+    const narration = scene.getByRole("textbox", { name: "Narration" });
+    await narration.fill("New narration");
+    await scene.getByRole("button", { name: "Save scene" }).click();
+    const replace = page.getByRole("dialog", { name: "Replace script" });
+    await replace.getByRole("button", { name: "Replace script" }).click();
+    await expect(scene.getByRole("button", { name: "Undo last edit" })).toBeVisible();
+    const undo = page.getByRole("dialog", { name: "Undo last edit" });
+    await narration.press("End");
+    await narration.pressSequentially("!");
+    await expect(narration).toHaveValue("New narration!");
+    await narration.press("ControlOrMeta+z");
+    await expect(narration).toHaveValue("New narration");
+    await narration.fill("Unsaved draft");
+    await page.getByRole("button", { name: "Command palette" }).press("ControlOrMeta+z");
+    await expect(undo.getByRole("button", { name: "Cancel" })).toBeFocused();
+    const external = (await readFile(project.script, "utf8")).replace("New narration", "External narration");
+    await writeFile(project.script, external);
+    await undo.getByRole("button", { name: "Confirm undo" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "script.json changed" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Review latest version" })).toBeVisible();
+    await expect(narration).toHaveValue("Unsaved draft");
+    expect(await readFile(project.script, "utf8")).toBe(external);
+  } finally {
+    await project.close();
+  }
+});
+
 test("keeps a Studio script draft and preserves external edits to untouched fields", async ({ page }) => {
   const project = await fixture(page);
   try {
@@ -692,11 +763,12 @@ test("keeps a second Studio scene draft saveable after saving the first", async 
   }
 });
 
-test("shows a stale narration clip after editing recorded narration in Studio", async ({ page }) => {
+test("undoes a script edit and preserves an already stale narration clip", async ({ page }) => {
   const project = await fixture(page);
   try {
     const script = JSON.parse(await readFile(project.script, "utf8"));
     script.scenes[0].narration = "Original";
+    script.scenes[1].narration = "Recorded ending";
     await writeFile(project.script, JSON.stringify(script));
     const manifest = join(project.directory, "motion.json");
     const motion = JSON.parse(await readFile(manifest, "utf8"));
@@ -706,6 +778,9 @@ test("shows a stale narration clip after editing recorded narration in Studio", 
     await composeVoice(provider).run({ videoSlug: "example", maxCost: 100 }, {
       project: project.directory, configuration: project.configuration,
     });
+    script.scenes[1].narration = "Already edited ending";
+    const original = JSON.stringify(script, null, 2) + "\n";
+    await writeFile(project.script, original);
 
     await page.getByRole("link", { name: "Open video Hello, motion" }).click();
     const scene = page.getByRole("region", { name: "Script", exact: true }).getByRole("listitem").filter({
@@ -714,12 +789,24 @@ test("shows a stale narration clip after editing recorded narration in Studio", 
     const narration = scene.getByRole("textbox", { name: "Narration for intro" });
     await expect(narration).toHaveValue("Original");
     const badge = scene.getByText("Narration clip: Stale");
+    const ending = page.getByRole("region", { name: "Script", exact: true })
+      .getByRole("listitem").filter({ has: page.getByRole("heading", { name: "product-shot", exact: true }) });
+    const staleEnding = ending.getByText("Narration clip: Stale");
     await expect(badge).toHaveCount(0);
+    await expect(staleEnding).toBeVisible();
     await narration.fill("Revised");
     await scene.getByRole("button", { name: "Save scene" }).click();
     await page.getByRole("dialog", { name: "Replace script" })
       .getByRole("button", { name: "Replace script" }).click();
     await expect(badge).toBeVisible();
+
+    await scene.getByRole("button", { name: "Undo last edit" }).click();
+    await page.getByRole("dialog", { name: "Undo last edit" })
+      .getByRole("button", { name: "Confirm undo" }).click();
+    await expect(narration).toHaveValue("Original");
+    await expect(badge).toHaveCount(0);
+    await expect(staleEnding).toBeVisible();
+    expect(await readFile(project.script, "utf8")).toBe(original);
   } finally {
     await project.close();
   }

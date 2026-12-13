@@ -2,9 +2,10 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import {
   type AddComment,
   type Comments,
-  type StudioClient,
   StudioApprovalRequired,
+  type StudioClient,
 } from "../client.js";
+import { UndoButton } from "../undo/index.js";
 
 export function CommentHistory({
   comments,
@@ -284,6 +285,7 @@ export function CommentsPanel({
       <p className="muted" role="status">
         {saving ? "Saving comment…" : saved ? "Comment saved." : ""}
       </p>
+      {saved && <UndoButton />}
       {saveError && (
         <p className="field-error" role="alert">
           {saveError}

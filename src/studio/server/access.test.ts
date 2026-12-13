@@ -320,6 +320,8 @@ describe("Studio loopback access", () => {
         "studio-preview",
         "studio-project",
         "studio-script",
+        "studio-undo",
+        "studio-undo-state",
       ]);
       const render = await loopbackRequest(
         new URL("/api/commands/render", session.origin),

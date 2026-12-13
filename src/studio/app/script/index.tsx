@@ -1,10 +1,11 @@
 import { type FormEvent, memo, useEffect, useRef, useState } from "react";
 import {
-  StudioApprovalRequired,
-  StudioCommandFailure,
   type EditScene,
+  StudioApprovalRequired,
   type StudioClient,
+  StudioCommandFailure,
 } from "../client.js";
+import { UndoButton } from "../undo/index.js";
 import {
   type ChangeDraft,
   type Draft,
@@ -191,7 +192,12 @@ function SceneEditor({
             {status.message}
           </p>
         )}
-        {status.kind === "saved" && <p role="status">Script saved.</p>}
+        {status.kind === "saved" && (
+          <>
+            <p role="status">Script saved.</p>
+            <UndoButton />
+          </>
+        )}
       </form>
       <dialog
         ref={dialog}
