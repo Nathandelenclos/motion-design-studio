@@ -51,7 +51,7 @@
   },
   "peerDependencies": {
     "@react-three/fiber": "^9.8.2",
-    "@remotion/three": "4.0.549",
+    "@remotion/three": ">=4.0.549 <5",
     "react": "^19",
     "remotion": ">=4.0.549 <5",
     "three": "^0.187.0"
