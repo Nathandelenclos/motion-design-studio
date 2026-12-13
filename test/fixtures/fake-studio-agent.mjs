@@ -12,9 +12,8 @@ const write = (value) => {
   stdoutBytes += Buffer.byteLength(line);
   process.stdout.write(line);
 };
-const sendText = (text) => write({ method: "session/update", params: {
-  sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
-} });
+const update = (update, id = sessionId) => write({ method: "session/update", params: { sessionId: id, update } });
+const sendText = (text, id) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }, id);
 let turn;
 const holds = ["hold", "detached", "ignore-term"].includes(mode);
 if (holds) {
@@ -54,6 +53,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       } else if (mode === "permission-multiline") {
         delete toolCall.locations;
         toolCall.rawInput = { path: "tracked.txt", value: process.env.OPENAI_API_KEY };
+      } else if (mode === "permission-path") {
+        toolCall.locations = [{ path: "../outside.txt" }];
+      } else if (mode === "permission-summary") {
+        toolCall.locations = [{ path: `${process.cwd()}/tracked.txt` }];
+        toolCall.rawInput = { path: "tracked.txt", diagnostics: "hidden payload" };
       }
       write({ id: "permit-fake", method: "session/request_permission", params: {
         sessionId, toolCall,
@@ -64,12 +68,34 @@ for await (const line of createInterface({ input: process.stdin })) {
       } });
     } else {
       writeFileSync("tracked.txt", "Changed by fake agent\n");
-      if (process.env.OPENAI_API_KEY) {
-        const key = process.env.OPENAI_API_KEY;
+      const key = process.env.OPENAI_API_KEY;
+      if (key) {
         sendText(key.slice(0, 3));
         sendText(key.slice(3));
       }
       sendText(" <b>Agent output</b>");
+      if (mode === "thread") {
+        sendText("foreign reply", "foreign-session");
+        const step = { toolCallId: "edit-1", kind: "edit", status: "pending" };
+        update({ sessionUpdate: "tool_call", ...step, title: `Edit ${process.cwd()}/tracked.txt`, rawInput: "hidden payload" });
+        for (const [fields, id] of [
+          [{ status: "completed" }, "foreign-session"],
+          [{ toolCallId: "missing", status: "completed" }],
+          [{ toolCallId: {}, status: "completed" }],
+          [{ kind: "read", status: "completed" }],
+          [{ status: "bogus" }],
+          [{ status: "in_progress", rawOutput: "hidden payload" }],
+          [{ status: "completed" }],
+          [{ status: "in_progress" }],
+        ]) update({ sessionUpdate: "tool_call_update", ...step, ...fields }, id);
+        update({ sessionUpdate: "tool_call", ...step, kind: "other", title: "Unknown tool" });
+        update({ sessionUpdate: "paid-approval", approval: "untrusted challenge" });
+        sendText(` File: ${process.cwd().slice(0, 5)}`);
+        sendText(`${process.cwd().slice(5)}/tracked.txt.`);
+        writeFileSync("tracked.txt", `Changed by fake agent\n${process.cwd()}/tracked.txt\n${key}\n`);
+        writeFileSync("untracked.txt", "New file\n");
+        writeFileSync("untracked\nambiguous.txt", "New file\n");
+      }
       write({ id, result: { stopReason: "end_turn" } });
     }
   }

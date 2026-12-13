@@ -1,29 +1,13 @@
 import { useEffect, useState } from "react";
 import { z } from "zod";
+import { agentEvent, type AgentEvent } from "../../../agent-bridge/index.js";
 import { StudioApprovalRequired, StudioCommandFailure, type StudioClient } from "../client.js";
 
-const session = { session: z.uuid() };
-const permission = z.object({
-  title: z.string(), effect: z.string(), target: z.string(), canAllow: z.boolean(),
-});
-const review = z.object({
-  priorEdits: z.boolean(), uncertain: z.boolean(),
-  staged: z.string().nullable(), unstaged: z.string().nullable(), untracked: z.array(z.string()),
-});
-const agentEvent = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("ready"), controller: z.uuid() }),
-  z.object({ type: z.enum(["started", "working", "idle"]), ...session }),
-  z.object({ type: z.literal("output"), ...session, text: z.string() }),
-  z.object({ type: z.literal("permission"), ...session, id: z.uuid(), request: permission }),
-  z.object({ type: z.literal("permission-ended"), ...session, id: z.uuid() }),
-  z.object({ type: z.literal("finished"), ...session, reason: z.string(), cleanupUncertain: z.boolean(), review }),
-]);
 const launchDetails = z.object({
   agent: z.enum(["Claude Code", "Codex"]), project: z.string(), video: z.string(), request: z.string(),
   comments: z.array(z.object({ id: z.uuid(), startFrame: z.int(), endFrame: z.int(), text: z.string() })),
 });
 type Launch = { input: { controller: string; videoSlug: string; request: string }; approval: string; warning: string; details: z.infer<typeof launchDetails> };
-type AgentEvent = z.infer<typeof agentEvent>;
 type Result = Extract<AgentEvent, { type: "finished" }>;
 type Permission = Extract<AgentEvent, { type: "permission" }>;
 type Session = { id: string; working: boolean; output: string; permissions: Permission[]; result?: Result };
@@ -32,6 +16,8 @@ function applyAgentEvent(current: Session | undefined, event: Exclude<AgentEvent
   if (event.type === "started") return { id: event.session, working: true, output: "", permissions: [] };
   if (!current || current.id !== event.session) return current;
   switch (event.type) {
+    case "message":
+    case "tool-step": return current;
     case "output": return { ...current, output: current.output + event.text };
     case "working":
     case "idle": return { ...current, working: event.type === "working" };

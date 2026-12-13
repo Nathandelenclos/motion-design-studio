@@ -123,6 +123,7 @@ async function fixture(mode = "normal", dirty = false) {
     const { data } = response;
     expect(data.code, data.message).toBe("confirmation-required");
     expect(data.preview.comments[0].text).toBe(comment);
+    expect(data.preview.project).toBe("project");
     return data.approval as string;
   };
   const protocol = async () => {
@@ -269,18 +270,21 @@ describe("Studio agent launch", () => {
     expect((await app.protocol()).filter(({ spawn }) => spawn)).toHaveLength(1);
   });
 
-  it("relays a permission and uses the denied outcome exactly once", async () => {
-    const app = await fixture("permission");
+  it.each([false, true])("relays a permission and accepts exactly one answer (allow = %s)", async (allow) => {
+    const app = await fixture("permission-summary");
     await app.post("start", app.input, await app.challenge());
     const pending = await app.event("permission");
     expect(pending.request).toMatchObject({ title: "Edit scene", effect: "edit", target: "tracked.txt" });
-    const answer = { controller: app.input.controller, session: pending.session, permission: pending.id, allow: false };
+    expect(JSON.stringify(pending)).not.toContain("hidden payload");
+    const answer = { controller: app.input.controller, session: pending.session, permission: pending.id, allow };
+    expect((await app.post("permission", { ...answer, controller: pending.session })).status).toBe(409);
     expect((await app.post("permission", answer)).status).toBe(200);
-    expect((await app.post("permission", { ...answer, allow: true })).status).toBe(409);
-    expect(await app.event("output")).toMatchObject({ text: "Permission denied." });
+    expect((await app.post("permission", { ...answer, allow: !allow })).status).toBe(409);
+    expect(await app.event("permission-ended")).toMatchObject({ id: pending.id, outcome: allow ? "approved" : "denied" });
+    expect(await app.event("output")).toMatchObject({ text: allow ? "Permission accepted." : "Permission denied." });
   });
 
-  it.each(["incomplete", "opaque", "long", "ambiguous"])("denies %s permission requests without offering approval", async (kind) => {
+  it.each(["incomplete", "opaque", "long", "ambiguous", "path"])("denies %s permission requests without offering approval", async (kind) => {
     const app = await fixture(`permission-${kind}`);
     await app.post("start", app.input, await app.challenge());
     expect(await app.event("output")).toMatchObject({ text: "Permission denied." });
@@ -300,7 +304,11 @@ describe("Studio agent launch", () => {
     vi.spyOn(globalThis, "setTimeout").mockImplementation((callback, delay, ...args) =>
       schedule(callback, delay === 30_000 ? 50 : delay, ...args));
     await app.post("start", app.input, await app.challenge());
-    await app.event("permission");
+    const pending = await app.event("permission");
+    expect(await app.event("permission-ended")).toMatchObject({ id: pending.id, outcome: "expired" });
+    expect((await app.post("permission", {
+      controller: app.input.controller, session: pending.session, permission: pending.id, allow: true,
+    })).status).toBe(409);
     expect(await app.event("output")).toMatchObject({ text: "Permission denied." });
   });
 
@@ -366,6 +374,50 @@ describe("Studio agent launch", () => {
     expect((await app.post("stop", { controller: app.input.controller, session: started.session })).status).toBe(200);
     const result = await app.event("finished");
     expect(result.review).toMatchObject({ priorEdits: true, uncertain: true });
-    expect(result.review.unstaged).toContain("+Changed by fake agent");
+    expect(result.review.unstaged?.files).toEqual([expect.objectContaining({
+      path: "tracked.txt", additions: 1, removals: 1,
+      lines: expect.arrayContaining(["+Changed by fake agent", "-Original"]),
+    })]);
+  });
+
+  it("orders accepted messages, reply chunks and scoped tool updates without exposing raw payloads", async () => {
+    const app = await fixture("thread");
+    const { data: { session } } = await app.post("start", app.input, await app.challenge());
+    await app.event("idle");
+    expect((await app.post("message", {
+      controller: app.input.controller, session, text: "Second <b>message</b>",
+    })).status).toBe(200);
+    await vi.waitFor(() => expect(app.events.filter(({ type }) => type === "idle")).toHaveLength(2));
+    const turns = app.events.filter((event) => event.type === "message");
+    expect(turns).toEqual([
+      { type: "message", session, turn: 1, text: request },
+      { type: "message", session, turn: 2, text: "Second <b>message</b>" },
+    ]);
+    const chunks = app.events.filter((event) => event.type === "output");
+    for (const message of turns) {
+      const reply = chunks.filter(({ turn }) => turn === message.turn);
+      expect(reply.length).toBeGreaterThan(1);
+      expect(app.events.indexOf(reply[0])).toBeGreaterThan(app.events.indexOf(message));
+      expect(reply.map(({ text }) => text).join("")).toContain("[redacted] <b>Agent output</b>");
+    }
+    const steps = app.events.filter((event) => event.type === "tool-step");
+    expect(steps.map(({ status }) => status)).toEqual(["pending", "in_progress", "completed"]);
+    expect(new Set(steps.map(({ id }) => id)).size).toBe(1);
+    expect(new Set(app.events.map(({ type }) => type))).toEqual(new Set([
+      "ready", "started", "message", "working", "output", "tool-step", "idle",
+    ]));
+    await writeFile(join(app.project, "binary.dat"), Buffer.from([0, 1, 2]));
+    await git("/usr/bin/git", ["add", "--", "binary.dat", "untracked\nambiguous.txt"], { cwd: app.project });
+    await app.post("stop", { controller: app.input.controller, session });
+    const result = await app.event("finished");
+    expect(result.review.untracked).toEqual(["untracked.txt"]);
+    expect(result.review.staged).toEqual({
+      files: [{ path: "binary.dat", additions: 0, removals: 0, lines: null }], omitted: true,
+    });
+    expect(result.review.unstaged?.files[0]?.lines).toEqual(expect.arrayContaining(["+[redacted]", "+[path]"]));
+    const serialized = JSON.stringify(app.events);
+    for (const hidden of [app.project, "fake-agent-credential", "hidden payload", "foreign reply", "untrusted challenge", "ambiguous.txt"]) {
+      expect(serialized).not.toContain(hidden);
+    }
   });
 });

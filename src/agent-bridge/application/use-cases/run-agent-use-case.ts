@@ -4,6 +4,7 @@ import {
   type AgentLaunch,
   type FrameComment,
   type Permission,
+  type PermissionOutcome,
   reviewChanges,
   type Worktree,
 } from "../agent-session.js";
@@ -16,12 +17,14 @@ type Session = {
   controller: string;
   abort: AbortController;
   redact: AgentLaunch["redact"];
+  display: AgentLaunch["display"];
   before?: Worktree;
   connection?: AgentConnection;
   connecting?: Promise<AgentConnection>;
   finishing?: Promise<void>;
   busy: boolean;
-  permissions: Map<string, (allow: boolean) => void>;
+  turn: number;
+  permissions: Map<string, (outcome: PermissionOutcome) => void>;
 };
 
 export class RunAgentUseCase {
@@ -31,13 +34,14 @@ export class RunAgentUseCase {
 
   constructor(private readonly ports: {
     project: string;
+    projectLabel: string;
     id(): string;
     digest(input: unknown): string;
     configure(): Promise<AgentLaunch>;
     comments(videoSlug: string): Promise<{ revision: string | null; comments: FrameComment[] }>;
     worktree(): Promise<Worktree | undefined>;
     audit(session: string, decision: string): void;
-    expirePermission(deny: () => void): () => void;
+    expirePermission(deny: () => void): { cancel(): void; expired(): boolean };
   }) {}
 
   subscribe(send: (event: AgentEvent) => void) {
@@ -79,10 +83,10 @@ export class RunAgentUseCase {
       revision,
       details: {
         agent: launch.name,
-        project: launch.redact(this.ports.project),
-        video: launch.redact(input.videoSlug),
-        request: input.request,
-        comments,
+        project: launch.display(this.ports.projectLabel),
+        video: launch.display(input.videoSlug),
+        request: launch.display(input.request),
+        comments: comments.map((comment) => ({ ...comment, text: launch.display(comment.text) })),
       },
     };
   }
@@ -95,14 +99,15 @@ export class RunAgentUseCase {
     this.checkStart(input);
     const session: Session = {
       id: this.ports.id(), controller: input.controller, abort: new AbortController(), redact: snapshot.launch.redact,
-      before, busy: true, permissions: new Map(),
+      display: snapshot.launch.display, before, busy: true, turn: 0, permissions: new Map(),
     };
     this.session = session;
     this.ports.audit(session.id, "approved");
     this.send(session, { type: "started", session: session.id });
     try {
       session.connecting = snapshot.launch.connect({
-        output: (text) => this.send(session, { type: "output", session: session.id, text }),
+        output: (text) => this.send(session, { type: "output", session: session.id, turn: session.turn, text }),
+        step: (step) => this.send(session, { type: "tool-step", session: session.id, turn: session.turn, ...step }),
         permission: (request) => this.permission(session, request),
         permissionDenied: () => this.ports.audit(session.id, "permission-denied"),
         terminated: (reason) => { void this.finish(session, reason); },
@@ -137,10 +142,13 @@ export class RunAgentUseCase {
 
   private prompt(session: Session, text: string, comments?: FrameComment[]) {
     session.busy = true;
+    const turn = ++session.turn;
+    this.send(session, { type: "message", session: session.id, turn, text: session.display(text) });
     this.send(session, { type: "working", session: session.id });
     void session.connection?.prompt(text, comments).then(
       () => {
         if (session.finishing) return;
+        for (const answer of session.permissions.values()) answer("expired");
         session.busy = false;
         this.send(session, { type: "idle", session: session.id });
       },
@@ -152,15 +160,19 @@ export class RunAgentUseCase {
     if (session.finishing || session.permissions.size >= 16) return Promise.resolve(false);
     const id = this.ports.id();
     return new Promise((resolve) => {
-      const answer = (allow: boolean) => {
-        cancelExpiry();
-        session.permissions.delete(id);
-        const permitted = allow && request.canAllow;
+      const answer = (decision: PermissionOutcome) => {
+        if (!session.permissions.delete(id)) return;
+        const outcome = expiry.expired() ? "expired" : decision;
+        expiry.cancel();
+        const permitted = outcome === "approved" && request.canAllow;
         this.ports.audit(session.id, permitted ? "permission-allowed" : "permission-denied");
-        this.send(session, { type: "permission-ended", session: session.id, id });
+        this.send(session, {
+          type: "permission-ended", session: session.id, id,
+          outcome: outcome === "approved" && !permitted ? "denied" : outcome,
+        });
         resolve(permitted);
       };
-      const cancelExpiry = this.ports.expirePermission(() => answer(false));
+      const expiry = this.ports.expirePermission(() => answer("expired"));
       session.permissions.set(id, answer);
       this.send(session, { type: "permission", session: session.id, id, request });
     });
@@ -169,7 +181,7 @@ export class RunAgentUseCase {
   answer(controller: string, id: string, permission: string, allow: boolean) {
     const answer = this.current(controller, id).permissions.get(permission);
     if (!answer) throw new AgentSessionError("This permission request has ended.");
-    answer(allow);
+    answer(allow ? "approved" : "denied");
   }
 
   async stop(controller: string, id: string) {
@@ -185,20 +197,14 @@ export class RunAgentUseCase {
   private finish(session: Session, reason: string) {
     session.finishing ??= Promise.resolve().then(async () => {
       session.abort.abort();
-      for (const answer of session.permissions.values()) answer(false);
+      for (const answer of session.permissions.values()) answer("expired");
       const connection = session.connection ?? await session.connecting?.catch(() => undefined);
       const cleaned = await connection?.close().catch(() => false);
-      const review = reviewChanges(session.before, await this.ports.worktree().catch(() => undefined));
-      const { redact } = session;
+      const review = reviewChanges(session.before, await this.ports.worktree().catch(() => undefined), session);
       this.ports.audit(session.id, cleaned === false ? "cleanup-uncertain" : reason);
       this.send(session, {
         type: "finished", session: session.id, reason, cleanupUncertain: cleaned === false,
-        review: {
-          ...review,
-          staged: review.staged === null ? null : redact(review.staged),
-          unstaged: review.unstaged === null ? null : redact(review.unstaged),
-          untracked: review.untracked.map(redact),
-        },
+        review,
       });
       if (cleaned === false) this.closed = true;
       if (this.session === session) this.session = undefined;

@@ -4,6 +4,7 @@ import { useAgent } from "./use-agent.js";
 import "./agent.css";
 
 type Agent = ReturnType<typeof useAgent>;
+type Result = NonNullable<NonNullable<Agent["session"]>["result"]>;
 
 function LaunchConfirmation({ launch, start, cancel }: {
   launch: NonNullable<Agent["launch"]>;
@@ -37,7 +38,7 @@ function LaunchConfirmation({ launch, start, cancel }: {
   );
 }
 
-function AgentResult({ result }: { result: NonNullable<NonNullable<Agent["session"]>["result"]> }) {
+function AgentResult({ result }: { result: Result }) {
   const { reason, cleanupUncertain, review } = result;
   const resultClassName = review.uncertain ? undefined : "agent-result";
   return (
@@ -50,13 +51,13 @@ function AgentResult({ result }: { result: NonNullable<NonNullable<Agent["sessio
       {review.staged !== null && (
         <>
           <h4 className={resultClassName}>Staged diff</h4>
-          <pre className={resultClassName}>{review.staged || "Staged changes cleared."}</pre>
+          <pre className={resultClassName}>{formatDiff(review.staged, "Staged changes cleared.")}</pre>
         </>
       )}
       {review.unstaged !== null && (
         <>
           <h4 className={resultClassName}>Unstaged diff</h4>
-          <pre className={resultClassName}>{review.unstaged || "Unstaged changes cleared."}</pre>
+          <pre className={resultClassName}>{formatDiff(review.unstaged, "Unstaged changes cleared.")}</pre>
         </>
       )}
       {review.untracked.length > 0 && (
@@ -68,6 +69,13 @@ function AgentResult({ result }: { result: NonNullable<NonNullable<Agent["sessio
       {!review.uncertain && review.staged === null && review.unstaged === null && !review.untracked.length && <p>No changes detected.</p>}
     </>
   );
+}
+
+function formatDiff(diff: NonNullable<Result["review"]["staged"]>, empty: string) {
+  const files = diff.files.map(({ path, additions, removals, lines }) =>
+    [`${path} (+${additions} −${removals})`, ...(lines ?? ["Text diff unavailable."])].join("\n"));
+  if (diff.omitted) files.push("Some changes could not be displayed safely.");
+  return files.join("\n\n") || empty;
 }
 
 export type AgentStatus = { videoId: string; label: string };
