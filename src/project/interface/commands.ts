@@ -11,13 +11,15 @@ const outputSchema = z.strictObject({ created: z.literal(true) });
 
 export function initCommand(createProject: CreateProjectUseCase) {
   return {
-    name: "init",
+    name: "init" as const,
     description: "Create a motion-design-studio project",
     inputSchema,
     outputSchema,
     effects: ["write-project-files", "runs-code"] as const,
     confirmation: { overwrite: "force", execute: "install" } as const,
     cli: {
+      positional: "directory",
+      json: false,
       usage: "init <dir> [--force] [--no-install]",
       flags: {
         force: {
@@ -37,7 +39,11 @@ export function initCommand(createProject: CreateProjectUseCase) {
         throw new Error("Provide a project directory and valid init options.");
       }
       const directory = resolve(result.data.directory);
-      await createProject.execute({ ...result.data, directory, name: basename(directory) });
+      await createProject.execute({
+        ...result.data,
+        directory,
+        name: basename(directory),
+      });
       return outputSchema.parse({ created: true });
     },
   };

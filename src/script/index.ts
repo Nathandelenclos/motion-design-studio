@@ -1,0 +1,5 @@
+export { scriptSchema } from "./application/script-document.js";
+export { CheckScriptUseCase } from "./application/use-cases/check-script.js";
+export type { Scene, Script } from "./domain/script.js";
+export { sceneDurationSeconds } from "./domain/script.js";
+export { scriptCommand } from "./interface/commands.js";

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import studioPackage from "../../../package.json" with { type: "json" };
+import { scriptSchema } from "../../script/index.js";
 import { type ProjectManifest, projectFormatVersion } from "../domain/project-manifest.js";
 import type { ProjectContents } from "./ports/project-directory.js";
 
@@ -34,19 +35,6 @@ const videoSchema = z.strictObject({
   fps: z.int().positive(),
   render: z.strictObject({ codec: z.literal("h264") }),
 });
-const scriptSchema = z.strictObject({
-  $schema: z.string(),
-  scenes: z.array(
-    z.strictObject({
-      id: z.string().regex(/^[a-z0-9-]+$/),
-      narration: z.string(),
-      intent: z.string(),
-      targetDurationSeconds: z.number().positive(),
-      visualNotes: z.string(),
-    }),
-  ),
-});
-
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
 export function projectTemplate(

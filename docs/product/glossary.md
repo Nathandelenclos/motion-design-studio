@@ -9,6 +9,7 @@ The ubiquitous language of motion-design-studio. Code, docs, tickets and the stu
 | Format | Width, height and aspect ratio of a video (16:9, 9:16, 1:1). | project |
 | Brief | The contract of a video: audience, tone, length and `done_when` criteria. | script |
 | Script | The ordered scenes of a video with their narration, written and approved before animation. | script |
+| `script` | Command that reads and validates a video's script. | script |
 | Scene | One step of the script and the TSX component that draws it. | script |
 | Narration | The text read aloud in a scene. | script |
 | Theme | Design tokens and sonic identity shared by every video of a project. | theme |
