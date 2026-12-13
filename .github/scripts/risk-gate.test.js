@@ -320,6 +320,12 @@ test("rejects an active merge queue that can set a different squash message", ()
 });
 
 const labeled = { id: 123, event: "labeled", actor: { id: 42 }, created_at: pr.updated_at, label };
+const ownerApproval = {
+  user: { id: 42, type: "User" },
+  body: "risk-gate-approve " + base + " " + head,
+  created_at: "2026-12-12T11:59:50Z",
+  updated_at: "2026-12-12T11:59:50Z",
+};
 const event = { action: "labeled", label, sender: { id: 42, type: "User" }, pull_request: pr };
 const current = snapshot(pr, repository, base, merge, squashMetadata());
 const matches = [["workflows", ".github/workflows/ci.yml"]];
@@ -334,11 +340,14 @@ const run = {
 };
 
 test("only a current label event by the owner can issue an approval", () => {
-  assert.equal(makeApproval(event, current, labeled, matches, base), name);
-  assert.equal(makeApproval({ ...event, sender: { id: 7, type: "User" } }, current, labeled, matches, base), null);
-  assert.equal(makeApproval(event, current, { ...labeled, event: "unlabeled" }, matches, base), null);
-  assert.equal(makeApproval(event, { ...current, headSha: "4".repeat(40) }, labeled, matches, base), null);
-  assert.equal(makeApproval(event, current, labeled, matches, "4".repeat(40)), null);
+  assert.deepEqual(makeApproval(event, current, labeled, matches, base), { name });
+  assert.deepEqual(makeApproval({ ...event, sender: { id: 7, type: "User" } }, current, labeled, matches, base),
+    { reason: "label-sender-is-not-owner" });
+  assert.deepEqual(makeApproval(event, current, { ...labeled, event: "unlabeled" }, matches, base),
+    { reason: "latest-label-event-is-not-an-addition" });
+  assert.deepEqual(makeApproval(event, { ...current, headSha: "4".repeat(40) }, labeled, matches, base),
+    { reason: "pr-head-sha-mismatch" });
+  assert.deepEqual(makeApproval(event, current, labeled, matches, "4".repeat(40)), { reason: "workflow-base-sha-mismatch" });
 });
 
 const artifact = { id: 56, name, expired: false, workflow_run: { id: 55 } };
@@ -350,7 +359,7 @@ test("accepts a record for the reviewed revision", async () => {
 
 test("ignores a PR update timestamp when creating and reading an approval", async () => {
   const updated = snapshot({ ...pr, updated_at: "2026-12-12T12:03:00Z" }, repository, base, merge, squashMetadata());
-  assert.equal(makeApproval(event, updated, labeled, matches, base), name);
+  assert.deepEqual(makeApproval(event, updated, labeled, matches, base), { name });
   assert.equal(await hasRecordedApproval(approvalApi, updated, labeled, matches), true);
 });
 
@@ -359,10 +368,11 @@ test("binds the live squash preview when an auto-merge request uses a default ti
   const subject = { ...pr, auto_merge: autoMerge };
   const evaluated = snapshot(subject, repository, base, merge, squashMetadata());
   assert.deepEqual(evaluated.squash, ["fix: adjust layout (#12)", "Reviewed override"]);
-  assert.equal(makeApproval({ ...event, pull_request: subject }, evaluated, labeled, matches, base),
-    approvalName(evaluated, labeled, matches));
+  assert.deepEqual(makeApproval({ ...event, pull_request: subject }, evaluated, labeled, matches, base),
+    { name: approvalName(evaluated, labeled, matches) });
   const stale = { ...subject, auto_merge: { ...autoMerge, commit_title: "fix: adjust layout (#12)" } };
-  assert.equal(makeApproval({ ...event, pull_request: stale }, evaluated, labeled, matches, base), null);
+  assert.deepEqual(makeApproval({ ...event, pull_request: stale }, evaluated, labeled, matches, base),
+    { reason: "auto-merge-title-mismatch" });
 });
 
 test("binds the preview body when only the squash title is overridden", () => {
@@ -383,7 +393,8 @@ test("rejects a label event with a stale auto-merge body", () => {
   const subject = { ...pr, auto_merge: { merge_method: "squash", commit_title: null, commit_message: "Reviewed body" } };
   const evaluated = snapshot(subject, repository, base, merge, squashMetadata());
   const stale = { ...subject, auto_merge: { ...subject.auto_merge, commit_message: "Earlier body" } };
-  assert.equal(makeApproval({ ...event, pull_request: stale }, evaluated, labeled, matches, base), null);
+  assert.deepEqual(makeApproval({ ...event, pull_request: stale }, evaluated, labeled, matches, base),
+    { reason: "auto-merge-body-mismatch" });
 });
 
 test("rejects changed approval metadata", async () => {
@@ -434,6 +445,7 @@ function gateFixture(file, {
   changeSquashAfterRead = {},
   subject = pr,
   events = [labeled],
+  comments = [ownerApproval],
   approvalArtifact = artifact,
   approvalRun = run,
 } = {}) {
@@ -478,6 +490,7 @@ function gateFixture(file, {
       }
       if (path === "/pulls/12/commits") return [commit()];
       if (path === "/issues/12/events") return events;
+      if (path === "/issues/12/comments") return comments;
       if (path.startsWith("/actions/artifacts?name=")) {
         return recorded && path.endsWith(approvalArtifact.name) ? [approvalArtifact] : [];
       }
@@ -661,6 +674,99 @@ async function approvalFiles(t) {
   return { RUNNER_TEMP: directory, GITHUB_OUTPUT: output, GITHUB_RUN_ATTEMPT: "1" };
 }
 
+test("records an owner approval when the PR event reports an older base SHA", async (t) => {
+  const files = await approvalFiles(t);
+  const olderBase = "4".repeat(40);
+  const subject = {
+    ...pr,
+    base: { ...pr.base, sha: olderBase },
+    auto_merge: { merge_method: "squash", commit_title: null, commit_message: null },
+  };
+  const { api } = gateFixture(changed(".github/workflows/ci.yml"), { subject });
+
+  assert.equal(await runForPr(api, 12, { ...event, pull_request: subject }, { ...env, ...files }, "evaluate", false), true);
+  const reviewed = snapshot(subject, repository, base, merge, squashMetadata(subject));
+  assert.equal(await readFile(files.GITHUB_OUTPUT, "utf8"), "approval_name=" + approvalName(reviewed, labeled, matches) + "\n");
+});
+
+const previousBase = "4".repeat(40);
+const previousApproval = { ...ownerApproval, body: "risk-gate-approve " + previousBase + " " + head };
+
+test("refuses approval when main moved after the owner reviewed the base", async (t) => {
+  const files = await approvalFiles(t);
+  const logs = t.mock.method(console, "log", () => {});
+  const { api, writes } = gateFixture(changed(".github/workflows/ci.yml"), { comments: [previousApproval] });
+
+  assert.equal(await runForPr(api, 12, event, { ...env, ...files }, "evaluate", false), false);
+  assert.equal(await readFile(files.GITHUB_OUTPUT, "utf8"), "");
+  assert.equal(writes.at(-1)[2].state, "failure");
+  assert.deepEqual(logs.mock.calls.map((call) => call.arguments).filter(([line]) =>
+    line.startsWith("Owner approval unavailable")), [[
+    "Owner approval unavailable: reviewed-base-sha-mismatch. Review the current base, post the reviewed SHAs, then remove and re-add human-approved.",
+  ]]);
+});
+
+test("records approval after the owner reviews the new base and re-adds the label", async (t) => {
+  const files = await approvalFiles(t);
+  const removed = { ...labeled, id: 124, event: "unlabeled", created_at: "2026-12-12T12:01:00Z" };
+  const reapplied = { ...labeled, id: 125, created_at: "2026-12-12T12:02:10Z" };
+  const newApproval = { ...ownerApproval, created_at: "2026-12-12T12:02:00Z", updated_at: "2026-12-12T12:02:00Z" };
+  const { api } = gateFixture(changed(".github/workflows/ci.yml"), {
+    events: [labeled, removed, reapplied], comments: [previousApproval, newApproval],
+  });
+  const relabel = { ...event, pull_request: { ...pr, base: { ...pr.base, sha: previousBase } } };
+
+  assert.equal(await runForPr(api, 12, relabel, { ...env, ...files }, "evaluate", false), true);
+  assert.equal(await readFile(files.GITHUB_OUTPUT, "utf8"), "approval_name=" + approvalName(current, reapplied, matches) + "\n");
+});
+
+test("records and publishes a repository owner's approval for a fork PR", async (t) => {
+  const files = await approvalFiles(t);
+  const subject = { ...pr, head: { ...pr.head, repo: { id: 22 } } };
+  const reviewed = snapshot(subject, repository, base, merge, squashMetadata(subject));
+  const forkApproval = { ...artifact, name: approvalName(reviewed, labeled, matches) };
+  const { api, writes } = gateFixture(changed(".github/workflows/ci.yml"), {
+    subject, approvalArtifact: forkApproval, approvalRun: { ...run, head_repository: { id: 22 } },
+  });
+
+  assert.equal(await runForPr(api, 12, { ...event, pull_request: subject }, { ...env, ...files }, "evaluate", false), true);
+  assert.equal(await readFile(files.GITHUB_OUTPUT, "utf8"), "approval_name=" + forkApproval.name + "\n");
+  assert.equal(await runForPr(api, 12, {}, { ...env, APPROVAL_ARTIFACT_ID: "56" }, "publish", false), true);
+  assert.equal(writes.at(-1)[2].description, "Owner approval recorded for this revision");
+});
+
+test("identifies a stale workflow before waiting on a test merge from the old base", async (t) => {
+  const logs = t.mock.method(console, "log", () => {});
+  const { api, writes } = gateFixture(changed(".github/workflows/ci.yml"));
+  const read = api.read;
+  api.read = async (path) => {
+    if (path === "/git/commits/" + merge) assert.fail("A stale workflow must stop before reading the old merge.");
+    return read(path);
+  };
+  const staleEvent = { ...event, pull_request: { ...pr, base: { ...pr.base, sha: previousBase } } };
+
+  assert.equal(await runForPr(api, 12, staleEvent, { ...env, GITHUB_SHA: previousBase }, "evaluate", false), false);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(logs.mock.calls.map((call) => call.arguments), [[
+    "Owner approval unavailable: workflow-base-sha-mismatch. Review the current base, post the reviewed SHAs, then remove and re-add human-approved.",
+  ]]);
+});
+
+test("reports the mismatched approval condition without logging the PR body", async (t) => {
+  const files = await approvalFiles(t);
+  const logs = t.mock.method(console, "log", () => {});
+  const { api, writes } = gateFixture(changed(".github/workflows/ci.yml"));
+  const stale = { ...event, pull_request: { ...pr, body: "Different description" } };
+
+  assert.equal(await runForPr(api, 12, stale, { ...env, ...files }, "evaluate", false), false);
+  assert.deepEqual(logs.mock.calls.map((call) => call.arguments), [
+    ["Owner approval unavailable: pr-body-mismatch"],
+    ["PR #12 rules: workflows"],
+  ]);
+  assert.equal(await readFile(files.GITHUB_OUTPUT, "utf8"), "");
+  assert.equal(writes.at(-1)[2].state, "failure");
+});
+
 test("an earlier evaluation leaves the owner label available to record and publish", async (t) => {
   const files = await approvalFiles(t);
   const subject = { ...pr, labels: [label] };
@@ -727,11 +833,21 @@ const reader = { VERIFY_BASE_SHA: base, VERIFY_HEAD_SHA: head, VERIFY_MERGE_SHA:
 for (const [description, options, eventChange, envChange, mode] of [
   ["non-owner label actor", { events: [{ ...labeled, actor: { id: 7 } }], recorded: true }, {}, {}, "evaluate"],
   ["expired artifact", { approvalArtifact: { ...artifact, expired: true }, recorded: true }, {}, {}, "verify-approval"],
+  ["artifact issued before the reviewed revision was required", {
+    approvalArtifact: { ...artifact, name: name.replace("risk-approval-v2-", "risk-approval-v1-") }, recorded: true,
+  }, {}, {}, "verify-approval"],
   ["wrong artifact head repository", { approvalRun: { ...run, head_repository: { id: 7 } }, recorded: true }, {}, {}, "verify-approval"],
   ["wrong artifact repository", { approvalRun: { ...run, repository: { id: 7 } }, recorded: true }, {}, {}, "verify-approval"],
   ["non-user label sender", {}, { sender: { ...event.sender, type: "Bot" } }, {}, "evaluate"],
   ["workflow rerun", {}, {}, { GITHUB_RUN_ATTEMPT: "2" }, "evaluate"],
   ["stale workflow base", {}, {}, { GITHUB_SHA: head }, "evaluate"],
+  ["missing reviewed revision", { comments: [] }, {}, {}, "evaluate"],
+  ["revision declared by a non-owner", { comments: [{ ...ownerApproval, user: { ...ownerApproval.user, id: 7 } }] }, {}, {}, "evaluate"],
+  ["reviewed revision on another head", { comments: [{ ...ownerApproval, body: "risk-gate-approve " + base + " " + merge }] }, {}, {}, "evaluate"],
+  ["reviewed revision posted after labelling", { comments: [{
+    ...ownerApproval, created_at: "2026-12-12T12:00:01Z", updated_at: "2026-12-12T12:00:01Z",
+  }] }, {}, {}, "evaluate"],
+  ["edited reviewed revision", { comments: [{ ...ownerApproval, updated_at: "2026-12-12T11:59:55Z" }] }, {}, {}, "evaluate"],
 ]) {
   test("denies approval for " + description + " without producing approval files", async (t) => {
     const files = await approvalFiles(t);
