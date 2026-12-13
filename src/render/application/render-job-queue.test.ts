@@ -303,7 +303,7 @@ describe("render job queue", () => {
     await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
   });
 
-  it("ignores callbacks from a canceled worker after the slot changes hands", async () => {
+  it("ignores progress from a canceled worker after the slot changes hands", async () => {
     const { queue, workers } = renderQueue();
     queue.enqueue(intro);
     queue.enqueue(demo);
@@ -314,13 +314,25 @@ describe("render job queue", () => {
     await vi.waitFor(() => expect(workers[1]?.target).toBe(demo));
 
     worker.reportProgress({ phase: "bundling" });
-    expect(worker.beginPublication()).toBe(false);
     expect(queue.snapshot().rendering?.progress).toEqual({ phase: "preparation" });
   });
 
-  it("reports pending cleanup at the shared shutdown deadline and records a later failure", async () => {
-    vi.useFakeTimers();
+  it("refuses publication from a canceled worker after the slot changes hands", async () => {
     const { queue, workers } = renderQueue();
+    queue.enqueue(intro);
+    queue.enqueue(demo);
+    await Promise.resolve();
+    const worker = workers[0];
+    queue.cancel("launch-1:1");
+    worker.cleanup.reject(worker.signal.reason);
+    await vi.waitFor(() => expect(workers[1]?.target).toBe(demo));
+
+    expect(worker.beginPublication()).toBe(false);
+  });
+
+  it("reports pending cleanup at the shared shutdown deadline", async () => {
+    vi.useFakeTimers();
+    const { queue } = renderQueue();
     queue.enqueue(intro);
     await Promise.resolve();
     const shutdown = queue.shutdown();
@@ -329,6 +341,16 @@ describe("render job queue", () => {
     await expect(shutdown).resolves.toBe("cleanup-pending");
     expect(queue.snapshot().rendering).toMatchObject({ target: intro, state: "cancel-requested" });
     expect(queue.enqueue(demo)).toEqual({ ok: false, reason: "queue-closed" });
+  });
+
+  it("records a worker failure after the shutdown deadline", async () => {
+    vi.useFakeTimers();
+    const { queue, workers } = renderQueue();
+    queue.enqueue(intro);
+    await Promise.resolve();
+    const shutdown = queue.shutdown();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await shutdown;
 
     workers[0].cleanup.reject(new Error("unrelated worker failure"));
     await Promise.resolve();
@@ -340,13 +362,22 @@ describe("render job queue", () => {
     }]);
   });
 
-  it("can render with no waiting space or retained results", async () => {
-    const { queue, workers } = renderQueue(0, 0);
+  it("admits only the active render when the waiting limit is zero", async () => {
+    const { queue, workers } = renderQueue(0);
     expect(queue.enqueue(intro)).toMatchObject({ ok: true });
     expect(queue.enqueue(demo)).toEqual({ ok: false, reason: "queue-full" });
     await vi.waitFor(() => expect(workers).toHaveLength(1));
     workers[0].publish();
     await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
+  });
+
+  it("discards completed results when the retention limit is zero", async () => {
+    const { queue, workers } = renderQueue(2, 0);
+    queue.enqueue(intro);
+    await vi.waitFor(() => expect(workers).toHaveLength(1));
+    workers[0].publish();
+    await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
+
     expect(queue.snapshot().recent).toEqual([]);
   });
 

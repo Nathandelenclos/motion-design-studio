@@ -73,13 +73,21 @@ describe("render queue state", () => {
     expect(queue.enqueue("demo")).toMatchObject({ ok: true, reserved: { target: "demo" } });
   });
 
-  it("reuses waiting capacity after cancellation and reserves the next job on settlement", () => {
+  it("reuses waiting capacity after cancellation", () => {
     const queue = new RenderQueue("launch", { queued: 1, recent: 1 });
     queue.enqueue("intro");
     queue.enqueue("demo");
     expect(queue.enqueue("credits")).toEqual({ ok: false, reason: "queue-full" });
     expect(queue.cancel("launch:2")).toBe("canceled");
     expect(queue.enqueue("demo")).toEqual({ ok: true, id: "launch:3" });
+  });
+
+  it("reserves the next waiting job when the active job settles", () => {
+    const queue = new RenderQueue("launch", { queued: 1, recent: 1 });
+    queue.enqueue("intro");
+    queue.enqueue("demo");
+    queue.cancel("launch:2");
+    queue.enqueue("demo");
 
     expect(queue.finish("launch:1", { state: "canceled" })).toEqual({ id: "launch:3", target: "demo" });
     expect(queue.snapshot().rendering?.id).toBe("launch:3");
