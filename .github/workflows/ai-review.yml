@@ -160,6 +160,7 @@ jobs:
       contents: read
       pull-requests: write
     uses: ./.github/workflows/autofix.yml
+    secrets: inherit
     with:
       head: ${{ needs.collect.outputs.head }}
       findings: ${{ needs.report.outputs.findings }}
