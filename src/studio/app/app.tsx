@@ -149,13 +149,7 @@ export function Studio({ client }: { client: StudioClient }) {
   }, [refreshShell]);
 
   useEffect(() => {
-    const change = (event: HashChangeEvent) => {
-      if (location.hash === "#main") {
-        history.replaceState(history.state, "", new URL(event.oldURL).hash || location.pathname);
-        return;
-      }
-      setRoute(readRoute(location.hash));
-    };
+    const change = () => setRoute(readRoute(location.hash));
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
@@ -209,7 +203,13 @@ export function Studio({ client }: { client: StudioClient }) {
   const retry = () => setRevision((value) => value + 1);
   return (
     <StudioUndoControls client={client} onRestored={refreshDocument}>
-      <a className="skip" href="#main">
+      {/* biome-ignore lint/a11y/useValidAnchor: This skip link navigates within the current route. */}
+      <a className="skip" href="#main" onClick={(event) => {
+        event.preventDefault();
+        const main = document.getElementById("main");
+        main?.focus({ preventScroll: true });
+        main?.scrollIntoView();
+      }}>
         Skip to main content
       </a>
       <StudioRail screen={screen} lastVideo={lastVideo?.id} />

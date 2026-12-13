@@ -297,6 +297,12 @@ for (const appearance of ["Dark", "Light"]) {
       await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
       expect((await new AxeBuilder({ page }).withTags(wcag).exclude('iframe[title="Video preview"]').analyze()).violations).toEqual([]);
       expect((await new AxeBuilder({ page }).withTags(wcag).include(['iframe[title="Video preview"]', "main"]).analyze()).violations).toEqual([]);
+      await page.goBack();
+      await expect(page).toHaveURL(/#video$/);
+      await expect(page.getByRole("heading", { name: "Choose a video", level: 1 })).toBeVisible();
+      await page.goForward();
+      await expect(page).toHaveURL(/#video\/example$/);
+      await expect(preview.getByText("First cut")).toBeVisible();
       for (const screen of ["Render", "Settings"]) {
         await rail.getByRole("link", { name: screen }).click();
         await expect(rail.getByRole("link", { name: screen })).toHaveAttribute("aria-current", "page");
@@ -895,6 +901,10 @@ test("keeps a second Studio scene draft saveable after saving the first", async 
 test("undoes a script edit and preserves an already stale narration clip", async ({ page }) => {
   const project = await fixture(page, false, async (root) => {
     const scriptPath = join(root, "videos/example/script.json");
+    const videoPath = join(root, "videos/example/video.json");
+    const video = JSON.parse(await readFile(videoPath, "utf8"));
+    // The fake narration shortens the video past the start of the second music bed.
+    await writeFile(videoPath, JSON.stringify({ ...video, musicBeds: [] }));
     const configuration = join(await realpath(dirname(root)), "config");
     const script = JSON.parse(await readFile(scriptPath, "utf8"));
     script.scenes[0].narration = "Original";
