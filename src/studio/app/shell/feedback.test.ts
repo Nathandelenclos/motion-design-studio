@@ -18,9 +18,9 @@ it("announces connection changes once, with severity determined by the new state
 
 it("mounts both live regions before feedback and keeps actions outside announcements", () => {
   const render = (notices: Parameters<typeof ToastStack>[0]["notices"]) =>
-    renderToStaticMarkup(createElement(ToastStack, { notices, dismiss: () => {} }));
-  expect(render({})).toContain('role="status" aria-atomic="false"></div>');
-  expect(render({})).toContain('role="alert" aria-atomic="false"></div>');
+    renderToStaticMarkup(createElement(ToastStack, { notices, dismiss: () => {}, focusTarget: { current: null } }));
+  expect(render({})).toContain('role="status" data-testid="studio-status-announcements" aria-atomic="false"></div>');
+  expect(render({})).toContain('role="alert" data-testid="studio-alert-announcements" aria-atomic="false"></div>');
   const html = render({
     connection: { role: "status", message: "Reconnected", version: 1 },
     project: {

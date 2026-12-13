@@ -661,10 +661,16 @@ for (const appearance of ["Dark", "Light"]) {
       } });
     }, appearance);
     const project = await fixture(page, true);
+    const expectAppearanceApplied = async () => {
+      await expect(page.locator("html")).toHaveAttribute("data-appearance", appearance.toLowerCase());
+      const canvas = await page.locator("body").evaluate((body) => getComputedStyle(body).backgroundColor);
+      await expect(page.getByRole("button", { name: "Ask the agent or run a command…" }))
+        .toHaveCSS("background-color", canvas);
+    };
     try {
       await page.getByText("Studio options", { exact: true }).press("Enter");
       await page.getByLabel("Appearance").selectOption({ label: appearance });
-      await expect(page.locator("html")).toHaveAttribute("data-appearance", appearance.toLowerCase());
+      await expectAppearanceApplied();
       await expect(page.getByRole("heading", { name: "No videos yet" })).toBeVisible();
       expect((await new AxeBuilder({ page }).withTags(wcag).analyze()).violations).toEqual([]);
       await expect(page.getByRole("main").getByRole("button", { name: "Copy prompt", exact: true })).toHaveClass(/\bprimary\b/);
@@ -686,10 +692,7 @@ for (const appearance of ["Dark", "Light"]) {
       const retry = page.getByRole("button", { name: "Retry", exact: true });
       await expect(retry).toHaveClass(/\bprimary\b/);
       await expect(retry).toHaveCount(1);
-      await expect(page.locator("html")).toHaveAttribute("data-appearance", appearance.toLowerCase());
-      const canvas = await page.locator("body").evaluate((body) => getComputedStyle(body).backgroundColor);
-      await expect(page.getByRole("button", { name: "Ask the agent or run a command…" }))
-        .toHaveCSS("background-color", canvas);
+      await expectAppearanceApplied();
       expect((await new AxeBuilder({ page }).withTags(wcag).analyze()).violations).toEqual([]);
     } finally {
       await project.close();
@@ -736,11 +739,11 @@ for (const terminal of [
       const main = page.getByRole("main");
       await expect(page.locator(".budget-gauge")).not.toContainText("Loading budget…");
       const bounds = await main.boundingBox();
-      const status = page.locator(".toast-announcements[role=status]");
-      const alert = page.locator(".toast-announcements[role=alert]");
+      const status = page.getByTestId("studio-status-announcements");
+      const alert = page.getByTestId("studio-alert-announcements");
       await expect(status).toBeEmpty();
       await expect(alert).toBeEmpty();
-      await page.locator(".toast-announcements").evaluateAll((regions) => {
+      await status.or(alert).evaluateAll((regions) => {
         for (const region of regions) {
           new MutationObserver((records) => {
             for (const record of records) {
@@ -759,7 +762,15 @@ for (const terminal of [
       expect(await main.boundingBox()).toEqual(bounds);
 
       const message = `Could not refresh ${"project/path/".repeat(12)}`;
-      await page.route("**/api/commands/studio-project", (route) => route.fulfill({ status: 503, json: { message } }));
+      const projectRead = "**/api/commands/studio-project";
+      let readFailure = message;
+      await page.route(projectRead, (route) => route.fulfill({ status: 503, json: { message: readFailure } }));
+      const failBackgroundRead = async () => {
+        const response = page.waitForResponse((response) =>
+          new URL(response.url()).pathname === "/api/commands/studio-project" && response.status() === 503);
+        await emit(change);
+        await (await response).finished();
+      };
       await emit(200);
       await expect.poll(() => responses(200)).toBe(2);
       await emit(change + change);
@@ -777,11 +788,17 @@ for (const terminal of [
       await retry.focus();
       await page.keyboard.press("Tab");
       await expect(dismiss).toBeFocused();
+      await failBackgroundRead();
+      await expect(alert).toHaveText(message);
       await dismiss.press("Enter");
       await expect(alert).toBeEmpty();
       await expect(page.getByText("Studio options", { exact: true })).toBeFocused();
-      await emit(change);
-      await expect(alert).toHaveText(message);
+      await failBackgroundRead();
+      await expect(alert).toBeEmpty();
+      readFailure = `Still unavailable. ${message}`;
+      await failBackgroundRead();
+      await expect(alert).toHaveText(readFailure);
+      expect(await page.evaluate((message) => performance.getEntriesByName(message).length, message)).toBe(1);
       await emit(terminal.status);
       await expect(alert).toContainText(terminal.message);
       await expect(status).toBeEmpty();
@@ -799,8 +816,8 @@ for (const terminal of [
       }
       await retry.press("Enter");
       await expect.poll(() => page.evaluate((message) =>
-        performance.getEntriesByName(message).length, message)).toBe(3);
-      await page.unroute("**/api/commands/studio-project");
+        performance.getEntriesByName(message).length, readFailure)).toBe(2);
+      await page.unroute(projectRead);
       await retry.press("Enter");
       await expect(alert).toHaveText(terminal.message);
       expect(await page.evaluate((message) => performance.getEntriesByName(message).length, terminal.message)).toBe(1);
@@ -1245,7 +1262,37 @@ test("undoes a Studio comment from the command palette with accessible confirmat
   }
 });
 
+test("keeps a startup project error and Retry after dismissing its toast", async ({ page }) => {
+  const project = await fixture(page);
+  try {
+    const projectRead = "**/api/commands/studio-project";
+    const message = "Project unavailable";
+    await page.route(projectRead, (route) => route.fulfill({ status: 503, json: { message } }));
+    await page.reload();
+
+    const main = page.getByRole("main");
+    const error = main.getByRole("heading", { name: "Could not load the project" });
+    const retry = page.getByRole("banner").getByRole("button", { name: "Retry", exact: true });
+    const stack = page.getByRole("region", { name: "Studio notifications" });
+    await expect(stack.getByText(message, { exact: true })).toBeVisible();
+    await stack.getByRole("button", { name: "Dismiss project notification" }).click();
+    await expect(stack.getByText(message, { exact: true })).toHaveCount(0);
+    await expect(error).toBeVisible();
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await expect(stack.getByText(message, { exact: true })).toBeVisible();
+
+    await page.unroute(projectRead);
+    await retry.click();
+    await expect(main.getByRole("heading", { name: "Videos", exact: true })).toBeVisible();
+    await expect(error).toHaveCount(0);
+  } finally {
+    await project.close();
+  }
+});
+
 test("announces mocked Undo conflict and success without moving focus", async ({ page }) => {
+  await page.clock.install();
   const project = await fixture(page);
   try {
     const path = "videos/example/comments.json";
@@ -1255,17 +1302,27 @@ test("announces mocked Undo conflict and success without moving focus", async ({
       ? route.fulfill({ status: 409, json: { message: "The document changed on disk." } })
       : route.fulfill({ json: { path } }));
     const trigger = page.getByRole("button", { name: "Ask the agent or run a command…" });
-    const status = page.locator(".toast-announcements[role=status]");
-    const alert = page.locator(".toast-announcements[role=alert]");
+    const status = page.getByTestId("studio-status-announcements");
+    const alert = page.getByTestId("studio-alert-announcements");
     await trigger.press("ControlOrMeta+z");
     await expect(alert).toHaveText("The document changed on disk.");
     await expect(status).toBeEmpty();
     await expect(trigger).toBeFocused();
+    await page.clock.fastForward(10_000);
+    await expect(alert).toHaveText("The document changed on disk.");
     conflict = false;
     await trigger.press("ControlOrMeta+z");
-    await expect(status).toHaveText(`Undid the last edit to ${path}.`);
+    const success = `Undid the last edit to ${path}.`;
+    const stack = page.getByRole("region", { name: "Studio notifications" });
+    await expect(status).toHaveText(success);
     await expect(alert).toBeEmpty();
     await expect(trigger).toBeFocused();
+    await expect(stack.getByText(success, { exact: true })).toBeVisible();
+    await stack.getByRole("button", { name: "Dismiss undo notification" }).focus();
+    await page.clock.fastForward(10_000);
+    await expect(status).toBeEmpty();
+    await expect(stack.getByText(success, { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Studio options", { exact: true })).toBeFocused();
   } finally {
     await project.close();
   }
@@ -1517,7 +1574,8 @@ test("agent panel confirms a fake session, shows its changes and passes axe", as
       const panel = page.getByRole("region", { name: "Agent", exact: true });
       await panel.getByLabel("Agent request").fill("Review this video's edits.");
       await expect(page.getByRole("banner").getByRole("status", { name: "Agent", exact: true })).toHaveText("Ready");
-      await expect(page.getByText("Reconnecting to project changes…")).toBeHidden();
+      await expect(page.getByRole("region", { name: "Studio notifications" })
+        .getByText("Reconnecting to project changes…", { exact: true })).toBeHidden();
       await expect.poll(() => budgetReads).toBe(2);
       await page.getByRole("tab", { name: "Details" }).click();
       await expect(panel).toBeHidden();

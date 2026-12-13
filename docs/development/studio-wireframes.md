@@ -8,7 +8,7 @@ Home, Video, Render and Settings share a navigation rail and top bar. The bar sh
 
 **Studio options** opens over the page and contains the Appearance selector and the Shortcuts button. **Go to Appearance** opens the same disclosure and focuses the selector. The Shortcuts dialog returns focus to its button on Close or Escape, leaving the disclosure open.
 
-Project feedback stacks at the bottom right without moving the content. Reconnect and recovery are polite. Expiry, disconnect and command failures are assertive. Actions wrap at narrow widths and stay keyboard accessible in the scrollable stack. Dismiss or recover from a persistent error using **Retry** for failed refreshes or **Review latest version** for undo conflicts. The top bar owns **Retry** while the project has never loaded.
+Project feedback stacks at the bottom right without moving the content. Reconnect and recovery are polite. Status toasts expire after 10 seconds. Expiry, disconnect and command failures are assertive. Actions wrap at narrow widths and stay keyboard accessible in the scrollable stack. Dismiss or recover from a persistent error using **Retry** for failed refreshes or **Review latest version** for undo conflicts. When the project has never loaded, the main area shows an error state and the top bar offers **Retry**.
 
 Use Geist for the Studio UI, with 20 px page titles, 16 px section headings, 14 px body text and controls, 13 px secondary labels and 11 px captions at the default root size. Use weight 400 for regular text and 600 for emphasis. Use Geist Mono with tabular figures for frame, time and cost readouts. The project Theme controls typography inside the preview.
 
@@ -16,7 +16,8 @@ Use Geist for the Studio UI, with 20 px page titles, 16 px section headings, 14 
 
 ```text
 +-----------------------------------------------------------------------+
-| Launch Film / Home   [⌘K]   Agent available in Video   [Choose a video] |
+| Launch Film / Home  [⌘K]  Agent available in Video   [Choose a video] |
+| Connection: Connected                              [Studio options v] |
 +-----------------------------------------------------------------------+
 | Launch Film                                                           |
 |                                                                       |
@@ -41,10 +42,11 @@ Cards keep project order and show the full title, aspect ratio, dimensions, fps 
 ## Video workspace
 
 ```text
-+---------------------------------------------------------------------------------------+
-| Launch Film / Launch Teaser             [⌘K]   Ready   $0.24 / $1.00   [Review script] |
-+-----------------+---------------------------------------------------+-----------------+
-| Videos          | Preview                        | Inspector                         |
++------------------------------------------------------------------------------------------+
+| Launch Film / Launch Teaser            [⌘K]   Ready   $0.24 / $1.00   [Review script]    |
+| Connection: Connected                                              [Studio options v]    |
++-----------------+--------------------------------+---------------------------------------+
+| Videos          | Preview                        | Inspector                             |
 | [Launch Teaser] | +----------------------------+ | [Agent] [Script] [Comments] [Details] |
 | [Portrait Cut]  | |        Video frame         | | Agent request                     |
 |                 | +----------------------------+ | [Review launch]                   |
@@ -73,7 +75,7 @@ The preview bar wraps in reading order. Its icons shuttle backward, step back, p
 
 ```text
 +------------------------------------------------------------------------------------+
-| [Project Home] [Back to video]  Launch Teaser  [Render Queue] [Studio options v] |
+| [Project Home] [Back to video]  Launch Teaser  [Render Queue] [Studio options v]   |
 +---------------+----------------------------------+---------------------------------+
 | Scenes        | Script                           | Preview                         |
 | [Intro]       | Product                          | +---------------------+         |
@@ -92,7 +94,7 @@ The preview bar wraps in reading order. Its icons shuttle backward, step back, p
 
 ```text
 +-----------------------------------------------------------------------------+
-| [Project Home]  Render Queue                           [Studio options v] |
+| [Project Home]  Render Queue                           [Studio options v]   |
 +-----------------------------------------------------------------------------+
 | Video [Launch Teaser v]  File type [MP4 v]  [Advanced >]  [Start render]    |
 |                                                                             |

@@ -1,9 +1,11 @@
-import { type ReactNode, useCallback, useState } from "react";
+import { type ReactNode, type RefObject, useCallback, useEffect, useState } from "react";
 import type { ConnectionState } from "../client.js";
 
 export type Notice = { role: "status" | "alert"; message: string; action?: ReactNode };
 type Source = "connection" | "project" | "appearance" | "undo";
-type Notices = Partial<Record<Source, Notice & { version: number }>>;
+type ActiveNotice = Notice & { version: number };
+type Notices = Partial<Record<Source, ActiveNotice>>;
+type Dismiss = (source: Source, notice: ActiveNotice) => void;
 export type Notify = (source: Source, notice?: Notice) => void;
 
 export const connectionLabels: Record<ConnectionState, string> = {
@@ -35,43 +37,63 @@ export function useToasts() {
   const notify = useCallback<Notify>((source, notice) => {
     setNotices((current) => updateNotices(current, source, notice));
   }, []);
-  return { notices, notify };
+  const dismiss = useCallback<Dismiss>((source, notice) => {
+    setNotices((current) => current[source] === notice ? updateNotices(current, source) : current);
+  }, []);
+  return { notices, notify, dismiss };
 }
 
-function restoreToastFocus(node: HTMLDivElement | null) {
-  return () => {
-    if (node?.contains(document.activeElement)) {
-      document.getElementById("studio-options-trigger")?.focus();
-    }
-  };
+function Toast({ source, notice, dismiss, restoreFocus }: {
+  source: Source;
+  notice: ActiveNotice;
+  dismiss: Dismiss;
+  restoreFocus(node: HTMLDivElement | null): () => void;
+}) {
+  const { role, message, action } = notice;
+  useEffect(() => {
+    if (role !== "status") return;
+    const timer = setTimeout(() => dismiss(source, notice), 10_000);
+    return () => clearTimeout(timer);
+  }, [dismiss, notice, role, source]);
+
+  return (
+    <div className="toast" data-priority={role} ref={restoreFocus}>
+      <p>{message}</p>
+      <div className="toast-actions">
+        {action}
+        <button type="button" aria-label={`Dismiss ${source} notification`} onClick={() => dismiss(source, notice)}>
+          Dismiss
+        </button>
+      </div>
+    </div>
+  );
 }
 
-export function ToastStack({ notices, dismiss }: { notices: Notices; dismiss(source: Source): void }) {
+export function ToastStack({ notices, dismiss, focusTarget }: {
+  notices: Notices;
+  dismiss: Dismiss;
+  focusTarget: RefObject<HTMLElement | null>;
+}) {
+  const restoreFocus = useCallback((node: HTMLDivElement | null) => () => {
+    if (node?.contains(document.activeElement)) focusTarget.current?.focus();
+  }, [focusTarget]);
   const items = (["connection", "project", "appearance", "undo"] as const).flatMap((source) => {
     const notice = notices[source];
-    return notice ? [{ source, ...notice }] : [];
+    return notice ? [{ source, notice }] : [];
   });
   return (
     <>
       {(["status", "alert"] as const).map((role) => (
-        <div key={role} className="toast-announcements" role={role} aria-atomic="false">
-          {items.filter((notice) => notice.role === role).map(({ source, message, version }) => (
-            <span key={`${source}-${version}`}>{message}</span>
+        <div key={role} className="toast-announcements" role={role} data-testid={`studio-${role}-announcements`} aria-atomic="false">
+          {items.filter(({ notice }) => notice.role === role).map(({ source, notice }) => (
+            <span key={`${source}-${notice.version}`}>{notice.message}</span>
           ))}
         </div>
       ))}
       {items.length > 0 && (
         <section className="toast-stack" aria-label="Studio notifications">
-          {items.map(({ source, message, role, action, version }) => (
-            <div className="toast" data-priority={role} key={`${source}-${version}`} ref={restoreToastFocus}>
-              <p>{message}</p>
-              <div className="toast-actions">
-                {action}
-                <button type="button" aria-label={`Dismiss ${source} notification`} onClick={() => dismiss(source)}>
-                  Dismiss
-                </button>
-              </div>
-            </div>
+          {items.map(({ source, notice }) => (
+            <Toast key={`${source}-${notice.version}`} source={source} notice={notice} dismiss={dismiss} restoreFocus={restoreFocus} />
           ))}
         </section>
       )}
