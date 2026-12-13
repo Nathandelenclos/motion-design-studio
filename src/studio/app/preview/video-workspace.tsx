@@ -13,7 +13,7 @@ import {
   type StudioMessage,
   loadPreviewMessage,
 } from "../../protocol.js";
-import { AgentPanel } from "../agent/index.js";
+import { AgentPanel, type AgentStatus } from "../agent/index.js";
 import type { Preview, Project, StudioClient, Video } from "../client.js";
 import { CommentsPanel, useCommentHistory } from "../comments/index.js";
 import { StudioErrorBoundary } from "../error-boundary.js";
@@ -265,7 +265,7 @@ function PreviewArea({
   const preview = (
     <section className="panel preview" aria-labelledby="preview-title">
       <div className="section-heading">
-        <h2 id="preview-title">Preview</h2>
+        <h2 id="preview-title" tabIndex={-1}>Preview</h2>
         <span className="muted">
           {video.format.width} × {video.format.height} · {video.fps} fps
         </span>
@@ -303,7 +303,7 @@ function PreviewArea({
             <button type="button" onClick={() => seek(currentFrame.current - 1)} disabled={!ready}>
               Previous frame
             </button>
-            <button type="button" className="primary" onClick={toggle} disabled={!ready}>
+            <button type="button" onClick={toggle} disabled={!ready}>
               {playing ? "Pause" : "Play"}
             </button>
             <button type="button" onClick={() => seek(currentFrame.current + 1)} disabled={!ready}>
@@ -434,6 +434,8 @@ export function VideoWorkspace({
   drafts,
   changeDraft,
   client,
+  onAgentStatus,
+  onAgentFinished,
 }: {
   video: Video;
   project: Project;
@@ -442,6 +444,8 @@ export function VideoWorkspace({
   drafts: ScriptDrafts;
   changeDraft: ChangeDraft;
   client: StudioClient;
+  onAgentStatus(status: AgentStatus): void;
+  onAgentFinished(): void;
 }) {
   return (
     <>
@@ -474,7 +478,7 @@ export function VideoWorkspace({
         />
       </div>
       <StudioErrorBoundary fallback={<p role="alert">Could not display the agent panel.</p>}>
-        <AgentPanel client={client} videoSlug={video.id} />
+        <AgentPanel client={client} videoSlug={video.id} onStatus={onAgentStatus} onFinished={onAgentFinished} />
       </StudioErrorBoundary>
     </>
   );

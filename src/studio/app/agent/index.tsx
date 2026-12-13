@@ -70,15 +70,27 @@ function AgentResult({ result }: { result: NonNullable<NonNullable<Agent["sessio
   );
 }
 
-export function AgentPanel({ client, videoSlug }: { client: StudioClient; videoSlug: string }) {
+export type AgentStatus = { videoId: string; label: string };
+
+export function AgentPanel({ client, videoSlug, onStatus, onFinished }: {
+  client: StudioClient;
+  videoSlug: string;
+  onStatus(status: AgentStatus): void;
+  onFinished(): void;
+}) {
   const agent = useAgent(client, videoSlug);
   const [text, setText] = useState("");
   const request = useRef<HTMLTextAreaElement>(null);
   const session = agent.session;
   const running = Boolean(session && !session.result && agent.connected);
+  const label = !agent.connected ? agent.error ? "Disconnected" : "Connecting…" :
+    session?.permissions.length ? "Waiting for permission" : session?.working ? "Working" : "Ready";
+  useEffect(() => onStatus({ videoId: videoSlug, label }), [onStatus, videoSlug, label]);
+  const result = session?.result;
+  useEffect(() => { if (result) onFinished(); }, [result, onFinished]);
   return (
     <section className="panel agent-panel" aria-labelledby="agent-title">
-      <h2 id="agent-title" className="agent-heading">Agent</h2>
+      <h2 id="agent-title" className="agent-heading" tabIndex={-1}>Agent</h2>
       {!agent.connected && !agent.error && <p role="status">Connecting to Studio…</p>}
       {agent.error && <p role="alert">{agent.error}</p>}
       {!agent.connected && agent.error && <button type="button" onClick={agent.reconnect}>Reconnect</button>}

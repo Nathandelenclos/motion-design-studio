@@ -100,10 +100,11 @@ export function StudioUndoControls({
     <button
       type="button"
       ref={palette.trigger}
+      className="palette-trigger"
       aria-keyshortcuts="Control+K Meta+K"
       onClick={palette.open}
     >
-      Command palette
+      Ask the agent or run a command… <kbd>⌘K</kbd>
     </button>
   );
   const failure = state.kind === "failure" ? state : undefined;
@@ -162,6 +163,7 @@ export function StudioUndoControls({
           <p>
             <button
               type="button"
+              className="primary"
               aria-keyshortcuts="Control+Z Meta+Z"
               onClick={() => void requestUndo()}
             >
@@ -173,6 +175,7 @@ export function StudioUndoControls({
             <p role="status">No matching commands.</p>
             <button
               type="button"
+              className="primary"
               onClick={() => {
                 palette.clear();
               }}
@@ -202,6 +205,7 @@ export function StudioUndoControls({
         </button>{" "}
         <button
           type="button"
+          className="primary"
           onClick={() => {
             approvalDialog.current?.close();
             if (challenge) void submit(challenge);

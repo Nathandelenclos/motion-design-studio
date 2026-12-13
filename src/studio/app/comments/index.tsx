@@ -203,7 +203,7 @@ export function CommentsPanel({
 
   return (
     <section className="comments" aria-labelledby="comments-title">
-      <h3 id="comments-title">Comments</h3>
+      <h3 id="comments-title" tabIndex={-1}>Comments</h3>
       <button
         ref={add}
         type="button"
