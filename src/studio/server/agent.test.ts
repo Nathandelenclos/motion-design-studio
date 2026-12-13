@@ -6,7 +6,8 @@ import { setTimeout as schedule } from "node:timers";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { isolateStudioNode } from "../../../test/fixtures/private-studio-node.js";
 import { type AgentEvent, composeStudio } from "../../catalog/compose.js";
 import { createStudioApp } from "./apps.js";
 import { listenOnLoopback } from "./start.js";
@@ -96,7 +97,8 @@ async function fixture(mode = "normal", dirty = false) {
     let match: AgentEvent | undefined;
     await vi.waitFor(() => {
       match = events.find((item) => item.type === type);
-      expect(match).toBeDefined();
+      const ended = events.find((item) => item.type === "finished");
+      expect(match, ended?.reason ?? `Received agent events: ${events.map((item) => item.type).join(", ")}`).toBeDefined();
     });
     return match as Extract<AgentEvent, { type: Type }>;
   }
@@ -119,7 +121,7 @@ async function fixture(mode = "normal", dirty = false) {
     const response = await post("start", input);
     expect(response.status).toBe(409);
     const { data } = response;
-    expect(data.code).toBe("confirmation-required");
+    expect(data.code, data.message).toBe("confirmation-required");
     expect(data.preview.comments[0].text).toBe(comment);
     return data.approval as string;
   };
@@ -134,6 +136,11 @@ async function fixture(mode = "normal", dirty = false) {
 }
 
 describe("Studio agent launch", () => {
+  let restoreNode: (() => Promise<void>) | undefined;
+
+  beforeAll(async () => { restoreNode = await isolateStudioNode(); });
+  afterAll(async () => { await restoreNode?.(); });
+
   it("only starts on confirmation and sends comments literally as a separate ACP text block", async () => {
     const app = await fixture();
     const approval = await app.challenge();
@@ -157,6 +164,23 @@ describe("Studio agent launch", () => {
     expect(text).not.toContain("fake-agent-credential");
     expect((await app.post("start", app.input, approval)).status).toBe(409);
     expect((await app.protocol()).filter(({ spawn }) => spawn)).toHaveLength(1);
+  });
+
+  it("refuses a runtime installed in a group-writable directory", async () => {
+    const app = await fixture();
+    const directory = dirname(process.execPath);
+    await chmod(directory, 0o770);
+    try {
+      const response = await app.post("start", app.input);
+      expect(response.status).toBe(409);
+      expect(response.data).toMatchObject({
+        code: "conflict", message: expect.stringContaining("trusted Claude Code or Codex ACP adapter"),
+      });
+      expect(response.data).not.toHaveProperty("approval");
+      expect(await app.protocol()).toEqual([]);
+    } finally {
+      await chmod(directory, 0o700);
+    }
   });
 
   it("rejects a forged approval without spawning", async () => {

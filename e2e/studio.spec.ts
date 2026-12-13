@@ -18,6 +18,7 @@ import { narrationKey, type NarrationRequest } from "../src/narration/index.js";
 import { NodeNarrationClips } from "../src/narration/infrastructure/node-narration-clips.js";
 import { cost } from "../src/shared/index.js";
 import { FakeSpeechSynthesizer } from "../test/fixtures/fake-speech-synthesizer.js";
+import { isolateStudioNode } from "../test/fixtures/private-studio-node.js";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 const cli = fileURLToPath(new URL("../dist/main.mjs", import.meta.url));
@@ -868,35 +869,40 @@ test("retains Studio script drafts when the video becomes unavailable or the use
 });
 
 test("agent panel confirms a fake session, shows its changes and passes axe", async ({ page }) => {
-  const project = await fixture(page, false, async (root) => {
-    const configuration = join(await realpath(dirname(root)), "config");
-    await mkdir(configuration, { mode: 0o700 });
-    const executable = join(configuration, "codex-acp");
-    await copyFile(new URL("../test/fixtures/fake-studio-agent.mjs", import.meta.url), executable);
-    await chmod(executable, 0o700);
-    await writeFile(join(configuration, "agent.json"), JSON.stringify({ adapter: "codex", executable }), { mode: 0o600 });
-    await writeFile(join(root, "agent-mode.txt"), "normal");
-    await writeFile(join(root, "tracked.txt"), "Original\n");
-    const git = (args: string[]) => promisify(execFile)("/usr/bin/git", args, { cwd: root });
-    await git(["init"]);
-    await git(["add", "tracked.txt"]);
-    await git(["-c", "user.name=Studio Test", "-c", "user.email=studio@test.invalid", "-c", "commit.gpgsign=false", "commit", "-m", "Original"]);
-  });
+  const restoreNode = await isolateStudioNode();
   try {
-    await page.getByRole("link", { name: "Open video Hello, motion" }).click();
-    const panel = page.getByRole("region", { name: "Agent", exact: true });
-    await panel.getByLabel("Agent request").fill("Review this video's edits.");
-    await panel.getByRole("button", { name: "Review launch" }).press("Enter");
-    await expect(panel.getByRole("heading", { name: "Confirm agent launch" })).toBeFocused();
-    expect((await new AxeBuilder({ page }).withTags(wcag).include(".agent-panel").analyze()).violations).toEqual([]);
+    const project = await fixture(page, false, async (root) => {
+      const configuration = join(await realpath(dirname(root)), "config");
+      await mkdir(configuration, { mode: 0o700 });
+      const executable = join(configuration, "codex-acp");
+      await copyFile(new URL("../test/fixtures/fake-studio-agent.mjs", import.meta.url), executable);
+      await chmod(executable, 0o700);
+      await writeFile(join(configuration, "agent.json"), JSON.stringify({ adapter: "codex", executable }), { mode: 0o600 });
+      await writeFile(join(root, "agent-mode.txt"), "normal");
+      await writeFile(join(root, "tracked.txt"), "Original\n");
+      const git = (args: string[]) => promisify(execFile)("/usr/bin/git", args, { cwd: root });
+      await git(["init"]);
+      await git(["add", "tracked.txt"]);
+      await git(["-c", "user.name=Studio Test", "-c", "user.email=studio@test.invalid", "-c", "commit.gpgsign=false", "commit", "-m", "Original"]);
+    });
+    try {
+      await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+      const panel = page.getByRole("region", { name: "Agent", exact: true });
+      await panel.getByLabel("Agent request").fill("Review this video's edits.");
+      await panel.getByRole("button", { name: "Review launch" }).press("Enter");
+      await expect(panel.getByRole("heading", { name: "Confirm agent launch" })).toBeFocused();
+      expect((await new AxeBuilder({ page }).withTags(wcag).include(".agent-panel").analyze()).violations).toEqual([]);
 
-    await panel.getByRole("button", { name: "Start agent" }).press("Enter");
-    await expect(panel.getByRole("log", { name: "Agent output" })).toHaveText("<b>Agent output</b>");
-    await panel.getByRole("button", { name: "Stop agent" }).click();
-    await expect(panel.getByRole("heading", { name: "Project changes" })).toBeVisible();
-    await expect(panel.getByText("+Changed by fake agent", { exact: false })).toBeVisible();
-    expect((await new AxeBuilder({ page }).withTags(wcag).include(".agent-panel").analyze()).violations).toEqual([]);
+      await panel.getByRole("button", { name: "Start agent" }).press("Enter");
+      await expect(panel.getByRole("log", { name: "Agent output" })).toHaveText("<b>Agent output</b>");
+      await panel.getByRole("button", { name: "Stop agent" }).click();
+      await expect(panel.getByRole("heading", { name: "Project changes" })).toBeVisible();
+      await expect(panel.getByText("+Changed by fake agent", { exact: false })).toBeVisible();
+      expect((await new AxeBuilder({ page }).withTags(wcag).include(".agent-panel").analyze()).violations).toEqual([]);
+    } finally {
+      await project.close();
+    }
   } finally {
-    await project.close();
+    await restoreNode();
   }
 });
