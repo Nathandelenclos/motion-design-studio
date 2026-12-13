@@ -1,6 +1,6 @@
 import { createProjectManifest } from "../../domain/project-manifest.js";
 import type { DependencyInstaller } from "../ports/dependency-installer.js";
-import type { ProjectDirectory } from "../ports/project-directory.js";
+import type { ProjectDirectory, ProjectWriteResult } from "../ports/project-directory.js";
 import { projectTemplate } from "../project-template.js";
 
 type CreateProjectInput = {
@@ -16,11 +16,17 @@ export class CreateProjectUseCase {
     private readonly installer: DependencyInstaller,
   ) {}
 
-  async execute({ directory, name, force, install }: CreateProjectInput): Promise<void> {
+  async execute({
+    directory,
+    name,
+    force,
+    install,
+  }: CreateProjectInput): Promise<ProjectWriteResult> {
     const manifest = createProjectManifest(name);
-    await this.directory.write(directory, projectTemplate(manifest), force);
+    const result = await this.directory.write(directory, projectTemplate(manifest), force);
     if (install) {
       await this.installer.install(directory);
     }
+    return result;
   }
 }

@@ -20,6 +20,16 @@ export function projectTemplate(
   release: { name: string; version: string; private?: boolean } = studioPackage,
 ): ProjectContents {
   const loop = createExampleMusic();
+  const productShotDurationSeconds = 2;
+  const exampleVideoPath = "videos/example/video.json";
+  const exampleVideo = {
+    $schema: "../../.schemas/video.json",
+    title: "Hello, motion",
+    format: { width: 1920, height: 1080 },
+    fps: 30,
+    render: { codec: "h264" },
+  };
+  const bed = { trackId: loop.id, volume: 0.3 };
   return {
     directories: [
       ".agents",
@@ -43,15 +53,37 @@ export function projectTemplate(
       "videos/example/physics",
       "videos/example/out",
     ],
-    binaryFiles: { [loop.track.file]: loop.audio },
+    exampleMusic: {
+      audio: { path: loop.track.file, content: loop.audio },
+      library: {
+        path: musicLibraryPath,
+        content: json(
+          musicLibrarySchema.parse({
+            $schema: "../../.schemas/music-library.json",
+            tracks: { [loop.id]: loop.track },
+          }),
+        ),
+      },
+      video: {
+        path: exampleVideoPath,
+        content: json(
+          videoFileSchema.parse({
+            ...exampleVideo,
+            musicBeds: [
+              { ...bed, startSeconds: 0, endSeconds: loop.durationSeconds, fadeInSeconds: 0.15 },
+              {
+                ...bed,
+                startSeconds: loop.durationSeconds,
+                endSeconds: loop.durationSeconds + productShotDurationSeconds,
+                fadeOutSeconds: 0.4,
+              },
+            ],
+          }),
+        ),
+      },
+    },
     files: {
       "motion.json": json(projectSchema.parse({ $schema: "./.schemas/motion.json", ...manifest })),
-      [musicLibraryPath]: json(
-        musicLibrarySchema.parse({
-          $schema: "../../.schemas/music-library.json",
-          tracks: { [loop.id]: loop.track },
-        }),
-      ),
       "theme/tokens.json": json(
         themeTokensSchema.parse({
           $schema: "../.schemas/theme.json",
@@ -103,25 +135,7 @@ export function projectTemplate(
           sounds: {},
         }),
       ),
-      "videos/example/video.json": json(
-        videoFileSchema.parse({
-          $schema: "../../.schemas/video.json",
-          title: "Hello, motion",
-          format: { width: 1920, height: 1080 },
-          fps: 30,
-          render: { codec: "h264" },
-          musicBeds: [
-            {
-              trackId: loop.id,
-              startSeconds: 0,
-              endSeconds: loop.durationSeconds,
-              fadeInSeconds: 0.15,
-              fadeOutSeconds: 0.4,
-              volume: 0.3,
-            },
-          ],
-        }),
-      ),
+      [exampleVideoPath]: json(videoFileSchema.parse(exampleVideo)),
       "videos/example/script.json": json(
         scriptSchema.parse({
           $schema: "../../.schemas/script.json",
@@ -137,7 +151,7 @@ export function projectTemplate(
               id: "product-shot",
               narration: "",
               intent: "Show how the project theme carries through to a 3D scene.",
-              targetDurationSeconds: 2,
+              targetDurationSeconds: productShotDurationSeconds,
               visualNotes: "Move the camera toward a compact speaker under a studio key light.",
             },
           ],

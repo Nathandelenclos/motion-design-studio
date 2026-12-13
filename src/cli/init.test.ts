@@ -117,12 +117,50 @@ describe("init command", () => {
         },
       },
     });
-    expect(video.musicBeds).toMatchObject([
-      { trackId: "studio-loop", startSeconds: 0, endSeconds: 3 },
-    ]);
+    expect(video.musicBeds[0]).toMatchObject({
+      trackId: "studio-loop",
+      startSeconds: 0,
+      endSeconds: 3,
+    });
     expect(
       JSON.parse(await read("theme/tokens.json")).$extensions["motion-design-studio"].musicDucking,
     ).toEqual({ $type: "number", $value: 0.65 });
+  });
+
+  it("covers the full example video with consecutive beds on the generated track", async () => {
+    expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
+    const video = JSON.parse(await read("videos/example/video.json"));
+    const script = JSON.parse(await read("videos/example/script.json"));
+    const duration = script.scenes.reduce(
+      (seconds: number, scene: { targetDurationSeconds: number }) =>
+        seconds + scene.targetDurationSeconds,
+      0,
+    );
+
+    expect(duration).toBe(5);
+    expect(video.musicBeds).toMatchObject([
+      { trackId: "studio-loop", startSeconds: 0, endSeconds: 3, fadeOutSeconds: 0 },
+      { trackId: "studio-loop", startSeconds: 3, endSeconds: duration, fadeInSeconds: 0 },
+    ]);
+  });
+
+  it("keeps a user's music library and audio intact when forced", async () => {
+    const folder = join(project, "library", "music");
+    await mkdir(folder, { recursive: true });
+    const libraryPath = "library/music/library.json";
+    const original =
+      '{ "tracks": { "user-track": { "file": "library/music/studio-loop.wav", "source": "My recording", "license": "All rights reserved" } } }\n';
+    await writeFile(join(project, libraryPath), original);
+    await writeFile(join(folder, "studio-loop.wav"), "user-provided sample");
+
+    expect(await runCli(["init", project, "--force", "--no-install"], output)).toBe(0);
+
+    expect(await read(libraryPath)).toBe(original);
+    expect(await read("library/music/studio-loop.wav")).toBe("user-provided sample");
+    expect(JSON.parse(await read("videos/example/video.json"))).not.toHaveProperty("musicBeds");
+    expect(output.log).toHaveBeenCalledWith(
+      expect.stringContaining("Kept library/music/library.json"),
+    );
   });
 
   it("writes the same playable WAV in two newly initialized projects", async () => {

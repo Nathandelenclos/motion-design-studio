@@ -91,18 +91,19 @@ const handlers = {
         );
       }
       try {
-        await commands.init.run({
+        const { preservedMusicLibrary } = await commands.init.run({
           ...input,
           force: values.force,
           install: values.install,
         });
+        const created = `Created project in ${JSON.stringify(target)}`;
+        return preservedMusicLibrary ? `${created}\nKept ${preservedMusicLibrary}.` : created;
       } catch (error) {
         if (error instanceof Error) {
           throw new CommandError("internal", error.message);
         }
         throw error;
       }
-      return `Created project in ${JSON.stringify(target)}`;
     },
   },
   costs: {

@@ -1,9 +1,17 @@
+type ProjectFile<Content> = Readonly<{ path: string; content: Content }>;
+
 export interface ProjectContents {
   readonly directories: readonly string[];
   readonly files: Readonly<Record<string, string>>;
-  readonly binaryFiles?: Readonly<Record<string, Uint8Array>>;
+  readonly exampleMusic: Readonly<{
+    library: ProjectFile<string>;
+    audio: ProjectFile<Uint8Array>;
+    video: ProjectFile<string>;
+  }>;
 }
 
+export type ProjectWriteResult = Readonly<{ preservedMusicLibrary?: string }>;
+
 export interface ProjectDirectory {
-  write(path: string, contents: ProjectContents, overwrite: boolean): Promise<void>;
+  write(path: string, contents: ProjectContents, overwrite: boolean): Promise<ProjectWriteResult>;
 }
