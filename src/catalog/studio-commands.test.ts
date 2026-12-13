@@ -11,6 +11,12 @@ afterEach(async () => {
 });
 
 describe("Studio project commands", () => {
+  it("keeps local video checks and renders off the Studio allowlist", () => {
+    const { commands } = composeStudio("/missing/project", "/missing/config", vi.fn());
+    expect(commands).not.toHaveProperty("check");
+    expect(commands).not.toHaveProperty("render");
+  });
+
   it("uses the registered video metadata and keeps exact scene boundaries", async () => {
     const root = await mkdtemp(join(tmpdir(), "mds-studio-"));
     temporary.push(root);

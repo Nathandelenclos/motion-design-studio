@@ -1,4 +1,5 @@
 import type { BakedPhysicsAsset, BakeVideoTiming } from "../../../staging/index.js";
+import type { SceneMidpoint } from "../../domain/scene-midpoints.js";
 import type { VideoComposition } from "../use-cases/prepare-video-compositions.js";
 
 export type StagePhysicsAssets = (
@@ -25,6 +26,20 @@ export interface VideoRenderer {
 		durationSeconds: number;
 		subtitlesPath?: string;
 		sources: { paths: readonly string[]; readStartedAt: number };
+	}>;
+}
+
+export interface VideoChecker {
+	check(input: {
+		projectDirectory: string;
+		video: VideoComposition;
+		midpoints: readonly SceneMidpoint[];
+		reportProgress?: ReportRenderProgress;
+	}): Promise<{
+		stills: { sceneId: string; frame: number; path: string }[];
+		contactSheet: string;
+		loudnessLufs: number | null;
+		truePeakDbtp: number | null;
 	}>;
 }
 

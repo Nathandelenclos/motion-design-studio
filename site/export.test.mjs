@@ -29,7 +29,13 @@ test("exports the documentation routes and the CLI reference", async () => {
   assert.ok(cli.includes('id="voice"'));
   assert.ok(cli.includes('id="studio"'));
   assert.ok(cli.includes('id="mcp"'));
-  assert.ok(!cli.includes('id="check"'));
+  const checkHeading = cli.indexOf('id="check"');
+  assert.ok(checkHeading >= 0);
+  const nextHeading = cli.indexOf("<h2", checkHeading);
+  const checkSection = cli.slice(checkHeading, nextHeading < 0 ? undefined : nextHeading);
+  assert.ok(checkSection.replace(/<[^>]*>/g, "").includes(
+    "motion-design-studio check &lt;video&gt; [--json]",
+  ));
 
   const guide = await readFile(new URL("getting-started/index.html", out), "utf8");
   assert.ok(guide.includes('id="render-an-mp4"'));

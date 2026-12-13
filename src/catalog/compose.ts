@@ -31,6 +31,8 @@ import { NodeStudioProjectFiles } from "../project/infrastructure/node-studio-pr
 import { NodeDependencyInstaller } from "../project/infrastructure/node-dependency-installer.js";
 import { NodeProjectDirectory } from "../project/infrastructure/node-project-directory.js";
 import {
+  checkCommand,
+  CheckVideoUseCase,
   compositionIdPattern,
   PrepareVideoCompositionsUseCase,
   type PreviewVideo,
@@ -209,12 +211,15 @@ export function composeInit(
   );
 }
 
+const renderer = composeVideoRenderer();
+
 export const commands = {
   ...review,
   bake: bakeCommand(new BakePhysicsUseCase(physicsBakes, new RapierPhysicsSimulator())),
   render: renderCommand(
-    new RenderVideoUseCase(prepareVideoCompositions, composeVideoRenderer(), renderArtifacts),
+    new RenderVideoUseCase(prepareVideoCompositions, renderer, renderArtifacts),
   ),
+  check: checkCommand(new CheckVideoUseCase(prepareVideoCompositions, renderer)),
   status: statusCommand(
     new ReadVideoStatusUseCase(
       videoFiles, checkScript.execute.bind(checkScript),

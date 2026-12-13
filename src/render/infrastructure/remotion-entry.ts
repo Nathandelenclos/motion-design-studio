@@ -18,16 +18,8 @@ export async function createRemotionEntry(
 	if (sounds) imports.push(`import sounds from ${JSON.stringify(sounds)};`);
 
 	const sequences: string[] = [];
-	for (const [
-		index,
-		{ id, from, durationInFrames },
-	] of video.scenes.entries()) {
-		if (durationInFrames === 0) continue;
-		const scene = await projectFile(
-			project,
-			`videos/${video.id}/scenes/${id}.tsx`,
-		);
-		imports.push(`import Scene${index} from ${JSON.stringify(scene)};`);
+	for await (const { index, absolutePath, from, durationInFrames } of remotionSceneFiles(project, video)) {
+		imports.push(`import Scene${index} from ${JSON.stringify(absolutePath)};`);
 		sequences.push(
 			`<Sequence from={${from}} durationInFrames={${durationInFrames}}><Scene${index} {...props} wordTimings={props.video.scenes[${index}].wordTimings ?? []} /></Sequence>`,
 		);
@@ -41,6 +33,16 @@ registerVideoCompositions([${JSON.stringify(video)}], Video, { tokens${sounds ? 
 `;
 }
 
+export async function* remotionSceneFiles(project: string, video: VideoComposition) {
+	for (const [index, { id, from, durationInFrames }] of video.scenes.entries()) {
+		if (durationInFrames === 0) continue;
+		const path = `videos/${video.id}/scenes/${id}.tsx`;
+		yield { index, path, absolutePath: await projectFile(project, path), from, durationInFrames };
+	}
+}
+
+async function projectFile(project: string, relative: string): Promise<string>;
+async function projectFile(project: string, relative: string, optional: true): Promise<string | undefined>;
 async function projectFile(
 	project: string,
 	relative: string,
