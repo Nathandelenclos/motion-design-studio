@@ -43,7 +43,7 @@ describe("script command", () => {
     const generatedProject = join(temporary, "generated");
     expect(await runCli(["init", generatedProject, "--no-install"], output)).toBe(0);
     expect(await runCli(["script", "example"], output, generatedProject)).toBe(0);
-    expect(output.log).toHaveBeenLastCalledWith("Script is valid (1 scene).");
+    expect(output.log).toHaveBeenLastCalledWith("Script is valid (2 scenes).");
     expect(output.error).not.toHaveBeenCalled();
   });
 

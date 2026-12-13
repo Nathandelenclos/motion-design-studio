@@ -102,8 +102,13 @@ describe("init command", () => {
     expect(await readdir(join(project, "library", "music"))).toEqual([]);
   });
 
-  it("bundles the example scene offline", async () => {
+  it("bundles both example scenes offline", async () => {
     expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
+    await symlink(
+      fileURLToPath(new URL("../../node_modules", import.meta.url)),
+      join(project, "node_modules"),
+      "junction",
+    );
 
     const bundle = await build({
       root: project,
@@ -120,7 +125,10 @@ describe("init command", () => {
       build: {
         write: false,
         lib: {
-          entry: join(project, "videos/example/scenes/intro.tsx"),
+          entry: [
+            join(project, "videos/example/scenes/intro.tsx"),
+            join(project, "videos/example/scenes/product-shot.tsx"),
+          ],
           formats: ["es"],
         },
         rolldownOptions: {

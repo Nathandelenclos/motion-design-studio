@@ -17,6 +17,19 @@ describe("project template dependencies", () => {
   });
 });
 
+it("includes a 3D product shot in the example script with matching scene dependencies", () => {
+  const { files } = projectTemplate(createProjectManifest("Example"));
+  const script = JSON.parse(files["videos/example/script.json"]);
+  expect(script.scenes.map(({ id }: { id: string }) => id)).toEqual(["intro", "product-shot"]);
+  expect(files["videos/example/scenes/product-shot.tsx"]).toContain("useProductShot");
+  const { dependencies } = JSON.parse(files["package.json"]);
+  expect(dependencies).toMatchObject({
+    "@react-three/fiber": "9.8.2",
+    "@remotion/three": dependencies.remotion,
+    three: "0.187.0",
+  });
+});
+
 it("advertises an optional budget in integer millionths of a dollar", () => {
   const { files } = projectTemplate(createProjectManifest("Example"));
   const schema = JSON.parse(files[".schemas/motion.json"]);

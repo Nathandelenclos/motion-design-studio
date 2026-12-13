@@ -30,7 +30,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents read [AGENTS.md](AGENTS.m
 ## Create a project
 
 Build the CLI as described in [Contributing](CONTRIBUTING.md#development). Run
-`node dist/main.mjs init my-videos` to create a project with a default theme, a silent 2D example,
+`node dist/main.mjs init my-videos` to create a project with a default theme, a silent example video,
 and agent instructions. The CLI uses the invoking package manager (npm, pnpm, Yarn, or Bun)
 and defaults to npm.
 
@@ -40,5 +40,6 @@ Use `--no-install` to write the files offline. The project directory must be emp
 Private development builds omit the unpublished CLI from the generated dependencies.
 Release builds pin the generated project to their own CLI version.
 
-The example scene is in `videos/example/scenes/intro.tsx`. Project composition discovery and the
-CLI render command are planned separately.
+The example starts with `videos/example/scenes/intro.tsx` and follows with a Three.js product shot
+in `videos/example/scenes/product-shot.tsx`. [3D scene authoring](docs/product/3d-scenes.md) covers
+the camera, lighting and material presets.

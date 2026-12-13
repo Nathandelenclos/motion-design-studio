@@ -26,6 +26,8 @@
     "@biomejs/biome": "2.6.10",
     "@commitlint/cli": "21.3.0",
     "@commitlint/config-conventional": "21.3.0",
+    "@react-three/fiber": "9.8.2",
+    "@remotion/three": "4.0.549",
     "@types/node": "26.6.12",
     "@types/react": "19.1.17",
     "@types/react-dom": "19.1.11",
@@ -34,6 +36,7 @@
     "react": "19.1.10",
     "react-dom": "19.1.10",
     "remotion": "4.0.549",
+    "three": "0.187.0",
     "tsdown": "0.23.10",
     "typescript": "6.0.3",
     "vite": "8.4.2",
@@ -47,11 +50,17 @@
     }
   },
   "peerDependencies": {
+    "@react-three/fiber": "^9.8.2",
+    "@remotion/three": "4.0.549",
     "react": "^19",
-    "remotion": ">=4.0.549 <5"
+    "remotion": ">=4.0.549 <5",
+    "three": "^0.187.0"
   },
   "peerDependenciesMeta": {
+    "@react-three/fiber": { "optional": true },
+    "@remotion/three": { "optional": true },
     "react": { "optional": true },
-    "remotion": { "optional": true }
+    "remotion": { "optional": true },
+    "three": { "optional": true }
   }
 }

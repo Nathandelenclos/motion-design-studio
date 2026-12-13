@@ -55,6 +55,13 @@ export function projectTemplate(
                 hex: "#101a2e",
               },
             },
+            accent: {
+              $value: {
+                colorSpace: "srgb",
+                components: [0.25, 0.57, 0.78],
+                hex: "#4091c7",
+              },
+            },
             text: {
               $value: {
                 colorSpace: "srgb",
@@ -72,6 +79,7 @@ export function projectTemplate(
           motion: {
             entrance: { $type: "duration", $value: { value: 667, unit: "ms" } },
             linear: { $type: "cubicBezier", $value: [0, 0, 1, 1] },
+            camera: { $type: "cubicBezier", $value: [0.22, 1, 0.36, 1] },
           },
         }),
       ),
@@ -101,6 +109,13 @@ export function projectTemplate(
               targetDurationSeconds: 3,
               visualNotes: "Fade in the title against the theme background.",
             },
+            {
+              id: "product-shot",
+              narration: "",
+              intent: "Show how the project theme carries through to a 3D scene.",
+              targetDurationSeconds: 2,
+              visualNotes: "Move the camera toward a compact speaker under a studio key light.",
+            },
           ],
         }),
       ),
@@ -110,8 +125,9 @@ export function projectTemplate(
       ".schemas/video.json": json(z.toJSONSchema(videoFileSchema)),
       ".schemas/script.json": json(z.toJSONSchema(scriptSchema)),
       "videos/example/scenes/intro.tsx": introScene,
+      "videos/example/scenes/product-shot.tsx": productShotScene,
       "videos/example/brief.md":
-        "# Hello, motion\n\nIntroduce the project with a single title in three seconds.\n",
+        "# Hello, motion\n\nIntroduce the project with a title and a 3D product shot.\n",
       "AGENTS.md":
         "# Project instructions\n\nLook in `.agents/skills/` for motion-design-studio skills.\n",
       "CLAUDE.md":
@@ -123,9 +139,12 @@ export function projectTemplate(
         type: "module",
         dependencies: {
           ...(release.private ? {} : { [release.name]: release.version }),
-          remotion: "4.0.549",
+          "@react-three/fiber": studioPackage.devDependencies["@react-three/fiber"],
+          "@remotion/three": studioPackage.devDependencies["@remotion/three"],
+          remotion: studioPackage.devDependencies.remotion,
           react: "19.1.10",
           "react-dom": "19.1.10",
+          three: studioPackage.devDependencies.three,
         },
       }),
     },
@@ -160,6 +179,51 @@ export default function Intro() {
     }}>
       <h1 style={{ fontSize: "inherit", opacity }}>Hello, motion</h1>
     </AbsoluteFill>
+  );
+}
+`;
+
+const productShotScene = `import { useThree } from "@react-three/fiber";
+import { ThreeCanvas } from "@remotion/three";
+import { useLayoutEffect } from "react";
+import { useVideoConfig } from "remotion";
+import { useProductShot } from "motion-design-studio/runtime";
+
+function ProductCamera({ position }: { position: [number, number, number] }) {
+  const camera = useThree((state) => state.camera);
+  const invalidate = useThree((state) => state.invalidate);
+  const [x, y, z] = position;
+
+  useLayoutEffect(() => {
+    camera.position.set(x, y, z);
+    camera.lookAt(0, 0, 0);
+    invalidate();
+  }, [camera, invalidate, x, y, z]);
+
+  return null;
+}
+
+export default function ProductShot() {
+  const { width, height } = useVideoConfig();
+  const shot = useProductShot();
+
+  return (
+    <ThreeCanvas width={width} height={height} dpr={1} frameloop="demand" camera={{ fov: shot.camera.fov }}>
+      <ProductCamera position={shot.camera.position} />
+      <color attach="background" args={[shot.background]} />
+      <ambientLight {...shot.ambientLight} />
+      <directionalLight {...shot.keyLight} />
+      <mesh>
+        <boxGeometry args={[2, 1.1, 0.6]} />
+        <meshStandardMaterial {...shot.material} />
+      </mesh>
+      {[-0.53, 0.53].map((x) => (
+        <mesh key={x} position={[x, 0, 0.32]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.39, 0.39, 0.1, 48]} />
+          <meshStandardMaterial color={shot.background} roughness={0.85} />
+        </mesh>
+      ))}
+    </ThreeCanvas>
   );
 }
 `;

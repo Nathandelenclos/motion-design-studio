@@ -11,6 +11,7 @@ export {
   type ThemeTokens,
   useTheme,
 } from "../theme/interface/remotion/theme-provider.js";
+export { useProductShot } from "../theme/interface/remotion/use-product-shot.js";
 export type { VideoComposition };
 export type VideoCompositionProps = { video: VideoComposition };
 
