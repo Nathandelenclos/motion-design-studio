@@ -23,6 +23,7 @@ export default defineConfig([
     entry: {
       main: "src/cli/main.ts",
       "studio-server": "src/studio/server/start.ts",
+      "render-worker": "src/catalog/render-worker-entry.ts",
     },
     deps: { alwaysBundle: [/^hono(?:\/|$)/, "@hono/node-server"] },
     platform: "node",

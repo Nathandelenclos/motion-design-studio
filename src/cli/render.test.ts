@@ -14,11 +14,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { type BundlerInternals, bundle } from "@remotion/bundler";
-import { renderMedia, selectComposition } from "@remotion/renderer";
+import { ensureBrowser, openBrowser, renderMedia, selectComposition } from "@remotion/renderer";
 import { jsx, jsxs, Fragment } from "react/jsx-runtime";
 import { JsxEmit, ModuleKind, transpileModule } from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { commands } from "../catalog/compose.js";
+import { commands, composeVideoRenderer, prepareVideoCompositions } from "../catalog/compose.js";
 import { runCli } from "./run.js";
 
 const normalizeRenderAudio = vi.hoisted(() =>
@@ -34,6 +34,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 vi.mock("@remotion/renderer", async (importOriginal) => ({
 	...await importOriginal<typeof import("@remotion/renderer")>(),
+	ensureBrowser: vi.fn(),
+	openBrowser: vi.fn(),
 	renderMedia: vi.fn(),
 	selectComposition: vi.fn(),
 }));
@@ -745,4 +747,44 @@ describe("render command", () => {
 		expect(await readdir(join(directory, "out"))).toEqual([]);
 		expect(output.log).not.toHaveBeenCalled();
 	});
+});
+
+it("stages a sampled GIF with the same restricted browser and waits for it to close", async () => {
+	const { videos: [video] } = await prepareVideoCompositions({ projectDirectory: project });
+	if (!video) throw new Error("Missing example composition.");
+	const work = await mkdtemp(join(temporary, "worker-"));
+	const closing = Promise.withResolvers<void>();
+	const close = vi.fn(() => closing.promise);
+	const browser = { close } as unknown as Awaited<ReturnType<typeof openBrowser>>;
+	vi.mocked(ensureBrowser).mockImplementationOnce(async (options) => {
+		options?.onBrowserDownload?.({ chromeMode: "headless-shell" }).onProgress({
+			downloadedBytes: 50, totalSizeInBytes: 100, percent: 0.5, alreadyAvailable: false,
+		});
+		return { type: "user-defined-path", path: "/fake/chromium" };
+	});
+	vi.mocked(openBrowser).mockResolvedValue(browser);
+	const report = vi.fn();
+	vi.mocked(renderMedia).mockImplementationOnce(async ({ onStart, onProgress, outputLocation }) => {
+		onStart?.({ frameCount: 12, resolvedConcurrency: 1, parallelEncoding: false });
+		onProgress?.({ renderedFrames: 12, progress: 0.9, encodedFrames: 0, renderedDoneIn: 100,
+			encodedDoneIn: null, renderEstimatedTime: 50, stitchStage: "muxing" });
+		await writeFile(String(outputLocation), "sampled video");
+		return { buffer: null, slowestFrames: [], contentType: "image/gif" };
+	});
+	const staged = vi.fn();
+	const rendering = composeVideoRenderer().stageRender({ projectDirectory: project, video: { ...video, codec: "gif", fps: 60 } }, work,
+		{ signal: new AbortController().signal, report }).then(staged);
+	try {
+		await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+		expect(selectComposition).toHaveBeenCalledWith(expect.objectContaining({ puppeteerInstance: browser }));
+		expect(renderMedia).toHaveBeenCalledWith(expect.objectContaining({ puppeteerInstance: browser, everyNthFrame: 2 }));
+		expect(openBrowser).toHaveBeenCalledWith("chrome", expect.objectContaining({ chromiumOptions: { flags: expect.objectContaining({ "proxy-bypass-list": "<-loopback>" }) } }));
+		expect(report).toHaveBeenCalledWith({ phase: "browser-download", percentage: 50 });
+		expect(report).toHaveBeenCalledWith({ phase: "encoding", renderedFrames: 12, totalFrames: 12 });
+		expect(staged).not.toHaveBeenCalled();
+	} finally {
+		closing.resolve();
+		await rendering;
+	}
+	expect(await readFile(join(work, "video.gif"), "utf8")).toBe("sampled video");
 });

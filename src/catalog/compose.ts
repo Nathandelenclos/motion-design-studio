@@ -67,6 +67,7 @@ import { NodeRenderPublication } from "../render/infrastructure/node-render-publ
 import { RspackPreviewBundler } from "../render/infrastructure/rspack-preview-bundler.js";
 import { NodeVideoFiles } from "../render/infrastructure/node-video-files.js";
 import { RemotionVideoRenderer } from "../render/infrastructure/remotion-video-renderer.js";
+import { runRenderWorker } from "../render/infrastructure/render-worker.js";
 import { ReviewComments, reviewCommands } from "../review/index.js";
 import { CheckScriptUseCase, EditScriptSceneUseCase, ReadStudioScriptUseCase, scriptCommand, scriptWriteCommand, studioScriptCommand, studioScriptWriteCommand } from "../script/index.js";
 import { NodeScriptReader } from "../script/infrastructure/node-script-reader.js";
@@ -238,6 +239,10 @@ const stagePhysics: StagePhysicsAssets = async (...input) => {
 
 export function composeVideoRenderer(runtime?: string) {
   return new RemotionVideoRenderer(stagePhysics, runtime);
+}
+
+export function composeRenderWorker() {
+  return runRenderWorker(prepareVideoCompositions, composeVideoRenderer());
 }
 
 export function composeRenderJobQueue(projectDirectory: string, renderer: GuardedRenderJobRenderer, limits: RenderQueueLimits) {

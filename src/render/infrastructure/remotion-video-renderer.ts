@@ -30,6 +30,7 @@ import { normalizeRenderAudio } from "./normalize-render-audio.js";
 import { publishFile } from "./publish-file.js";
 import { createRemotionEntry, remotionSceneFiles } from "./remotion-entry.js";
 import { openRenderNetwork, renderBundlePort } from "./render-network.js";
+import type { RenderWorkerProgress } from "./render-worker-ipc.js";
 import { toSubRip } from "./subrip.js";
 import { renderAssetPaths, renderOutputName, renderReceiptDirectory, renderReceiptPath } from "../domain/render-fingerprint.js";
 
@@ -37,6 +38,7 @@ type Remotion = typeof import("@remotion/renderer");
 type BrowserOptions = Pick<RenderMediaOptions,
 	"logLevel" | "chromeMode" | "browserExecutable" | "chromiumOptions" | "port" | "cancelSignal" | "onBrowserDownload"
 >;
+type WorkerRender = { signal: AbortSignal; report: (progress: RenderWorkerProgress) => void };
 const renderLogScope = new AsyncLocalStorage<boolean>();
 const guardedLoggers = new WeakSet<typeof RenderInternals.Log>();
 
@@ -63,12 +65,14 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 		reportProgress: ReportRenderProgress | undefined,
 		failureMessage: string,
 		run: (remotion: Remotion, browserOptions: BrowserOptions, network: Awaited<ReturnType<typeof openRenderNetwork>>) => Promise<T>,
+		worker?: WorkerRender,
 	) {
 		const remotion = await import("@remotion/renderer");
 		return renderWithoutRawErrors(remotion.RenderInternals.Log, async () => {
 			const port = await renderBundlePort();
 			const { cancel, cancelSignal } = remotion.makeCancelSignal();
 			const network = await openRenderNetwork(port, cancel);
+			worker?.signal.addEventListener("abort", cancel, { once: true });
 			const browserOptions: BrowserOptions = {
 				logLevel: "error",
 				chromeMode: "headless-shell",
@@ -78,18 +82,25 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 				cancelSignal,
 				onBrowserDownload() {
 					reportProgress?.("browser-download", 0);
-					return { version: null, onProgress: () => {} };
+					worker?.report({ phase: "browser-download", percentage: 0 });
+					return { version: null, onProgress: ({ downloadedBytes, totalSizeInBytes }) => {
+						if (totalSizeInBytes > 0) worker?.report({ phase: "browser-download", percentage: Math.min(100, 100 * downloadedBytes / totalSizeInBytes) });
+					} };
 				},
 			};
 			let result: T;
 			try {
 				try {
+					worker?.signal.throwIfAborted();
 					result = await run(remotion, browserOptions, network);
 				} finally {
+					worker?.signal.removeEventListener("abort", cancel);
 					await network.close();
 				}
-			} catch {
-				throw network.error ?? new RenderError("check-failed", failureMessage);
+			} catch (error) {
+				if (network.error) throw network.error;
+				if (worker) throw error;
+				throw new RenderError("check-failed", failureMessage);
 			}
 			if (network.error) throw network.error;
 			return result;
@@ -113,33 +124,70 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 
 		const work = await mkdtemp(join(out, ".render-"));
 		try {
-			const readStartedAt = Date.now();
-			let paths: string[] = [];
-			const serveUrl = await this.prepareBundle(root, video, work, reportProgress, (files) => {
-				paths = Array.from(files, (file) => relative(root, file).split(sep).join("/")).filter((file) =>
-					isAbsolute(file) === false && file !== ".." && !file.startsWith("../") &&
-					!file.startsWith(`${relative(root, work).split(sep).join("/")}/`) &&
-					!file.split("/").includes("node_modules"));
-			});
-			const extension = video.codec === "gif" ? "gif" : "mp4";
-			const outputLocation = join(work, `video.${extension}`);
-			const mix = extension === "mp4" ? join(work, "mix.wav") : undefined;
-			const exportPath = mix ? join(work, "normalized.mp4") : outputLocation;
-			const gif =
-				video.codec === "gif"
-					? gifTiming(video.durationInFrames, video.fps)
-					: undefined;
-			reportProgress?.("render", 0);
-			await this.withRenderNetwork(reportProgress, "Could not encode the video.",
-				async ({ selectComposition, renderMedia }, browserOptions, network) => {
-					const composition = await selectComposition({ serveUrl, id: video.id, ...browserOptions });
+			const { exportPath, extension, loudnessWarning, sources, durationSeconds } =
+				await this.stageRender({ projectDirectory: root, video, reportProgress }, work);
+			await assertLocalDirectory(out);
+			const subtitleSource = writeSubtitles ? join(work, "video.srt") : undefined;
+			if (subtitleSource) await writeFile(subtitleSource, toSubRip(video.captions ?? []));
+			const { file, subtitles } = await publishRender(exportPath, out, video.id, extension, subtitleSource);
+			reportProgress?.("render", 1);
+			return {
+				path: `videos/${video.id}/out/${file}`,
+				...(subtitles && { subtitlesPath: `videos/${video.id}/out/${subtitles}` }),
+				...(loudnessWarning && { warnings: [loudnessWarning] }),
+				sources,
+				durationSeconds,
+			};
+		} finally {
+			await rm(work, { recursive: true, force: true });
+		}
+	}
+
+	async stageRender(
+		{ projectDirectory: root, video, reportProgress }: Parameters<VideoRenderer["render"]>[0],
+		work: string,
+		worker?: WorkerRender,
+	) {
+		const progress: ReportRenderProgress | undefined = worker
+			? (_phase, fraction) => worker.report({ phase: "bundling", percentage: Math.min(100, 100 * fraction) })
+			: reportProgress;
+		const readStartedAt = Date.now();
+		let paths: string[] = [];
+		const serveUrl = await this.prepareBundle(root, video, work, progress, (files) => {
+			paths = Array.from(files, (file) => relative(root, file).split(sep).join("/")).filter((file) =>
+				isAbsolute(file) === false && file !== ".." && !file.startsWith("../") &&
+				!file.startsWith(`${relative(root, work).split(sep).join("/")}/`) &&
+				!file.split("/").includes("node_modules"));
+		});
+		worker?.signal.throwIfAborted();
+		const extension = video.codec === "gif" ? "gif" : "mp4";
+		const outputLocation = join(work, `video.${extension}`);
+		const mix = extension === "mp4" ? join(work, "mix.wav") : undefined;
+		const exportPath = mix ? join(work, "normalized.mp4") : outputLocation;
+		const gif =
+			video.codec === "gif"
+				? gifTiming(video.durationInFrames, video.fps)
+				: undefined;
+		reportProgress?.("render", 0);
+		let totalFrames: number | undefined;
+		await this.withRenderNetwork(reportProgress, "Could not encode the video.",
+			async ({ selectComposition, renderMedia, ensureBrowser, openBrowser }, browserOptions, network) => {
+				const status = worker && await ensureBrowser(browserOptions);
+				if (status && !("path" in status)) throw new Error("No render browser available.");
+				worker?.signal.throwIfAborted();
+				const browser = status ? await openBrowser("chrome", { ...browserOptions, browserExecutable: status.path }) : undefined;
+				const options = { ...browserOptions, ...(browser && { puppeteerInstance: browser }) };
+				try {
+					worker?.signal.throwIfAborted();
+					const composition = await selectComposition({ serveUrl, id: video.id, ...options });
 					if (network.error) throw network.error;
+					worker?.signal.throwIfAborted();
 					await renderMedia({
 						composition,
 						serveUrl,
 						codec: video.codec,
 						outputLocation,
-						...browserOptions,
+						...options,
 						...gif?.options,
 						...(mix && {
 							separateAudioTo: mix,
@@ -152,35 +200,38 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 									: args,
 						}),
 						onDownload: (source) => network.checkMedia(source),
-						onProgress: ({ progress }) =>
-							reportProgress?.("render", Math.min(progress, 0.99)),
+						...(worker && { onStart: ({ frameCount }) => {
+							totalFrames = frameCount;
+							worker.report({ phase: "rendering", renderedFrames: 0, totalFrames });
+						} }),
+						onProgress: ({ progress, renderedFrames }) => {
+							reportProgress?.("render", Math.min(progress, 0.99));
+							if (!worker || totalFrames === undefined) return;
+							worker.report(renderedFrames === totalFrames
+								? { phase: "encoding", renderedFrames, totalFrames }
+								: { phase: "rendering", renderedFrames, totalFrames, percentage: 100 * renderedFrames / totalFrames });
+						},
 					});
-				},
-			);
-			let loudnessWarning: string | undefined;
-			if (mix) {
-				try {
-					loudnessWarning = await normalizeRenderAudio(outputLocation, mix, exportPath, video.loudnessPreset ?? defaultLoudnessPreset);
-				} catch {
-					throw new RenderError("check-failed", "Could not normalize the final mix.");
+				} finally {
+					await browser?.close({ silent: true });
 				}
+			}, worker,
+		);
+		worker?.signal.throwIfAborted();
+		worker?.report({ phase: "encoding", renderedFrames: totalFrames, totalFrames });
+		let loudnessWarning: string | undefined;
+		if (mix) {
+			try {
+				loudnessWarning = await normalizeRenderAudio(outputLocation, mix, exportPath, video.loudnessPreset ?? defaultLoudnessPreset);
+			} catch {
+				throw new RenderError("check-failed", "Could not normalize the final mix.");
 			}
-			await assertLocalDirectory(out);
-			const subtitleSource = writeSubtitles ? join(work, "video.srt") : undefined;
-			if (subtitleSource) await writeFile(subtitleSource, toSubRip(video.captions ?? []));
-			const { file, subtitles } = await publishRender(exportPath, out, video.id, extension, subtitleSource);
-			reportProgress?.("render", 1);
-			return {
-				path: `videos/${video.id}/out/${file}`,
-				...(subtitles && { subtitlesPath: `videos/${video.id}/out/${subtitles}` }),
-				...(loudnessWarning && { warnings: [loudnessWarning] }),
-				sources: { paths, readStartedAt },
-				durationSeconds:
-					gif?.durationSeconds ?? video.durationInFrames / video.fps,
-			};
-		} finally {
-			await rm(work, { recursive: true, force: true });
 		}
+		worker?.signal.throwIfAborted();
+		return {
+			exportPath, extension, loudnessWarning, sources: { paths, readStartedAt },
+			durationSeconds: gif?.durationSeconds ?? video.durationInFrames / video.fps,
+		};
 	}
 
 	async check({
