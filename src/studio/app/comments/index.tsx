@@ -15,7 +15,13 @@ export function CommentHistory({
   seek(frame: number): void;
   canSeek: boolean;
 }) {
-  if (!comments.length) return <p className="muted">No comments yet.</p>;
+  if (!comments.length) {
+    return (
+      <p className="muted">
+        No comments yet. Add a comment to review the current frame.
+      </p>
+    );
+  }
   return (
     <ul className="comment-history" aria-label="Comment history">
       {comments.map((comment) => (
@@ -34,7 +40,7 @@ export function CommentHistory({
             {comment.status === "resolved" ? "Resolved" : "Open"}
           </span>
           <p id={`comment-${comment.id}`}>{comment.text}</p>
-          {comment.status === "resolved" && <p>Resolution: {comment.note}</p>}
+          {comment.status === "resolved" && <p>Note: {comment.note}</p>}
         </li>
       ))}
     </ul>
@@ -76,6 +82,53 @@ function useCommentHistory(
   return { snapshot, error, refresh: () => setRetry((attempt) => attempt + 1) };
 }
 
+function useCommentSave(
+  client: StudioClient,
+  refresh: () => void,
+  onSaved: () => void,
+) {
+  const [saveState, setSaveState] = useState<{
+    saving?: boolean;
+    saved?: boolean;
+    error?: string;
+  }>({});
+  const [pending, setPending] = useState<{
+    input: AddComment;
+    challenge: StudioApprovalRequired;
+  }>();
+
+  async function submit(input: AddComment, approval?: string) {
+    setSaveState({ saving: true });
+    try {
+      await client.command("comments-add", input, undefined, approval);
+      setSaveState({ saved: true });
+      onSaved();
+      refresh();
+    } catch (failure) {
+      if (failure instanceof StudioApprovalRequired) {
+        setSaveState({});
+        setPending({ input, challenge: failure });
+      } else {
+        setSaveState({
+          error:
+            failure instanceof Error
+              ? failure.message
+              : "Could not save the comment.",
+        });
+        refresh();
+      }
+    }
+  }
+
+  return {
+    ...saveState,
+    pending,
+    submit,
+    dismiss: () => setPending(undefined),
+    reset: () => setSaveState({}),
+  };
+}
+
 export function CommentsPanel({
   client,
   videoSlug,
@@ -98,22 +151,24 @@ export function CommentsPanel({
     error: loadError,
     refresh,
   } = useCommentHistory(client, videoSlug, revision);
-  const [saveState, setSaveState] = useState<{
-    saving?: boolean;
-    saved?: boolean;
-    error?: string;
-  }>({});
-  const { saving, saved, error: saveError } = saveState;
-  const [rangeError, setRangeError] = useState(false);
+  const [fieldError, setFieldError] = useState<"text" | "range">();
   const [pin, setPin] = useState<number>();
-  const [pending, setPending] = useState<{
-    input: AddComment;
-    challenge: StudioApprovalRequired;
-  }>();
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const add = useRef<HTMLButtonElement>(null);
   const save = useRef<HTMLButtonElement>(null);
+  const {
+    saving,
+    saved,
+    error: saveError,
+    pending,
+    submit,
+    dismiss,
+    reset,
+  } = useCommentSave(client, refresh, () => {
+    setPin(undefined);
+    add.current?.focus();
+  });
 
   useEffect(() => {
     if (pending && dialog.current && !dialog.current.open) {
@@ -122,49 +177,26 @@ export function CommentsPanel({
     }
   }, [pending]);
 
-  async function submit(input: AddComment, approval?: string) {
-    setSaveState({ saving: true });
-    try {
-      await client.command("comments-add", input, undefined, approval);
-      setPin(undefined);
-      setSaveState({ saved: true });
-      add.current?.focus();
-      refresh();
-    } catch (failure) {
-      if (failure instanceof StudioApprovalRequired) {
-        setSaveState({});
-        setPending({ input, challenge: failure });
-      } else {
-        setSaveState({
-          error:
-            failure instanceof Error
-              ? failure.message
-              : "Could not save the comment.",
-        });
-        refresh();
-      }
-    }
-  }
-
   function saveComment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!snapshot || loadError || saving) return;
     const data = new FormData(event.currentTarget);
     const startFrame = Number(data.get("startFrame"));
     const endFrame = Number(data.get("endFrame"));
-    setRangeError(endFrame < startFrame);
-    if (endFrame < startFrame) return;
+    const text = String(data.get("text")).trim();
+    setFieldError(!text ? "text" : endFrame < startFrame ? "range" : undefined);
+    if (!text || endFrame < startFrame) return;
     void submit({
       videoSlug,
       startFrame,
       endFrame,
-      text: String(data.get("text")),
+      text,
       expectedRevision: snapshot.revision,
     });
   }
 
   function closeApproval() {
-    setPending(undefined);
+    dismiss();
     save.current?.focus();
   }
 
@@ -179,8 +211,8 @@ export function CommentsPanel({
         onClick={() => {
           if (saving) return;
           setPin(pin === undefined ? frame : undefined);
-          setRangeError(false);
-          setSaveState({});
+          setFieldError(undefined);
+          reset();
         }}
       >
         Add comment
@@ -189,12 +221,26 @@ export function CommentsPanel({
         <form
           className="comment-form"
           onSubmit={saveComment}
-          onChange={() => setRangeError(false)}
+          onChange={() => setFieldError(undefined)}
         >
           <label>
             Comment
-            <textarea name="text" required maxLength={600} rows={3} />
+            <textarea
+              name="text"
+              required
+              maxLength={600}
+              rows={3}
+              aria-invalid={fieldError === "text"}
+              aria-describedby={
+                fieldError === "text" ? "comment-text-error" : undefined
+              }
+            />
           </label>
+          {fieldError === "text" && (
+            <p id="comment-text-error" className="field-error" role="alert">
+              Enter a comment.
+            </p>
+          )}
           <label>
             Start frame
             <input
@@ -215,11 +261,13 @@ export function CommentsPanel({
               max={duration - 1}
               defaultValue={pin}
               required
-              aria-invalid={rangeError}
-              aria-describedby={rangeError ? "comment-range-error" : undefined}
+              aria-invalid={fieldError === "range"}
+              aria-describedby={
+                fieldError === "range" ? "comment-range-error" : undefined
+              }
             />
           </label>
-          {rangeError && (
+          {fieldError === "range" && (
             <p id="comment-range-error" className="field-error" role="alert">
               End frame must be at or after start frame.
             </p>
@@ -227,7 +275,6 @@ export function CommentsPanel({
           <button
             ref={save}
             type="submit"
-            className="primary"
             aria-disabled={saving || !!loadError}
           >
             Save comment

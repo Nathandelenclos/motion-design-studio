@@ -81,7 +81,7 @@ export function createStudioApp({
     const name = c.req.path.split("/")[3] ?? "";
     const status = c.res.status;
     const decision =
-      [400, 401, 403, 413, 415].includes(status) || !Object.hasOwn(commands, name)
+      [400, 401, 403, 409, 413, 415].includes(status) || !Object.hasOwn(commands, name)
         ? "refused"
         : "accepted";
     await trace(Object.hasOwn(commands, name) ? name : "unknown-command", decision, status);
@@ -175,28 +175,31 @@ export function createStudioApp({
   );
   app.get("/api/events", (c) =>
     streamSSE(c, async (stream) => {
-      let pending = false;
+      const pending = new Set<string>();
       let notify: (() => void) | undefined;
-      const changed = () => {
-        pending = true;
+      const changed = (event: Event) => {
+        pending.add(event.type);
         notify?.();
       };
       changes.addEventListener("change", changed);
+      changes.addEventListener("comments", changed);
       stream.onAbort(() => notify?.());
       try {
         await stream.writeSSE({ event: "change", data: "{}" });
         while (!stream.aborted) {
-          if (!pending)
+          if (!pending.size)
             await new Promise<void>((resolve) => {
               notify = resolve;
             });
           notify = undefined;
           if (stream.aborted) break;
-          pending = false;
-          await stream.writeSSE({ event: "change", data: "{}" });
+          const events = [...pending];
+          pending.clear();
+          for (const event of events) await stream.writeSSE({ event, data: "{}" });
         }
       } finally {
         changes.removeEventListener("change", changed);
+        changes.removeEventListener("comments", changed);
       }
     }),
   );

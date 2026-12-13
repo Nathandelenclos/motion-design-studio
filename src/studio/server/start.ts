@@ -114,6 +114,10 @@ export async function startStudio(
       }).fetch,
     );
     watch((change) => {
+      if (change === "comments") {
+        changes.dispatchEvent(new Event("comments"));
+        return;
+      }
       if (change === "scene") bundles?.invalidate();
       clearTimeout(timer);
       timer = setTimeout(() => changes.dispatchEvent(new Event("change")), 80);

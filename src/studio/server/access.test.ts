@@ -111,9 +111,10 @@ describe("Studio loopback access", () => {
     await mkdir(join(project, "videos", "example"), { recursive: true });
     await writeFile(join(project, "videos", "example", "video.json"), "{}");
     const { commands } = composeStudio(project, project, vi.fn());
+    const trace = vi.fn(async () => {});
     const app = createStudioApp({
       origin: studio, previewOrigin: preview, token, appDirectory: project,
-      changes: new EventTarget(), commands, authenticated: async () => {},
+      changes: new EventTarget(), commands, authenticated: async () => {}, trace,
     });
     const body = { videoSlug: "example", startFrame: 0, endFrame: 0, text: "First" };
     const post = (text: string, approval?: string) =>
@@ -133,6 +134,7 @@ describe("Studio loopback access", () => {
     expect((await post("First")).status).toBe(200);
     const denied = await post("Second");
     expect(denied.status).toBe(409);
+    expect(trace).toHaveBeenLastCalledWith("comments-add", "refused", 409);
     const challenge = await denied.json();
     expect(challenge.message).toMatch(/videos\/example\/comments\.json at revision [a-f0-9]{64}/);
     expect((await post("Different", challenge.approval)).status).toBe(409);

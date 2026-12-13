@@ -84,10 +84,12 @@ function PreviewArea({
   video,
   client,
   revision,
+  commentsRevision,
 }: {
   video: Video;
   client: StudioClient;
   revision: number;
+  commentsRevision: number;
 }) {
   const [{ loaded, loading, error }, setRequest] = useState<{
     loaded?: LoadedPreview;
@@ -361,7 +363,7 @@ function PreviewArea({
         <CommentsPanel
           client={client}
           videoSlug={video.id}
-          revision={revision}
+          revision={revision + commentsRevision}
           frame={frame}
           duration={duration}
           seek={seek}
@@ -376,11 +378,13 @@ export function VideoWorkspace({
   video,
   project,
   revision,
+  commentsRevision,
   client,
 }: {
   video: Video;
   project: Project;
   revision: number;
+  commentsRevision: number;
   client: StudioClient;
 }) {
   return (
@@ -403,7 +407,13 @@ export function VideoWorkspace({
           </ul>
           <VideoErrors errors={project.errors} />
         </nav>
-        <PreviewArea key={video.id} video={video} client={client} revision={revision} />
+        <PreviewArea
+          key={video.id}
+          video={video}
+          client={client}
+          revision={revision}
+          commentsRevision={commentsRevision}
+        />
       </div>
     </>
   );

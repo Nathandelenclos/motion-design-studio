@@ -102,6 +102,7 @@ function Shortcuts() {
 export function Studio({ client }: { client: StudioClient }) {
   const [selected, setSelected] = useState(currentVideo);
   const [revision, setRevision] = useState(0);
+  const [commentsRevision, setCommentsRevision] = useState(0);
   const [project, setProject] = useState<Project>();
   const [failure, setFailure] = useState("");
   const [connection, setConnection] = useState<ConnectionState>("connected");
@@ -121,8 +122,9 @@ export function Studio({ client }: { client: StudioClient }) {
     const controller = new AbortController();
     void client.watch(
       controller.signal,
-      () => {
-        setRevision((value) => value + 1);
+      (event) => {
+        if (event === "comments") setCommentsRevision((value) => value + 1);
+        else setRevision((value) => value + 1);
       },
       setConnection,
     );
@@ -187,7 +189,13 @@ export function Studio({ client }: { client: StudioClient }) {
               </p>
             }
           >
-            <VideoWorkspace video={video} project={project} revision={revision} client={client} />
+            <VideoWorkspace
+              video={video}
+              project={project}
+              revision={revision}
+              commentsRevision={commentsRevision}
+              client={client}
+            />
           </StudioErrorBoundary>
         ) : project ? (
           <ProjectHome project={project} />

@@ -65,7 +65,7 @@ export function studioClient(token: string) {
     },
     async watch(
       signal: AbortSignal,
-      refresh: () => void,
+      refresh: (event: "change" | "comments") => void,
       status: (state: ConnectionState) => void,
     ) {
       let failures = 0;
@@ -93,10 +93,11 @@ export function studioClient(token: string) {
               const events = (pending + value).split("\n\n");
               pending = events.pop() ?? "";
               for (const event of events) {
-                if (!event.startsWith("event: change\n")) continue;
+                const kind = event.split("\n", 1)[0];
+                if (kind !== "event: change" && kind !== "event: comments") continue;
                 failures = 0;
                 status("connected");
-                refresh();
+                refresh(kind === "event: comments" ? "comments" : "change");
               }
             }
           } finally {
