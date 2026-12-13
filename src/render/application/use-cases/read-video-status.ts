@@ -71,23 +71,23 @@ export class ReadVideoStatusUseCase {
         const status = narrationFreshness(narration, artifact?.playback
           ? { ...artifact, clip: artifact.playback }
           : artifact);
-        const next = authoringSlug && status.voice.state !== "fresh"
-          ? ["voice", videoSlug, ...(id.startsWith("-") ? [`--scene=${id}`] : ["--scene", id]), "--estimate-only"]
-          : null;
+        const alignmentCommand = authoringSlug ? ["voice-align", videoSlug, `--scene=${id}`, "--estimate-only"] : null;
+        const next = artifact?.playback?.alignmentStale
+          ? alignmentCommand
+          : authoringSlug && status.voice.state !== "fresh"
+            ? ["voice", videoSlug, ...(id.startsWith("-") ? [`--scene=${id}`] : ["--scene", id]), "--estimate-only"]
+            : null;
         const voiceId = artifact?.clip?.provider === "elevenlabs" ? artifact.clip.request.voiceId : undefined;
         if (next && voiceId && /^[a-zA-Z0-9]{20}$/.test(voiceId)) next.push("--elevenlabs-voice", voiceId);
         for (const step of ["voice", "captions", "timing"] as const) {
           const usedFallback = step === "captions" && artifact?.playback?.usedFallback;
-          const missingAlignment = step === "captions" && artifact?.playback &&
-            !artifact.playback.wordTimings.length && !usedFallback;
-          const alignment = missingAlignment && authoringSlug
-            ? ["voice-align", videoSlug, `--scene=${id}`, "--estimate-only"]
-            : null;
-          const importedTimingStale = missingAlignment && !artifact?.clip;
+          const missingAlignment = step === "captions" && status.voice.state === "fresh" &&
+            artifact?.playback && !artifact.playback.wordTimings.length && !usedFallback;
+          const alignment = missingAlignment ? alignmentCommand : null;
           let reason: string = status[step].reason;
           if (usedFallback) reason = "The transcript could not be matched reliably. Captions use estimated timings.";
-          if (importedTimingStale) reason = "The current audio has no verified alignment. Captions use estimated timings.";
-          steps.push(pipelineStep(step, importedTimingStale ? "stale" : status[step].state, reason, alignment ?? next, id));
+          if (missingAlignment) reason = "The current audio has no verified alignment. Captions use estimated timings.";
+          steps.push(pipelineStep(step, missingAlignment ? "stale" : status[step].state, reason, alignment ?? next, id));
         }
       }
     } else {

@@ -4,6 +4,8 @@ import { readGenerationKey, type Cost, type GenerationKey } from "../../../share
 import type { WordTiming } from "../../domain/word-timing.js";
 
 export type AlignmentAudio = Readonly<{ byteLength: number; durationSeconds: number }>;
+// The same audio can be reused across scripts. Adapters transcribe it once
+// and the narration domain applies the script projection without provider input.
 export type AlignmentRequest = Readonly<{ audio: Uint8Array }>;
 
 export type Alignment = Readonly<{
@@ -16,7 +18,7 @@ export interface WordAligner {
 	readonly model: string;
 	estimate(audio: AlignmentAudio): Cost;
 	align(request: AlignmentRequest, permit: Permit): Promise<
-		({ kind: "succeeded" } & Alignment) | ProviderFailure
+		({ kind: "succeeded" } & Alignment) | (ProviderFailure & { usage?: ReportedUsage })
 	>;
 }
 

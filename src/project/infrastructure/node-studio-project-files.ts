@@ -55,7 +55,6 @@ export class NodeStudioProjectFiles implements StudioProjectFiles {
     const watcher = watch(this.root, { recursive: true, signal }, (_event, file) => {
       const path = file?.split(sep).join("/");
       if (!path) return onChange("scene");
-      if (/^\.mds\/word-alignments\/[a-f0-9]{64}\.json$/.test(path)) return onChange("data");
       if (path.split("/").some((part) => part.startsWith(".") || part === "node_modules")) return;
       if (/^videos\/[^/]+\/comments\.json$/.test(path)) return onChange("comments");
       if (

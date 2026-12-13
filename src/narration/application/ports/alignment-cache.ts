@@ -10,20 +10,30 @@ export type NarrationAudio = Readonly<{
 	wordTimings: readonly WordTiming[];
 	timingWarning?: TimingWarning;
 	usedFallback?: boolean;
+	alignmentStale?: boolean;
 }>;
 
 export type AlignmentSource = NarrationAudio & AlignmentAudio & Readonly<{
 	digest: GenerationKey;
+	imported: boolean;
+}>;
+
+export type SceneAlignment = Readonly<{
+	sceneId: string;
+	narration: string;
+	wordTimings: readonly WordTiming[];
+	usedFallback: boolean;
 }>;
 
 export type AlignmentReceipt = Alignment & Readonly<{
 	key: GenerationKey;
 	callId: string;
+	scenes: readonly SceneAlignment[];
 }>;
 
 export interface AlignmentCache {
 	readSource(scene: NarrationScene, narration: string): AlignmentSource | undefined;
 	readAudio(scene: NarrationScene, digest: GenerationKey): Uint8Array | undefined;
-	readAlignment(digest: GenerationKey): AlignmentReceipt | undefined;
-	publishAlignment(digest: GenerationKey, receipt: AlignmentReceipt): Promise<void>;
+	findReusableAlignment(videoSlug: string, digest: GenerationKey): AlignmentReceipt | undefined;
+	publishAlignment(videoSlug: string, digest: GenerationKey, receipt: AlignmentReceipt): Promise<void>;
 }

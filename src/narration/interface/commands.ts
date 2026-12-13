@@ -128,6 +128,7 @@ export function voiceCommand(
 
 const alignmentInput = inputSchema.omit({ elevenlabsVoice: true }).extend({
 	openai: z.boolean().optional(),
+	rebill: z.boolean().optional(),
 });
 const alignmentOutput = z.strictObject({
 	estimate: usdMicros,
@@ -147,6 +148,7 @@ export function voiceAlignCommand(open: (scope: AlignmentScope, openai: boolean)
 		const parsed = alignmentInput.safeParse(value);
 		if (!parsed.success) throw new CommandError("invalid-input", "Provide a video slug and valid alignment options.");
 		const { openai, ...input } = parsed.data;
+		if (input.rebill && !openai) throw new CommandError("invalid-input", "--rebill requires --openai.");
 		return { openai: openai ?? false, input };
 	}
 
@@ -158,10 +160,11 @@ export function voiceAlignCommand(open: (scope: AlignmentScope, openai: boolean)
 		outputSchema: alignmentOutput,
 		cli: {
 			positional: "videoSlug",
-			usage: "voice-align <video-slug> [--scene <scene-id>] [--openai] [--estimate-only] [--max-cost <usd-micros>] [--json]",
+			usage: "voice-align <video-slug> [--scene <scene-id>] [--openai] [--rebill] [--estimate-only] [--max-cost <usd-micros>] [--json]",
 			flags: {
 				scene: { type: "string", description: "Align one scene" },
 				openai: { type: "boolean", description: "Use paid OpenAI transcription" },
+				rebill: { type: "boolean", description: "Allow another charge after interactive confirmation" },
 				"estimate-only": { type: "boolean", description: "Quote alignment without calling a provider" },
 				"max-cost": { type: "string", description: "Maximum cost in millionths of a US dollar" },
 			},
@@ -194,8 +197,9 @@ export function voiceAlignInstallCommand(install: (scope: Pick<AlignmentScope, "
 			try {
 				await install(scope);
 				return { installed: true as const };
-			} catch {
+			} catch (error) {
 				if (scope.signal?.aborted) throw new CommandError("cancelled", "Whisper installation was cancelled.");
+				if (error instanceof NarrationError) return mapNarrationError(error);
 				throw new CommandError("check-failed", "Could not install Whisper and verify its pinned model. Check the system prerequisites and user configuration directory.");
 			}
 		},

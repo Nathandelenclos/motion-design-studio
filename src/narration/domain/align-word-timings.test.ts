@@ -50,3 +50,25 @@ it.each([
 ] as const)("gives missing words positive time in %s even without a gap", (script, transcript, expected) => {
 	expect(alignWordTimings(script, 1, transcript)).toEqual(expected);
 });
+
+it("keeps anchors in a clip with more than a thousand words and an omission", () => {
+	const transcript = Array.from({ length: 1_100 }, (_, index) => ({
+		word: `word${index}`, startSeconds: index, endSeconds: index + 1,
+	}));
+	const script = transcript.map(({ word }) => word).with(501, "replaced").join(" ");
+	const timings = alignWordTimings(script, transcript.length, transcript);
+	expect(timings).toHaveLength(1_100);
+	expect(timings?.[501]).toMatchObject({ word: "replaced" });
+});
+
+it("interpolates an anchor swallowed by its predecessor", () => {
+	expect(alignWordTimings("A big dog", 1, [
+		{ word: "a", startSeconds: 0, endSeconds: 0.5 },
+		{ word: "big", startSeconds: 0.2, endSeconds: 0.3 },
+		{ word: "dog", startSeconds: 0.5, endSeconds: 1 },
+	])).toEqual([
+		{ word: "A", startSeconds: 0, endSeconds: 0.25 },
+		{ word: "big", startSeconds: 0.25, endSeconds: 0.5 },
+		{ word: "dog", startSeconds: 0.5, endSeconds: 1 },
+	]);
+});

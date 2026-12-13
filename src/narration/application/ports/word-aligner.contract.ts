@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { oneSecondWav } from "../../../../test/fixtures/fake-speech-synthesizer.js";
+import { alignWordTimings } from "../../domain/align-word-timings.js";
+import { wordTimingsFitClip } from "../../domain/word-timing.js";
 import type { Permit } from "../../../providers/index.js";
 import { alignmentAudioDigest, alignmentKey, type WordAligner } from "./word-aligner.js";
 
@@ -28,10 +30,16 @@ export function wordAlignerContract(make: () => { aligner: WordAligner; contacte
 		it("returns the transcript's word spans with one permit", async () => {
 			const { aligner } = make();
 			const permit = alignmentPermit(aligner);
-			await expect(aligner.align(alignmentRequest, permit)).resolves.toMatchObject({
+			const result = await aligner.align(alignmentRequest, permit);
+			expect(result).toMatchObject({
 				kind: "succeeded",
 				words: [{ word: "hello", startSeconds: 0.1, endSeconds: 0.6 }],
 			});
+			if (result.kind !== "succeeded") throw new Error("Missing transcript.");
+			const script = "Hello!";
+			const timings = alignWordTimings(script, alignmentRequest.durationSeconds, result.words);
+			expect(timings).toEqual([{ word: "Hello", startSeconds: 0.1, endSeconds: 0.6 }]);
+			expect(wordTimingsFitClip(timings ?? [], alignmentRequest.durationSeconds, script)).toBe(true);
 			expect(permit.consume).toHaveBeenCalledTimes(1);
 		});
 

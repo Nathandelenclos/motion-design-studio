@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import {
@@ -199,13 +200,14 @@ describe("voice command", () => {
 		});
 	});
 
-	it("reports captions as fresh when their timings are estimated from a current clip", async () => {
+	it("reports captions as stale when a synthesized clip has no alignment", async () => {
 		await script("First line");
 		await composeSpending(project, configuration).grant.execute(1000);
 		await composeVoice(new FakeSpeechSynthesizer()).run({ ...input, maxCost: 42 }, { project, configuration });
 		const status = await commands.status.run(input, { projectRoot: project });
 		expect(status.steps.find(({ step }) => step === "captions")).toMatchObject({
-			state: "fresh", reason: "Captions use estimated word timings from the current clip.",
+			state: "stale", reason: "The current audio has no verified alignment. Captions use estimated timings.",
+			nextCommand: ["voice-align", "intro", "--scene=scene-0", "--estimate-only"],
 		});
 	});
 
@@ -1017,6 +1019,116 @@ describe("voice-align command", () => {
 		});
 	});
 
+	it("opens a fresh clone with its paid timing receipt and no local spending state", async () => {
+		await importedNarration("Hello");
+		const { aligner, fetcher } = openAiFixture();
+		const command = composeVoiceAlign(() => aligner);
+		await command.run({ ...input, openai: true, maxCost: 100 }, {
+			project, configuration, confirm: async () => true,
+		});
+		await writeFile(join(project, ".gitignore"), ".mds/*\n!.mds/costs.jsonl\n");
+		const git = (...args: string[]) => execFileSync("git", args, { cwd: project, stdio: "pipe" });
+		git("init", "--quiet");
+		git("add", ".");
+		git("-c", "user.name=Test", "-c", "user.email=test@example.com",
+			"-c", "commit.gpgsign=false", "-c", `core.hooksPath=${join(root, "no-hooks")}`,
+			"commit", "--quiet", "-m", "Record narration and timings");
+		const clone = join(root, "clone");
+		git("clone", "--quiet", "--no-local", project, clone);
+		expect(await readdir(join(clone, ".mds"))).toEqual(["costs.jsonl"]);
+		await expect(prepareVideoCompositions({ projectDirectory: clone })).resolves.toMatchObject({
+			videos: [{ scenes: [{ wordTimings: [{ word: "Hello", startSeconds: 0.1, endSeconds: 0.6 }] }] }],
+		});
+		await expect(command.run({ ...input, openai: true }, { project: clone, configuration }))
+			.resolves.toMatchObject({ estimate: 0 });
+		expect(fetcher).toHaveBeenCalledTimes(2);
+	});
+
+	it("reuses a paid receipt in a second video with the same audio", async () => {
+		await importedNarration("Hello");
+		const { aligner, fetcher } = openAiFixture();
+		const command = composeVoiceAlign(() => aligner);
+		const scope = { project, configuration, confirm: async () => true };
+		await command.run({ ...input, openai: true, maxCost: 100 }, scope);
+		await mkdir(join(project, "videos/second/audio"), { recursive: true });
+		await writeFile(join(project, "videos/second/audio/narration-scene-0.wav"), oneSecondWav());
+		for (const name of ["script.json", "video.json"]) {
+			await writeFile(join(project, "videos/second", name), await readFile(join(project, "videos/intro", name)));
+		}
+		await expect(command.run({ videoSlug: "second", openai: true }, scope)).resolves.toMatchObject({ estimate: 0 });
+		expect(fetcher).toHaveBeenCalledTimes(2);
+		expect(await readdir(join(project, "videos/second/audio/word-alignments"))).toHaveLength(1);
+	});
+
+	it("requires an explicit terminal confirmation to rebill when a paid receipt is missing", async () => {
+		await importedNarration("Hello");
+		const { aligner, fetcher } = openAiFixture();
+		const command = composeVoiceAlign(() => aligner);
+		const request = { ...input, openai: true, maxCost: 100 };
+		const confirm = vi.fn(async () => true);
+		await command.run(request, { project, configuration, confirm });
+		await rm(join(audio, "word-alignments"), { recursive: true });
+		await expect(command.run(request, { project, configuration, confirm })).rejects.toMatchObject({
+			code: "conflict", message: expect.stringContaining("--rebill"),
+		});
+		await expect(command.run({ ...request, rebill: true }, { project, configuration })).rejects.toMatchObject({
+			code: "confirmation-required",
+		});
+		expect(fetcher).toHaveBeenCalledTimes(2);
+		await command.run({ ...request, rebill: true }, { project, configuration, confirm });
+		expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("bill again"));
+		expect(fetcher).toHaveBeenCalledTimes(4);
+		expect(await composeSpending(project, configuration).costs.execute()).toMatchObject({ total: 200 });
+	});
+
+	it.each([
+		{ words: [] }, { words: [{ word: "hello", start: 0.6, end: 0.1 }] },
+		{ words: [{ word: "...", start: 0.1, end: 0.6 }] },
+		{ words: [{ word: "hello", start: 1.1, end: 1.2 }] },
+	])(
+		"settles billed usage without caching invalid OpenAI words", async ({ words }) => {
+			await importedNarration("Hello");
+			const { aligner } = openAiFixture(undefined, async () => Response.json({
+				usage: { type: "duration", seconds: 1 }, words,
+			}));
+			const command = composeVoiceAlign(() => aligner);
+			await expect(command.run({ ...input, openai: true, maxCost: 100 }, {
+				project, configuration, confirm: async () => true,
+			})).rejects.toMatchObject({ code: "provider-failed", message: expect.stringContaining("--rebill") });
+			await expect(readdir(join(audio, "word-alignments"))).rejects.toMatchObject({ code: "ENOENT" });
+			expect(await composeSpending(project, configuration).costs.execute()).toMatchObject({ total: 100, reserved: 0 });
+		},
+	);
+
+	it("keeps usable words when a paid transcription contains a malformed word", async () => {
+		await importedNarration("Hello");
+		const { aligner, fetcher } = openAiFixture(undefined, async () => Response.json({
+			usage: { type: "duration", seconds: 1 },
+			words: [{ word: "--", start: 0.1, end: 0.1 }, { word: "hello", start: 0.1, end: 0.6 }],
+		}));
+		const command = composeVoiceAlign(() => aligner);
+		const request = { ...input, openai: true, maxCost: 100 };
+		const scope = { project, configuration, confirm: async () => true };
+		await expect(command.run(request, scope)).resolves.toMatchObject({
+			result: { clips: [{ wordTimings: [{ word: "Hello", startSeconds: 0.1, endSeconds: 0.6 }] }] },
+		});
+		await expect(command.run(request, scope)).resolves.toMatchObject({ estimate: 0 });
+		expect(fetcher).toHaveBeenCalledTimes(2);
+	});
+
+	it("reports charges above the quote even if OpenAI returns no words", async () => {
+		await importedNarration("Hello");
+		const { aligner } = openAiFixture(undefined, async () => Response.json({
+			usage: { type: "duration", seconds: 2 }, words: [],
+		}));
+		const command = composeVoiceAlign(() => aligner);
+		await expect(command.run({ ...input, openai: true, maxCost: 100 }, {
+			project, configuration, confirm: async () => true,
+		})).rejects.toMatchObject({ message: expect.stringContaining("charged more than the estimate") });
+		const ledger = JSON.parse(await readFile(join(project, ".mds/costs.jsonl"), "utf8"));
+		expect(ledger).toMatchObject({ outcome: "refused-request", actualCost: 200 });
+	});
+
 	it("releases the claim and refunds the grant when cancellation precedes permit consumption", async () => {
 		await importedNarration("Hello");
 		const spending = composeSpending(project, configuration);
@@ -1045,7 +1157,10 @@ describe("voice-align command", () => {
 		const { fetcher, aligner } = openAiFixture(undefined, async () => {
 			started.resolve();
 			await finish.promise;
-			return Response.json({ usage: { type: "duration", seconds: 1 }, words: [] });
+			return Response.json({
+				usage: { type: "duration", seconds: 1 },
+				words: [{ word: "hello", start: 0.1, end: 0.6 }],
+			});
 		});
 		const command = composeVoiceAlign(() => aligner);
 		const args = { ...input, openai: true, maxCost: 100 };
@@ -1062,7 +1177,7 @@ describe("voice-align command", () => {
 		await expect(command.run(args, scope)).resolves.toMatchObject({ estimate: 0 });
 	});
 
-	it("invalidates word timings after imported audio changes and reuses a low-confidence fallback", async () => {
+	it("invalidates word timings after imported audio changes", async () => {
 		await importedNarration("Hello");
 		const transcribe = vi.fn(async () => [
 			{ text: "hello", startMs: 100, endMs: 600, confidence: null, timestampMs: null },
@@ -1079,12 +1194,34 @@ describe("voice-align command", () => {
 		expect((await commands.status.run(input, { projectRoot: project })).steps).toContainEqual(
 			expect.objectContaining({ step: "captions", state: "stale", nextCommand: ["voice-align", "intro", "--scene=scene-0", "--estimate-only"] }),
 		);
+	});
+
+	it("marks an aligned imported recording stale when the script changes", async () => {
+		await importedNarration("Hello");
+		const command = composeVoiceAlign(() => localWordAligner(async () => [
+			{ text: "hello", startMs: 100, endMs: 600, confidence: null, timestampMs: null },
+		]));
+		await command.run(input, { project, configuration });
 		await script("A different line");
-		await expect(command.run(input, scope)).resolves.toMatchObject({
-			result: { clips: [{ usedFallback: true }] },
+		expect((await commands.status.run(input, { projectRoot: project })).steps).toContainEqual(
+			expect.objectContaining({
+				step: "voice", state: "stale", reason: "The scene's narration changed.",
+				nextCommand: ["voice-align", "intro", "--scene=scene-0", "--estimate-only"],
+			}),
+		);
+	});
+
+	it("keeps the imported WAV in a render after changing the script", async () => {
+		await importedNarration("Hello");
+		const command = composeVoiceAlign(() => localWordAligner(async () => [
+			{ text: "hello", startMs: 100, endMs: 600, confidence: null, timestampMs: null },
+		]));
+		await command.run(input, { project, configuration });
+		await script("Hello!");
+		await expect(prepareVideoCompositions({ projectDirectory: project })).resolves.toMatchObject({
+			videos: [{ narration: [{ path: "videos/intro/audio/narration-scene-0.wav" }],
+				warnings: [expect.stringContaining("word timings for an earlier script")] }],
 		});
-		await command.run(input, scope);
-		expect(transcribe).toHaveBeenCalledTimes(2);
 	});
 
 	it("shows the cached fallback without suggesting the same alignment again", async () => {
@@ -1125,6 +1262,21 @@ describe("voice-align command", () => {
 		expect(await prepareVideoCompositions({ projectDirectory: project })).toMatchObject({
 			videos: [{ scenes: [{ wordTimings: [{ word: "Hello", startSeconds: 0.1, endSeconds: 0.6 }] }] }],
 		});
+	});
+
+	it("uses the current synthesis receipt when regenerated audio has a previous alignment", async () => {
+		await script("Hello");
+		const scope = { project, configuration, confirm: async () => true };
+		const voice = composeVoice(new FakeSpeechSynthesizer());
+		await voice.run(input, scope);
+		await composeVoiceAlign(() => localWordAligner(async () => [
+			{ text: "hello", startMs: 100, endMs: 600, confidence: null, timestampMs: null },
+		])).run(input, scope);
+		await script("Hello!");
+		await voice.run(input, scope);
+		expect((await commands.status.run(input, { projectRoot: project })).steps).toContainEqual(
+			expect.objectContaining({ step: "voice", state: "fresh", sceneId: "scene-0" }),
+		);
 	});
 
 	it("exposes a free local quote through the CLI without a model or API key", async () => {

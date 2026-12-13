@@ -122,8 +122,8 @@ function narrationSpending(
   { clips, projectStore }: ReturnType<typeof narrationFiles>,
 ) {
   const lookup: PaidOutputLookup = async ({ provider, command, port, video, generationKey, callId }) => {
-    if (command === "voice-align" && port === "word-aligner" && provider === "openai") {
-      const receipt = clips.findAlignment(generationKey, callId);
+    if (command === "voice-align" && port === "word-aligner" && provider === "openai" && video) {
+      const receipt = clips.findAlignment(video, generationKey, callId);
       return receipt?.usage
         ? { actualCost: receipt.usage.cost, usage: readUsage(receipt.usage.units) }
         : false;

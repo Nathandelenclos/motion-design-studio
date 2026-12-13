@@ -114,6 +114,12 @@ export class SpendingError extends Error {
 	}
 }
 
+export class BilledGenerationError extends SpendingError {
+	constructor() {
+		super("conflict", "This generation has already been billed. Check the cached output or costs.");
+	}
+}
+
 export function record(input: unknown): Record<string, unknown> {
 	if (typeof input !== "object" || input === null || Array.isArray(input)) {
 		throw new Error("Invalid spending record.");

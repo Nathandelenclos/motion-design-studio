@@ -38,9 +38,10 @@ Use local Whisper for narration without word timings. Run the setup command
 only when the user explicitly requests installation. It installs whisper.cpp
 1.5.5 and the multilingual base model, verifies the model checksum and stores
 both in the user configuration directory. On macOS and Linux, setup builds
-a pinned upstream commit and requires Git and system build tools. On Windows,
-the pinned Remotion installer supplies the Whisper binary for this release.
-The checksum verification covers the model.
+a pinned upstream commit and requires Git and system build tools. The installer
+checks the pinned build recipe, then records the built executable's SHA-256 for each local platform. On Windows it
+verifies the prebuilt executable and DLLs against pinned SHA-256 digests.
+Each offline run verifies the installed executable and model before use.
 
 ```sh
 npm exec --offline -- motion-design-studio voice-align-install
@@ -63,3 +64,9 @@ ceiling. The quote makes no provider calls and writes no files.
 npm exec --offline -- motion-design-studio voice-align "$video_slug" --openai --estimate-only --json
 npm exec --offline -- motion-design-studio voice-align "$video_slug" --openai --max-cost "$approved_usd_micros" --json
 ```
+
+Commit `audio/word-alignments/` alongside the narration WAVs. The receipts
+contain script-word timings and their source WAV hashes, so a fresh clone
+can use them without another provider call. If OpenAI billed a clip and its
+receipt is missing, restore the receipt or rerun with `--openai`, `--rebill`
+and `--max-cost` after the user confirms the new charge in a terminal.

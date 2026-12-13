@@ -19,7 +19,9 @@ import {
   useBeatGrid,
   type VideoCompositionProps,
 } from "../runtime/index.js";
-import { prepareVideoCompositions } from "./compose.js";
+import { oneSecondWav } from "../../test/fixtures/fake-speech-synthesizer.js";
+import { localWordAligner } from "../../test/fixtures/word-aligners.js";
+import { composeVoiceAlign, prepareVideoCompositions } from "./compose.js";
 
 vi.mock("remotion", async (importOriginal) => ({
   ...(await importOriginal<typeof import("remotion")>()),
@@ -252,6 +254,30 @@ describe("video compositions", () => {
     expect(await runCli(["beat-grid", "landscape", "--json"], output, project)).toBe(0);
     expect(JSON.parse(output.log.mock.lastCall?.[0])).toMatchObject({
       grids: [{ firstFrame: expect.any(Number), framesPerBeat: expect.any(Number), endFrame: 90 }],
+    });
+  });
+
+  it("keeps music analysis and the narration fallback in the same composition", async () => {
+    await writeMusicLibrary();
+    const libraryPath = join(project, "library/music/library.json");
+    const library = JSON.parse(await readFile(libraryPath, "utf8"));
+    delete library.tracks["test-tone"].bpm;
+    await writeFile(libraryPath, JSON.stringify(library));
+    await writeVideo("landscape", videoWithMusic());
+    const directory = join(project, "videos/landscape");
+    const scriptPath = join(directory, "script.json");
+    const script = JSON.parse(await readFile(scriptPath, "utf8"));
+    script.scenes[0].narration = "Hello world";
+    await writeFile(scriptPath, JSON.stringify(script));
+    await writeFile(join(project, "motion.json"), "{}");
+    await mkdir(join(directory, "audio"));
+    await writeFile(join(directory, "audio/narration-scene-1.wav"), oneSecondWav());
+    const voice = composeVoiceAlign(() => localWordAligner(async () => []));
+    await voice.run({ videoSlug: "landscape" }, { project });
+    const { videos } = await prepareVideoCompositions({ projectDirectory: project, videoSlug: "landscape", analyzeMusic: true });
+    expect(videos[0]).toMatchObject({
+      beatGrids: [{ firstFrame: expect.any(Number), framesPerBeat: expect.any(Number) }],
+      warnings: [expect.stringContaining("low-confidence narration alignment")],
     });
   });
 

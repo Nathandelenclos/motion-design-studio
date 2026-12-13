@@ -20,7 +20,7 @@ it("fingerprints an alignment receipt only for its source audio", async () => {
     const artifacts = new NodeRenderArtifacts();
     const before = await artifacts.fingerprint(root, "intro");
     const digest = readGenerationKey(createHash("sha256").update(first).digest("hex"));
-    const receipt = join(root, alignmentReceiptPath(digest));
+    const receipt = join(root, alignmentReceiptPath("intro", digest));
     await mkdir(dirname(receipt), { recursive: true });
     await writeFile(receipt, '{}');
     expect(await artifacts.fingerprint(root, "intro")).not.toBe(before);

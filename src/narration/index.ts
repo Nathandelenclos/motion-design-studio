@@ -18,4 +18,4 @@ export { AlignNarrationUseCase } from "./application/use-cases/align-narration.j
 export { voiceAlignCommand, voiceAlignInstallCommand } from "./interface/commands.js";
 export type { NarrationAudio } from "./application/ports/alignment-cache.js";
 export type { WordAligner } from "./application/ports/word-aligner.js";
-export { alignmentReceiptPath } from "./domain/alignment-receipt.js";
+export { alignmentReceiptDirectory, alignmentReceiptPath } from "./domain/alignment-receipt.js";

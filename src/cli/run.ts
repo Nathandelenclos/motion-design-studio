@@ -40,6 +40,7 @@ type HandlerInput = {
     take?: string;
     elevenlabsVoice?: string;
     openai: boolean;
+    rebill: boolean;
     sceneId?: string;
     simulation?: string;
     expectedRevision?: string;
@@ -332,7 +333,7 @@ const handlers = {
         throw new CommandError("invalid-input", this.invalidArgumentsMessage);
       }
       const result = await commands["voice-align"].run({
-        ...input, sceneId: values.sceneId, openai: values.openai, estimateOnly: values.estimateOnly,
+        ...input, sceneId: values.sceneId, openai: values.openai, rebill: values.rebill, estimateOnly: values.estimateOnly,
         maxCost: values.maxCost === undefined ? undefined : Number(values.maxCost),
       }, spendingScope(invocation));
       if (json) return JSON.stringify(result);
@@ -584,6 +585,7 @@ export async function runCli(
         duration: typeof values.duration === "string" ? values.duration : undefined,
         take: typeof values.take === "string" ? values.take : undefined,
         openai: values.openai === true,
+        rebill: values.rebill === true,
         elevenlabsVoice: typeof values["elevenlabs-voice"] === "string" ? values["elevenlabs-voice"] : undefined,
         frame: typeof values.frame === "string" ? values.frame : undefined,
         track: typeof values.track === "string" ? values.track : undefined,

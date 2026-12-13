@@ -1,12 +1,13 @@
 import { type Permit, type ProviderFailureKind, trackPermitConsumption } from "../../../providers/index.js";
 import type { CheckScriptUseCase } from "../../../script/index.js";
 import { cost, type GenerationKey } from "../../../shared/index.js";
-import { readPaidCall, readUsage, type Spending } from "../../../spending/index.js";
+import { BilledGenerationError, readPaidCall, readUsage, type Spending } from "../../../spending/index.js";
 import { estimateWordTimings } from "../../domain/caption.js";
 import { alignWordTimings } from "../../domain/align-word-timings.js";
+import type { WordTiming } from "../../domain/word-timing.js";
 import { hasNarration } from "../../domain/current-narration.js";
 import { NarrationError } from "../narration-error.js";
-import type { AlignmentCache, AlignmentSource } from "../ports/alignment-cache.js";
+import type { AlignmentCache, AlignmentSource, SceneAlignment } from "../ports/alignment-cache.js";
 import { alignmentKey, type WordAligner } from "../ports/word-aligner.js";
 
 type AlignmentInput = Readonly<{
@@ -14,6 +15,7 @@ type AlignmentInput = Readonly<{
 	sceneId?: string;
 	estimateOnly?: boolean;
 	maxCost?: number;
+	rebill?: boolean;
 }>;
 type AlignmentScope = Readonly<{
 	project: string;
@@ -21,6 +23,16 @@ type AlignmentScope = Readonly<{
 	signal?: AbortSignal;
 	confirm?: (message: string) => Promise<boolean>;
 }>;
+
+function projectAlignment(source: AlignmentSource, sceneId: string, words: readonly WordTiming[]): SceneAlignment {
+	const narration = source.request.narration;
+	const aligned = alignWordTimings(narration, source.durationSeconds, words);
+	return {
+		sceneId, narration,
+		wordTimings: aligned ?? estimateWordTimings(narration, source.durationSeconds),
+		usedFallback: aligned === undefined,
+	};
+}
 
 function alignmentFailure(kind: ProviderFailureKind, local: boolean) {
 	if (kind === "uncertain")
@@ -53,7 +65,7 @@ export class AlignNarrationUseCase {
 			return source ? [{ sceneId: id, source }] : [];
 		});
 		const missing = new Map(
-			sources.filter(({ source }) => !source.wordTimings.length && !this.reusableAlignment(source))
+			sources.filter(({ source }) => !source.wordTimings.length && !this.reusableAlignment(videoSlug, source))
 				.map((entry) => [entry.source.digest, entry] as const),
 		);
 		const plan = Array.from(missing.values(), ({ sceneId, source }) => ({
@@ -64,7 +76,7 @@ export class AlignNarrationUseCase {
 	}
 
 	async execute(input: AlignmentInput, scope: AlignmentScope) {
-		const { videoSlug, estimateOnly, maxCost } = input;
+		const { videoSlug, estimateOnly, maxCost, rebill } = input;
 		const { scenes, sources, plan, estimate } = await this.prepare(input, scope);
 		if (estimateOnly) return { estimate };
 		const local = this.aligner.provider === "whisper-cpp";
@@ -72,9 +84,15 @@ export class AlignNarrationUseCase {
 		if (!local && plan.length && (maxCost === undefined || maxCost < estimate)) {
 			throw new NarrationError("confirmation-required", "Set --max-cost to cover the alignment estimate.");
 		}
-		if (!local && plan.length && scope.confirm && !(await scope.confirm(
-			`Align narration with OpenAI for up to ${estimate} USD micros?`,
-		))) throw new NarrationError("confirmation-required", "Word alignment was declined.");
+		if (!local && plan.length) {
+			if (rebill && !scope.confirm)
+				throw new NarrationError("confirmation-required", "Rebilling requires confirmation in an interactive terminal.");
+			const quote = rebill
+				? `Allow OpenAI to bill again for missing alignment, up to ${estimate} USD micros?`
+				: `Align narration with OpenAI for up to ${estimate} USD micros?`;
+			if (scope.confirm && !(await scope.confirm(quote)))
+				throw new NarrationError("confirmation-required", "Word alignment was declined.");
+		}
 		if (plan.length) {
 			const refreshed = await this.script.execute({ projectRoot: scope.project, videoSlug });
 			if (JSON.stringify(refreshed.scenes) !== JSON.stringify(scenes) ||
@@ -90,24 +108,28 @@ export class AlignNarrationUseCase {
 					provider: "openai", generationKey: key, estimate, command: "voice-align",
 					port: "word-aligner", entryPoint: "cli", video: videoSlug,
 				})), { kind: scope.confirm ? "confirmed" : "unattended", maxCost: cost(maxCost ?? 0) },
-				scope.signal, true);
+				scope.signal, !rebill).catch((error: unknown) => {
+					if (!(error instanceof BilledGenerationError)) throw error;
+					throw new NarrationError("conflict", "OpenAI already billed this audio, but its alignment is missing. To allow another charge, rerun with --openai --rebill and --max-cost in an interactive terminal.");
+				});
 				for (const permit of permits) pending.set(permit.generationKey, permit);
 			}
 			try {
 				for (const { sceneId, source, key, estimate: quote } of plan) {
 					if (scope.signal?.aborted) throw alignmentFailure("cancelled", local);
-					if (this.reusableAlignment(source)) continue;
+					if (this.reusableAlignment(videoSlug, source)) continue;
 					const audio = this.cache.readAudio({ videoSlug, sceneId }, source.digest);
 					if (!audio) throw new NarrationError("conflict", "A narration clip changed. Run voice-align again.");
 					const permit = local ? spending.localAlignment.execute(key, scope.signal) : pending.get(key);
 					if (!permit) throw new NarrationError("internal", "Missing alignment permit.");
 					pending.delete(key);
-					await this.align(source.digest, audio, permit, quote, local, spending);
+					const targets = sources.filter((entry) => entry.source.digest === source.digest && !entry.source.wordTimings.length);
+					await this.align(videoSlug, source.digest, audio, targets, permit, quote, local, spending);
 				}
 			} finally {
 				for (const { callId } of pending.values()) await spending.release.execute(callId);
 			}
-		} else if (sources.some(({ source }) => !source.wordTimings.length && this.cache.readAlignment(source.digest)?.usage)) {
+		} else if (sources.some(({ source }) => !source.wordTimings.length && this.cache.findReusableAlignment(videoSlug, source.digest)?.usage)) {
 			await this.openSpending().recover.execute();
 		}
 
@@ -116,30 +138,41 @@ export class AlignNarrationUseCase {
 			if (JSON.stringify(refreshed.scenes) !== JSON.stringify(scenes))
 				throw new NarrationError("conflict", "The script changed during alignment. Run voice-align to reuse the saved transcript.");
 		}
-		const clips = sources.map(({ sceneId, source }) => {
+		const clips = [];
+		const receipts = new Map<GenerationKey, NonNullable<ReturnType<AlignmentCache["findReusableAlignment"]>>>();
+		for (const { sceneId, source } of sources) {
 			const current = this.cache.readSource({ videoSlug, sceneId }, source.request.narration);
 			if (current?.digest !== source.digest)
 				throw new NarrationError("conflict", "A narration clip changed. Run voice-align again.");
-			const receipt = this.cache.readAlignment(source.digest);
-			const timings = current.wordTimings.length ? current.wordTimings : receipt &&
-				alignWordTimings(source.request.narration, source.durationSeconds, receipt.words);
-			return {
-				sceneId, path: source.path,
-				wordTimings: timings ?? estimateWordTimings(source.request.narration, source.durationSeconds),
-				usedFallback: timings === undefined,
-			};
-		});
+			if (current.wordTimings.length) {
+				clips.push({ sceneId, path: source.path, wordTimings: current.wordTimings, usedFallback: false });
+				continue;
+			}
+			const receipt = receipts.get(source.digest) ?? this.cache.findReusableAlignment(videoSlug, source.digest);
+			const projected = projectAlignment(source, sceneId, receipt?.words ?? []);
+			const { wordTimings, usedFallback } = projected;
+			if (receipt) {
+				const scenes = receipts.has(source.digest) ? receipt.scenes : [];
+				receipts.set(source.digest, { ...receipt, scenes: [...scenes, projected] });
+			}
+			clips.push({ sceneId, path: source.path, wordTimings, usedFallback });
+		}
+		for (const [digest, receipt] of receipts) await this.cache.publishAlignment(videoSlug, digest, receipt);
 		return { estimate, result: { clips } };
 	}
 
-	private reusableAlignment(source: AlignmentSource) {
-		const receipt = this.cache.readAlignment(source.digest);
+	private reusableAlignment(videoSlug: string, source: AlignmentSource) {
+		const receipt = this.cache.findReusableAlignment(videoSlug, source.digest);
 		if (!receipt || receipt.usage || this.aligner.provider === "whisper-cpp") return receipt;
 		// A requested paid alignment may replace only a low-confidence local result.
 		return alignWordTimings(source.request.narration, source.durationSeconds, receipt.words) ? receipt : undefined;
 	}
 
-	private async align(digest: GenerationKey, audio: Uint8Array, permit: Permit, quote: number, local: boolean, spending: Spending) {
+	private async align(
+		videoSlug: string, digest: GenerationKey, audio: Uint8Array,
+		targets: readonly { sceneId: string; source: AlignmentSource }[],
+		permit: Permit, quote: number, local: boolean, spending: Spending,
+	) {
 		const tracked = trackPermitConsumption(permit);
 		const result = await this.aligner.align({ audio }, tracked.permit).catch(() => ({
 			kind: tracked.consumed ? "uncertain" as const : "refused-request" as const,
@@ -149,9 +182,19 @@ export class AlignNarrationUseCase {
 			throw alignmentFailure(result.kind === "succeeded" ? "refused-request" : result.kind, local);
 		}
 		if (result.kind !== "succeeded") {
-			if (!local) await spending.settle.execute(permit.callId, result.kind, {
-				beforeGeneration: result.kind !== "uncertain",
-			});
+			if (!local) {
+				const usage = "usage" in result ? result.usage : undefined;
+				const exceededQuote = usage !== undefined && usage.cost > quote;
+				await spending.settle.execute(permit.callId, exceededQuote ? "refused-request" : usage ? "incomplete" : result.kind, usage
+					? { usage: readUsage(usage.units), actualCost: usage.cost }
+					: { beforeGeneration: result.kind !== "uncertain" });
+				if (usage) {
+					const reason = exceededQuote
+						? "OpenAI charged more than the estimate and did not return valid word timings. Check costs."
+						: "OpenAI billed this audio but did not return valid word timings.";
+					throw new NarrationError("provider-failed", `${reason} To allow another charge, rerun with --openai --rebill and --max-cost in an interactive terminal.`);
+				}
+			}
 			throw alignmentFailure(result.kind, local);
 		}
 		const { words, usage } = result;
@@ -165,8 +208,9 @@ export class AlignNarrationUseCase {
 				outcome = "refused-request";
 				throw alignmentFailure("refused-request", local);
 			}
-			await this.cache.publishAlignment(digest, {
+			await this.cache.publishAlignment(videoSlug, digest, {
 				key: permit.generationKey, callId: permit.callId, words, usage,
+				scenes: targets.map(({ sceneId, source }) => projectAlignment(source, sceneId, words)),
 			});
 			outcome = "succeeded";
 		} finally {
