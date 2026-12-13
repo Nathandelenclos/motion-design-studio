@@ -265,9 +265,9 @@ export async function hasRecordedApproval(api, current, latest, matches) {
   return false;
 }
 
-export function github(repository, token) {
+export function github(repository, token, fetchImpl = fetch) {
   const call = async (path, method, data) => {
-    const response = await fetch("https://api.github.com" + path, {
+    const response = await fetchImpl("https://api.github.com" + path, {
       method,
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
