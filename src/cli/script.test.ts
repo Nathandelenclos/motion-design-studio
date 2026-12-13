@@ -112,6 +112,29 @@ describe("script command", () => {
     expect(output.log).not.toHaveBeenCalled();
   });
 
+  it("reports at most twenty unknown fields", async () => {
+    const keys = Array.from({ length: 25 }, (_, index) => `extra${index}`);
+    const unknownFields = Object.fromEntries(keys.map((key) => [key, true]));
+    await writeFile(scriptPath, JSON.stringify({ ...script, ...unknownFields }));
+
+    expect(await runCli(["script", "example"], output, projectRoot)).toBe(1);
+    expect(output.error).toHaveBeenCalledWith(
+      keys
+        .slice(0, 20)
+        .map((key) => `Script contains an unknown field "${key}".`)
+        .join("\n"),
+    );
+  });
+
+  it("escapes C1 and bidi controls in unknown field names", async () => {
+    await writeFile(scriptPath, JSON.stringify({ ...script, "notes\u009b\u202e": true }));
+
+    expect(await runCli(["script", "example"], output, projectRoot)).toBe(1);
+    expect(output.error).toHaveBeenCalledWith(
+      String.raw`Script contains an unknown field "notes\u009b\u202e".`,
+    );
+  });
+
   it.each([
     { args: ["example", "extra", "--json"] },
     { args: ["example", "--json", "--json"] },

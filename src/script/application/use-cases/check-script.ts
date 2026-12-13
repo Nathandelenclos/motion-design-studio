@@ -24,7 +24,7 @@ export class CheckScriptUseCase {
 
     const parsed = scriptSchema.safeParse(document);
     if (!parsed.success) {
-      const diagnostics = parsed.error.issues.slice(0, 20).flatMap((issue) => {
+      const diagnostics = parsed.error.issues.flatMap((issue) => {
         const [section, index, field] = issue.path;
         const location =
           typeof index === "number"
@@ -33,16 +33,20 @@ export class CheckScriptUseCase {
               ? String(section)
               : "Script";
         if (issue.code === "unrecognized_keys") {
-          return issue.keys.map(
-            (key) => `${location} contains an unknown field ${JSON.stringify(key.slice(0, 64))}.`,
-          );
+          return issue.keys.map((key) => {
+            const escapedKey = JSON.stringify(key.slice(0, 64)).replace(
+              /[\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+              (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+            );
+            return `${location} contains an unknown field ${escapedKey}.`;
+          });
         }
         if (issue.code === "too_small" && section === "scenes" && issue.origin === "array") {
           return emptyScriptMessage;
         }
         return `${location} is invalid.`;
       });
-      throw new ScriptError("check-failed", diagnostics.join("\n"));
+      throw new ScriptError("check-failed", diagnostics.slice(0, 20).join("\n"));
     }
     const { $schema, scenes } = parsed.data;
     try {
