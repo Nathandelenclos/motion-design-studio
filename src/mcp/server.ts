@@ -3,9 +3,9 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import studioPackage from "../../package.json" with { type: "json" };
 import { composeMcpCatalog } from "../catalog/compose.js";
-import { readMcpAllowlist, resolveMcpProject } from "./project-scope.js";
+import { readMcpAllowlist, resolveMcpProject, studioAgentReads } from "./project-scope.js";
 
-export const studioAgentReads = ["script", "status", "costs"] as const;
+export { studioAgentReads } from "./project-scope.js";
 
 type AuditEvent = {
   time: string;

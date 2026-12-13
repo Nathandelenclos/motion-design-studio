@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { FitMusicUseCase, musicCommands } from "../music/index.js";
 import { RemotionMusicAudioFiles } from "../music/infrastructure/remotion-music-audio-files.js";
 import { agentCommands, AgentSessionError, RunAgentUseCase, type AgentApproval, type AgentEvent } from "../agent-bridge/index.js";
-import { agentDigest, configuredAgent } from "../agent-bridge/infrastructure/configured-agent.js";
+import { type AgentConfiguration, agentDigest, configuredAgent, readAgentSettings } from "../agent-bridge/infrastructure/configured-agent.js";
 import { readGitWorktree } from "../agent-bridge/infrastructure/git-worktree.js";
-import { readMcpAllowlist } from "../mcp/project-scope.js";
+import { readMcpAllowlist, studioAgentReads } from "../mcp/project-scope.js";
 import { z } from "zod";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -92,6 +92,7 @@ import { PlaceSoundEffectUseCase } from "./application/use-cases/place-sound-eff
 import { NodeDocumentWriter } from "./infrastructure/node-document-writer.js";
 import { createReadDispatcher } from "./read-dispatcher.js";
 import { soundEffectPlaceCommand } from "./sound-effect-placement.js";
+import { studioSettingsCommand } from "./studio-settings.js";
 
 import { CommandError, studioCommand } from "./command.js";
 
@@ -352,11 +353,11 @@ type StudioAgentOptions = {
 };
 
 function composeStudioAgent(
-  project: string,
-  configuration: string,
+  agentConfiguration: AgentConfiguration,
   comments: (videoSlug: string) => Promise<{ revision: string | null; comments: { id: string; startFrame: number; endFrame: number; text: string }[] }>,
   options?: StudioAgentOptions,
 ) {
+  const { project } = agentConfiguration;
   return new RunAgentUseCase({
     project,
     id: randomUUID,
@@ -372,11 +373,8 @@ function composeStudioAgent(
       if (!options) throw new AgentSessionError("Studio agent launch is unavailable.");
       try {
         return await configuredAgent({
-          configuration,
-          project,
+          ...agentConfiguration,
           secrets: [options.token, options.previewCapability],
-          tools: ["script", "status", "costs"],
-          readAllowlist: (path) => readMcpAllowlist(project, path),
           mcp: (allowed) => ({
             name: "motion-design-studio",
             command: process.execPath,
@@ -403,8 +401,12 @@ export function composeStudio(
   const undo = new StudioUndo(documents, projectDirectory);
   const studioReview = reviewCommands(new ReviewComments(documents, undo.writeDocument, randomUUID));
   const comments = bindStudioCommand(studioReview.comments, projectDirectory);
+  const agentConfiguration = {
+    configuration, project: projectDirectory, tools: studioAgentReads,
+    readAllowlist: (path: string) => readMcpAllowlist(projectDirectory, path),
+  };
   const agent = composeStudioAgent(
-    projectDirectory, configuration,
+    agentConfiguration,
     (videoSlug) => comments.run({ videoSlug, status: "open" }),
     agentOptions,
   );
@@ -421,6 +423,11 @@ export function composeStudio(
     return parsed.data.id;
   }
   const commands = {
+    "studio-settings": studioSettingsCommand({
+      readAgent: () => readAgentSettings(agentConfiguration),
+      providerPresence: () => ({ openai: Boolean(process.env.OPENAI_API_KEY), elevenlabs: Boolean(process.env.ELEVENLABS_API_KEY) }),
+      readThemeFile: (path) => documents.read(projectDirectory, path),
+    }),
     "studio-budget": studioBudgetCommand(openSpending, { project: projectDirectory, configuration }),
     "studio-undo-state": studioCommand(
       "Read the last Studio edit available to undo",

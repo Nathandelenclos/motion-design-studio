@@ -3,6 +3,8 @@ import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 
+export const studioAgentReads = ["script", "status", "costs"] as const;
+
 const allowlistSchema = z.array(z.string().max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)).max(64);
 const maxAllowlistBytes = 4096;
 

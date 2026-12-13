@@ -1,16 +1,65 @@
-import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPreviewMessage, receiveMessage, studioMessage } from "../studio/protocol.js";
-import { commands as cliCommands, composeMcpCatalog, composeRenderJobQueue, composeSpending, composeStudio, readPaidCall } from "./compose.js";
+import { commands as cliCommands, composeInit, composeMcpCatalog, composeRenderJobQueue, composeSpending, composeStudio, readPaidCall } from "./compose.js";
 
 const temporary: string[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const root of temporary.splice(0)) await rm(root, { force: true, recursive: true });
 });
 
 describe("Studio project commands", () => {
+  it("projects validated Settings configuration through a Studio-only read", async () => {
+    vi.stubEnv("OPENAI_API_KEY", undefined);
+    vi.stubEnv("ELEVENLABS_API_KEY", undefined);
+    const root = await mkdtemp(join(tmpdir(), "mds-settings-"));
+    temporary.push(root);
+    const project = join(root, "project");
+    const theme = join(project, "theme");
+    await composeInit({ load: async () => [] }).run({ directory: project, install: false });
+    const { commands } = composeStudio(project, root, vi.fn());
+    const settings = commands["studio-settings"];
+    expect(cliCommands).not.toHaveProperty("studio-settings");
+    expect(composeMcpCatalog(project).tools.map(({ name }) => name)).not.toContain("studio-settings");
+
+    const agent = join(root, "agent.json");
+    const executable = join(root, "codex-acp");
+    await writeFile(executable, "", { mode: 0o700 });
+    const config = { adapter: "codex", executable, credentials: ["OPENAI_API_KEY"] };
+    await writeFile(agent, JSON.stringify(config));
+    const computer = await settings.run({ scope: "computer" });
+    expect(computer.scope === "computer" && computer.agent).toEqual({
+      status: "configured", adapter: "codex", executable: "codex-acp",
+      forwardedVariables: ["OPENAI_API_KEY"], mcpCommands: ["script", "status", "costs"],
+    });
+    const allowlist = join(root, "mcp.json");
+    await writeFile(allowlist, '["costs"]');
+    await writeFile(agent, JSON.stringify({ ...config, mcpAllowlist: allowlist }));
+    await expect(settings.run({ scope: "computer" })).resolves.toMatchObject({ agent: { mcpCommands: ["costs"] } });
+    for (const invalid of [{ ...config, executable: join(root, "unexpected") }, { ...config, credentials: ["PRIVATE"] }, { ...config, mcpAllowlist: allowlist }]) {
+      await writeFile(allowlist, '["render"]');
+      await writeFile(agent, JSON.stringify(invalid));
+      await expect(settings.run({ scope: "computer" })).resolves.toMatchObject({ agent: { status: "invalid" } });
+    }
+
+    const tokensPath = join(theme, "tokens.json");
+    const tokens = JSON.parse(await readFile(tokensPath, "utf8"));
+    const sounds = join(theme, "sounds.json");
+    await writeFile(sounds, JSON.stringify({ sounds: { signal: { prompt: "Appearance-only fixture" } } }));
+    await expect(settings.run({ scope: "project" })).resolves.toEqual({ scope: "project", theme: {
+      status: "configured", background: tokens.color.background.$value.hex, text: tokens.color.text.$value.hex, soundCount: 1,
+    } });
+    await writeFile(sounds, '{"sounds":"invalid"}');
+    await expect(settings.run({ scope: "project" })).resolves.toEqual({ scope: "project", theme: { status: "invalid" } });
+    await rm(sounds);
+    await expect(settings.run({ scope: "project" })).resolves.toEqual({ scope: "project", theme: { status: "missing" } });
+    await symlink(allowlist, sounds);
+    await expect(settings.run({ scope: "project" })).resolves.toEqual({ scope: "project", theme: { status: "invalid" } });
+  });
+
   it.each([
     { budget: null, spent: 0 },
     { budget: 0, spent: 0 },
