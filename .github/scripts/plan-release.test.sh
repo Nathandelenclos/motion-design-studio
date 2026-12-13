@@ -10,10 +10,11 @@ git config user.name "Release test"
 git config user.email "release@example.test"
 cp "$scripts/../../cliff.toml" .
 export GITHUB_OUTPUT="$fixture/outputs"
+echo '{"versions":{}}' > registry.json
 
 check() {
   : > "$GITHUB_OUTPUT"
-  bash "$scripts/plan-release.sh" notes.md
+  bash "$scripts/plan-release.sh" notes.md registry.json
   test "$(cat "$GITHUB_OUTPUT")" = "$1"
 }
 
@@ -29,9 +30,16 @@ check ''
 git commit -qm 'fix(cli): handle missing arguments' --allow-empty
 check 'tag=v0.1.1'
 grep -qF 'handle missing arguments' notes.md
+echo '{"versions":{"0.1.1":{},"0.1.10":{},"0.0.0-stage":{}}}' > registry.json
+check 'tag=v0.1.11'
+grep -qF 'handle missing arguments' notes.md
+echo '{"versions":{}}' > registry.json
 git tag v0.1.1
 git commit -qm 'feat(cli): add a flag' --allow-empty
 check 'tag=v0.2.0'
+echo '{"versions":{"0.2.0":{}}}' > registry.json
+check 'tag=v0.3.0'
+echo '{"versions":{}}' > registry.json
 git tag v0.2.0
 git commit -qm 'refactor: rename a command' -m 'BREAKING CHANGE: use the new name' --allow-empty
 check 'tag=v1.0.0'

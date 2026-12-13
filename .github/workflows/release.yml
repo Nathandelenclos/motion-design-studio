@@ -52,7 +52,17 @@ jobs:
         id: plan
         run: |
           mkdir -p "$RUNNER_TEMP/release"
-          bash .github/scripts/plan-release.sh "$RUNNER_TEMP/release/notes.md"
+          registry="$RUNNER_TEMP/registry.json"
+          status=$(curl --silent --show-error --max-time 30 --max-filesize 10000000 \
+            --header 'Accept: application/vnd.npm.install-v1+json' \
+            --output "$registry" --write-out '%{http_code}' \
+            https://registry.npmjs.org/motion-design-studio)
+          case "$status" in
+            200) ;;
+            404) echo '{"versions":{}}' > "$registry" ;;
+            *) echo "::error::Failed to read npm package metadata (HTTP $status)."; exit 1 ;;
+          esac
+          bash .github/scripts/plan-release.sh "$RUNNER_TEMP/release/notes.md" "$registry"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.plan.outputs.tag != ''
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -60,7 +70,7 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - name: Pack and smoke test the published bytes
+      - name: Pack and record the tarball digest
         id: pack
         if: steps.plan.outputs.tag != ''
         env:
@@ -68,8 +78,6 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           bash .github/scripts/pack-release.sh "$RUNNER_TEMP/release" "${TAG#v}" "$GITHUB_REPOSITORY"
-          digest=$(openssl dgst -sha512 -binary "$RUNNER_TEMP/release/package.tgz" | openssl base64 -A)
-          printf 'integrity=sha512-%s\n' "$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: steps.plan.outputs.tag != ''
         with:
@@ -77,6 +85,34 @@ jobs:
           path: ${{ runner.temp }}/release/
           if-no-files-found: error
           retention-days: 7
+
+  smoke:
+    needs: prepare
+    if: needs.prepare.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Download the immutable release artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --name "$RELEASE_ARTIFACT" --dir "$RUNNER_TEMP/release"
+      - name: Run init and render with the locked runtime dependencies
+        env:
+          INTEGRITY: ${{ needs.prepare.outputs.integrity }}
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          bash .github/scripts/smoke-release.sh "$RUNNER_TEMP/release/package.tgz" "$INTEGRITY"
 
   summarize:
     needs: prepare
@@ -110,7 +146,7 @@ jobs:
         run: node .github/scripts/release-notes.js "$RUNNER_TEMP/release/notes.md"
 
   publish:
-    needs: prepare
+    needs: [prepare, smoke]
     if: needs.prepare.outputs.tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -130,15 +166,48 @@ jobs:
       - name: Publish with npm OIDC and provenance
         working-directory: ${{ runner.temp }}/release
         env:
+          TAG: ${{ needs.prepare.outputs.tag }}
           INTEGRITY: ${{ needs.prepare.outputs.integrity }}
-          NPM_CONFIG_USERCONFIG: /dev/null
-          NPM_CONFIG_GLOBALCONFIG: /dev/null
           NPM_CONFIG_REGISTRY: https://registry.npmjs.org
         run: |
           digest=$(openssl dgst -sha512 -binary package.tgz | openssl base64 -A)
           test "sha512-$digest" = "$INTEGRITY"
           unset NODE_AUTH_TOKEN NPM_TOKEN
+          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/release-user.npmrc"
+          export NPM_CONFIG_GLOBALCONFIG="$RUNNER_TEMP/release-global.npmrc"
+          : > "$NPM_CONFIG_USERCONFIG"
+          : > "$NPM_CONFIG_GLOBALCONFIG"
+
+          already_published() {
+            local package="motion-design-studio@${TAG#v}" sha512
+            sha512=$(openssl dgst -sha512 -r package.tgz) || return
+            npm view "$package" dist.integrity --json --prefer-online --fetch-retries=0 2>/dev/null |
+              jq -e --arg integrity "$INTEGRITY" '. == $integrity' >/dev/null || return
+            # npm verifies provenance at publication. Check the registry's statement against this run.
+            curl -fsS --max-time 15 --max-filesize 1000000 \
+              "https://registry.npmjs.org/-/npm/v1/attestations/$package" |
+              jq -e --arg subject "pkg:npm/$package" --arg digest "${sha512%% *}" \
+                --arg repo "https://github.com/$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" '
+                any(.attestations[] | select(.predicateType == "https://slsa.dev/provenance/v1")
+                  | .bundle.dsseEnvelope.payload | @base64d | fromjson;
+                  any(.subject[]; .name == $subject and .digest.sha512 == $digest)
+                  and .predicate.runDetails.builder.id == "https://github.com/actions/runner/github-hosted"
+                  and (.predicate.buildDefinition |
+                    .externalParameters.workflow == {
+                      repository: $repo, ref: "refs/heads/main", path: ".github/workflows/release.yml"
+                    }
+                    and any(.resolvedDependencies[]; .uri == ("git+" + $repo + "@refs/heads/main")
+                      and .digest.gitCommit == $sha)))' >/dev/null
+          }
+          if already_published; then
+            echo '::notice::The exact verified tarball already exists on npm with provenance.'
+            exit 0
+          fi
           if npm publish ./package.tgz --access public --provenance --ignore-scripts; then
+            exit 0
+          fi
+          if already_published; then
+            echo '::notice::npm published the verified tarball despite the failed response.'
             exit 0
           fi
           echo '::error::npm publish failed. Check the trusted publisher for release.yml (npm-release environment, Allow npm publish) and package ownership. See docs/development/releases.md.'

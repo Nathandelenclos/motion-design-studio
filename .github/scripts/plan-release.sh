@@ -13,8 +13,10 @@ if [[ -n "$previous" ]] && ! git merge-base --is-ancestor "$previous" HEAD; then
 fi
 
 context=$(git-cliff --unreleased --context)
-eligible=$(jq 'any(.[].commits[]; .conventional and (.breaking or .group == "Features" or .group == "Fixes"))' <<< "$context")
-if [[ "$eligible" != true ]]; then
+bump=$(jq '[.[].commits[] | select(.conventional) |
+  if .breaking then 3 elif .group == "Features" then 2 elif .group == "Fixes" then 1 else 0 end]
+  | max // 0' <<< "$context")
+if [[ "$bump" == 0 ]]; then
   exit 0
 fi
 
@@ -23,5 +25,20 @@ if [[ ! "$tag" =~ $tag_pattern || "$tag" == "$previous" ]]; then
   echo '::error::git-cliff did not produce a new release tag.'
   exit 1
 fi
-git-cliff --unreleased --bump --output "$1"
+
+# A previous publish may have succeeded before its Git tag was created.
+published=$(jq -er '
+  .versions | keys | map(select(test("^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"))
+  | split(".") | map(tonumber)) | max // [] | join(".")
+' "$2")
+if [[ -n "$published" && "$(printf '%s\n' "$tag" "v$published" | sort -V | tail -n 1)" == "v$published" ]]; then
+  IFS=. read -r major minor patch <<< "$published"
+  case "$bump" in
+    3) tag="v$((major + 1)).0.0" ;;
+    2) tag="v$major.$((minor + 1)).0" ;;
+    1) tag="v$major.$minor.$((patch + 1))" ;;
+  esac
+  echo '::notice::Using the highest published npm version as the release version floor.'
+fi
+git-cliff --unreleased --tag "$tag" --output "$1"
 printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
