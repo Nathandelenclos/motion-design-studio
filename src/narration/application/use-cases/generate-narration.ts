@@ -17,7 +17,7 @@ import {
 	type Spending,
 } from "../../../spending/index.js";
 import { NarrationError } from "../narration-error.js";
-import { wavDurationSeconds } from "../../../shared/index.js";
+import { providerKeyEnvironment, wavDurationSeconds } from "../../../shared/index.js";
 import type {
 	NarrationClip,
 	NarrationClips,
@@ -87,8 +87,8 @@ function providerError(
 				: "provider-failed";
 	let message = failureMessages[kind];
 	if (kind === "missing-key") {
-		if (provider === "openai") message = "Set OPENAI_API_KEY to generate OpenAI narration.";
-		if (provider === "elevenlabs") message = "Set ELEVENLABS_API_KEY to generate ElevenLabs narration.";
+		if (provider === "openai") message = `Set ${providerKeyEnvironment.openai} to generate OpenAI narration.`;
+		if (provider === "elevenlabs") message = `Set ${providerKeyEnvironment.elevenlabs} to generate ElevenLabs narration.`;
 	}
 	return new NarrationError(code, message);
 }

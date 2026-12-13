@@ -1,6 +1,6 @@
 import { type Permit, type ProviderFailureKind, trackPermitConsumption } from "../../../providers/index.js";
 import type { CheckScriptUseCase } from "../../../script/index.js";
-import { cost, type GenerationKey } from "../../../shared/index.js";
+import { cost, providerKeyEnvironment, type GenerationKey } from "../../../shared/index.js";
 import { BilledGenerationError, readPaidCall, readUsage, type Spending } from "../../../spending/index.js";
 import { estimateWordTimings } from "../../domain/caption.js";
 import { alignWordTimings } from "../../domain/align-word-timings.js";
@@ -40,7 +40,7 @@ function alignmentFailure(kind: ProviderFailureKind, local: boolean) {
 	if (kind === "cancelled") return new NarrationError("cancelled", "Word alignment was cancelled.");
 	return new NarrationError("provider-failed", local
 		? "Local alignment failed. Run voice-align-install to verify the Whisper installation."
-		: kind === "missing-key" ? "Set OPENAI_API_KEY to align narration with OpenAI."
+		: kind === "missing-key" ? `Set ${providerKeyEnvironment.openai} to align narration with OpenAI.`
 			: `OpenAI alignment failed (${kind}).`);
 }
 

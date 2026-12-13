@@ -3,6 +3,7 @@ export { readPcmWave, wavDurationSeconds } from "./domain/wav-duration.js";
 export {
 	type GenerationKey,
 	type ProviderId,
+	providerKeyEnvironment,
 	readGenerationKey,
 	readProviderId,
 } from "./domain/provider.js";

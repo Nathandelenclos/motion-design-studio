@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Appearance, StudioClient } from "./client.js";
+import type { StudioClient } from "./client.js";
 import { StudioErrorBoundary } from "./error-boundary.js";
 import { type InspectorHandle, VideoWorkspace } from "./preview/index.js";
 import type { ChangeDraft, ScriptDrafts } from "./script/index.js";
@@ -14,102 +14,13 @@ import {
 } from "./shell/index.js";
 import {
   connectionLabels,
-  type Notify,
   ToastStack,
   useToasts,
 } from "./shell/feedback.js";
 import { useStudioProject } from "./shell/use-studio-project.js";
+import { SettingsScreen } from "./settings/index.js";
+import { AppearanceSelect, Shortcuts, useAppearance } from "./settings/controls.js";
 import { CommandPaletteButton, StudioUndoControls } from "./undo/index.js";
-
-function AppearanceMenu({ client, notify }: { client: StudioClient; notify: Notify }) {
-  const [appearance, setAppearance] = useState<Appearance>("dark");
-  const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    void client.command("appearance", {}, controller.signal).then(
-      ({ appearance }) => {
-        if (controller.signal.aborted) return;
-        setAppearance(appearance);
-        notify("appearance");
-      },
-      () => {
-        if (!controller.signal.aborted) notify("appearance", { role: "alert", message: "Could not load appearance." });
-      },
-    );
-    return () => controller.abort();
-  }, [client, notify]);
-  useEffect(() => {
-    document.documentElement.dataset.appearance = appearance;
-  }, [appearance]);
-
-  return (
-    <div className="appearance">
-      <label htmlFor="appearance">Appearance</label>
-      <select
-        id="appearance"
-        value={appearance}
-        disabled={saving}
-        onChange={(event) => {
-          const value = event.target.value as Appearance;
-          setSaving(true);
-          void client
-            .command("appearance", { appearance: value })
-            .then(
-              ({ appearance }) => {
-                setAppearance(appearance);
-                notify("appearance");
-              },
-              () => notify("appearance", { role: "alert", message: "Could not save appearance. Try again." }),
-            )
-            .finally(() => setSaving(false));
-        }}
-      >
-        <option value="dark">Dark</option>
-        <option value="light">Light</option>
-        <option value="system">System</option>
-      </select>
-    </div>
-  );
-}
-
-function Shortcuts() {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  return (
-    <>
-      <button ref={trigger} type="button" onClick={() => dialog.current?.showModal()}>
-        Shortcuts
-      </button>
-      <dialog ref={dialog} aria-labelledby="shortcut-title" onClose={() => trigger.current?.focus()}>
-        <h2 id="shortcut-title">Studio shortcuts</h2>
-        <dl>
-          <dt><kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>K</kbd></dt>
-          <dd>Open the command palette</dd>
-          <dt><kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>Z</kbd></dt>
-          <dd>Undo the last Studio edit outside an editable field</dd>
-        </dl>
-        <p>Focus the preview transport to use these shortcuts.</p>
-        <dl>
-          <dt>
-            <kbd>Space</kbd>
-          </dt>
-          <dd>Play or pause</dd>
-          <dt>
-            <kbd>←</kbd> / <kbd>→</kbd>
-          </dt>
-          <dd>Step one frame</dd>
-          <dt>
-            <kbd>J</kbd> / <kbd>K</kbd> / <kbd>L</kbd>
-          </dt>
-          <dd>Shuttle backward, pause, or shuttle forward</dd>
-        </dl>
-        <form method="dialog">
-          <button className="primary" type="submit">Close</button>
-        </form>
-      </dialog>
-    </>
-  );
-}
 
 const noDrafts: ScriptDrafts = new Map();
 
@@ -131,6 +42,7 @@ export function Studio({ client }: { client: StudioClient }) {
     });
   }, []);
   const { notices, notify, dismiss } = useToasts();
+  const appearance = useAppearance(client, notify);
   const {
     project, video, revision, commentsRevision, connection, projectReadError, retry, refreshDocument,
     budget, nextStep, lastVideo, agentStatus, setAgentStatus, refreshShell,
@@ -175,7 +87,7 @@ export function Studio({ client }: { client: StudioClient }) {
         <details className="studio-options">
           <summary ref={studioOptions}>Studio options</summary>
           <div className="bar-controls">
-            <AppearanceMenu client={client} notify={notify} />
+            <AppearanceSelect {...appearance} />
             <Shortcuts />
           </div>
         </details>
@@ -203,9 +115,16 @@ export function Studio({ client }: { client: StudioClient }) {
               onAgentFinished={refreshShell}
             />
           </StudioErrorBoundary>
+        ) : screen === "Settings" ? (
+          <SettingsScreen
+            client={client}
+            budget={budget}
+            videos={project?.videos ?? (projectReadError === undefined ? undefined : null)}
+            appearance={appearance}
+          />
         ) : project ? (
-          screen === "Render" || screen === "Settings" ? (
-            <ShellEmptyState screen={screen} />
+          screen === "Render" ? (
+            <ShellEmptyState />
           ) : screen === "Video" ? (
             <ProjectHome project={project} chooser />
           ) : (

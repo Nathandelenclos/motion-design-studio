@@ -10,7 +10,7 @@ Use this guide for the studio shell, preview, timeline, comments, script and ren
 
 ## Layout and hierarchy
 
-The viewport-height shell has a left rail for Home, Video, Render and Settings. On narrow screens the rail sits above the top bar. The top bar shows the project and screen or video, the command palette trigger, the agent state, the budget and the primary navigation or focus action. An empty Home keeps **Copy prompt** in the empty state. The **Studio options** disclosure expands within the top bar and contains **Appearance** and **Shortcuts**. **Go to Appearance** opens the disclosure and focuses the selector. Closing the Shortcuts dialog, including with Escape, returns focus to **Shortcuts** inside the open disclosure. Dividers mark the shell boundaries. The video workspace keeps its preview, transport, timeline, script and inspector. Preserve the video's aspect ratio with letterboxing and put controls on solid studio surfaces.
+The viewport-height shell has a left rail for Home, Video, Render and Settings. On narrow screens the rail sits above the top bar. The top bar shows the project and screen or video, the command palette trigger, the agent state, the budget and the primary navigation or focus action. An empty Home keeps **Copy prompt** in the empty state. The **Studio options** disclosure expands within the top bar and contains **Appearance** and **Shortcuts**. Closing the Shortcuts dialog, including with Escape, returns focus to **Shortcuts** inside the open disclosure. Dividers mark the shell boundaries. The video workspace keeps its preview, transport, timeline, script and inspector. Preserve the video's aspect ratio with letterboxing and put controls on solid studio surfaces.
 
 The connection pill shows **Connected**, **Reconnecting**, **Expired**, or **Disconnected** as text. The first connection is silent. Reconnecting and reconnection use the polite status region. Expiry, disconnect and command errors use the assertive alert region. Both regions are mounted before feedback arrives and announce changes without including the action labels.
 
@@ -130,6 +130,25 @@ Use this guide as the component reference. All components listed above are exper
 - **Timeline and comments:** read-only scene and audio tracks show narration clips, music beds and ducking, sound effects, waveforms and markers. Label tracks and expose clip names and frame ranges in text. Activating a scene seeks to its first frame. Follow the playhead without stealing focus. Let users enter the start and end frames of a comment from the inspector, and keep resolved comments and their resolution notes visible in history.
 - **Script review:** identify the scene under the playhead without moving focus while typing. A successful narration edit visibly marks its audio **Stale**. Use the script write command so the project's key order stays stable.
 - **Render queue:** distinguish queued, rendering, cancel requested, canceled, failed and complete. Show the project-relative output path and offer **Copy path** when available. Start renders only when the catalog exposes them to the studio. Keep an existing output intact until an applicable overwrite is confirmed.
+
+### Settings
+
+Settings groups read-only values into cards with a native **Settings scope**
+radio group. **This computer** shows Agent, Providers & keys, Shortcuts and
+Appearance. Agent shows recognized adapter and executable names, forwarded
+variable names and the MCP allowlist. It distinguishes missing and invalid
+settings. Providers show **Configured · Environment** or **Not configured**.
+Presence describes local configuration.
+
+**Project** shows Spending in USD, per-video Render defaults (size, frame rate
+and codec from `video.json`), and Theme (background, text and sound count from
+the theme files). Spending distinguishes an unset budget, a zero limit and an
+unavailable read. Render defaults show an empty state when there are no videos.
+Theme distinguishes missing from invalid files.
+
+Use **Loading settings…** during a scope read and **Settings unavailable.** with
+**Retry settings** on failure. Appearance offers Dark, Light and System through
+the shared Studio preference and applies the saved value immediately.
 
 ### Video pipeline status
 

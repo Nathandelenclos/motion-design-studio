@@ -1,3 +1,4 @@
+import { providerKeyEnvironment } from "../shared/index.js";
 import { z } from "zod";
 import { studioAgentReads } from "../mcp/project-scope.js";
 import { readTheme } from "../theme/index.js";
@@ -9,7 +10,7 @@ const agent = z.union([unavailable, z.strictObject({
   adapter: z.enum(["claude-code", "codex"]),
   executable: z.enum(["claude-agent-acp", "codex-acp"]),
   forwardedVariables: z.array(z.enum([
-    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY",
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", providerKeyEnvironment.openai, "CODEX_API_KEY",
   ])),
   mcpCommands: z.array(z.enum(studioAgentReads)),
 })]);
