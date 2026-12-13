@@ -74,7 +74,7 @@ const sound = z
   .strictObject({
     file: z
       .string()
-      .regex(/^library\/sfx\/(?:[\w][\w. -]*\/)*[\w][\w. -]*\.[a-z0-9]+$/i)
+      .regex(/^library\/sfx\/(?:[\w][\w. -]*\/)*[\w][\w. -]*\.(?:wav|mp3|ogg|m4a|aac|flac)$/i)
       .optional(),
     prompt: nonBlank.optional(),
   })

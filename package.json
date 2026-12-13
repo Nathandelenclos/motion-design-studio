@@ -48,6 +48,10 @@
   },
   "peerDependencies": {
     "react": "^19",
-    "remotion": "^4"
+    "remotion": ">=4.0.549 <5"
+  },
+  "peerDependenciesMeta": {
+    "react": { "optional": true },
+    "remotion": { "optional": true }
   }
 }

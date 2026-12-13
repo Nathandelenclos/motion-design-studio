@@ -94,13 +94,16 @@ describe("reading a theme", () => {
     ).toThrow("fonts.0.file");
   });
 
-  it("reports the name of an invalid sound entry", () => {
-    expect(() =>
-      readTheme(tokens(), {
-        sounds: { pop: { file: "https://example.com/pop.wav" } },
-      }),
-    ).toThrow("sounds.pop.file");
-  });
+  it.each(["https://example.com/pop.wav", "library/sfx/pop.json"])(
+    "reports the name of the invalid sound entry (%s)",
+    (file) => {
+      expect(() =>
+        readTheme(tokens(), {
+          sounds: { pop: { file } },
+        }),
+      ).toThrow("sounds.pop.file");
+    },
+  );
 });
 
 describe("resolving a theme sound", () => {
