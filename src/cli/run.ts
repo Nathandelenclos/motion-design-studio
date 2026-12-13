@@ -241,21 +241,34 @@ const handlers = {
   init: {
     invalidInputExitCode: 1,
     invalidArgumentsMessage: "Invalid init command arguments. See init --help.",
-    async run({ input, target, extra, values }: HandlerInput) {
+    async run({ input, target, extra, values, output }: HandlerInput) {
       if (extra.length > 0) {
         throw new CommandError(
           "invalid-input",
           "Provide exactly one project directory.",
         );
       }
+      const skillsWarning =
+        "Warning: Could not install the official Remotion skills. See the Remotion terms at https://www.remotion.dev/docs/terms-4-0";
+      let remotionSkillsUnavailable = true;
       try {
-        const { preservedMusicLibrary, preservedSkills = [], skippedClaudeSkills } =
-          await commands.init.run({
-            ...input,
-            force: values.force,
-            install: values.install,
-          });
+        const {
+          preservedMusicLibrary,
+          preservedSkills = [],
+          skippedClaudeSkills,
+          remotionSkillsUnavailable: skillsUnavailable = false,
+          dependencyInstallError,
+        } = await commands.init.run({
+          ...input,
+          force: values.force,
+          install: values.install,
+        });
+        remotionSkillsUnavailable = skillsUnavailable;
+        if (dependencyInstallError !== undefined) {
+          throw new Error(dependencyInstallError);
+        }
         const lines = [`Created project in ${JSON.stringify(target)}`];
+        if (remotionSkillsUnavailable) lines.push(skillsWarning);
         if (preservedMusicLibrary) lines.push(`Kept ${preservedMusicLibrary}.`);
         for (const path of preservedSkills) lines.push(`Kept ${path}.`);
         if (skippedClaudeSkills) {
@@ -265,6 +278,7 @@ const handlers = {
         }
         return lines.join("\n");
       } catch (error) {
+        if (remotionSkillsUnavailable) output.log(skillsWarning);
         if (error instanceof Error) {
           throw new CommandError("internal", error.message);
         }

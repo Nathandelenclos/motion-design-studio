@@ -114,6 +114,25 @@ export class NodeProjectDirectory implements ProjectDirectory {
         }
         await writeFile(join(staging, String(index)), content);
       }
+      const remotionSkills = await contents.loadRemotionSkills?.();
+      const stagedSkills: { path: string; source: string }[] = [];
+      for (const { name, files } of remotionSkills ?? []) {
+        for (const root of skillRoots) {
+          const path = posix.join(root, name);
+          if (skills.includes(name) || (await entry(join(directory, path)))) {
+            preservedSkills.push(path);
+            continue;
+          }
+          const source = join(staging, "skills", path);
+          for (const [relative, content] of files) {
+            const file = join(source, relative);
+            await mkdir(dirname(file), { recursive: true });
+            await writeFile(file, content);
+          }
+          stagedSkills.push({ path, source });
+        }
+      }
+
       for (const path of directories) {
         await mkdir(join(directory, path), { recursive: true });
       }
@@ -128,10 +147,16 @@ export class NodeProjectDirectory implements ProjectDirectory {
         if (replace) await rename(staged, destination);
         else await copyFile(staged, destination, constants.COPYFILE_EXCL);
       }
+      for (const { path, source } of stagedSkills) {
+        const destination = join(directory, path);
+        if (await entry(destination)) preservedSkills.push(path);
+        else await rename(source, destination);
+      }
       return {
         ...(keepLibrary ? { preservedMusicLibrary: library.path } : {}),
         ...(preservedSkills.length ? { preservedSkills } : {}),
         ...(skippedClaudeSkills ? { skippedClaudeSkills } : {}),
+        ...(contents.loadRemotionSkills && !remotionSkills ? { remotionSkillsUnavailable: true } : {}),
       };
     } finally {
       await rm(staging, { recursive: true, force: true });

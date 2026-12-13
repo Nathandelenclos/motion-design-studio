@@ -25,6 +25,7 @@ test("the smoke check renders using a tarball copy and lockfile-installed depend
     import locked from "locked-dependency";
     assert.equal(locked, "locked");
     if (process.argv[2] === "init") {
+      await assert.rejects(fetch("offline-init:"), /Network fetch is disabled/);
       assert.deepEqual(process.argv.slice(3), ["fixture", "--no-install"]);
       mkdirSync("fixture/videos/example/out", { recursive: true });
       writeFileSync("fixture/package.json", "{}");
