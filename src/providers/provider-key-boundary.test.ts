@@ -7,7 +7,7 @@ it("keeps credential revelation inside the provider transports", () => {
 	const source = resolve(import.meta.dirname, "..");
 	const allowed = new Set([
 		"providers/infrastructure/guarded-elevenlabs-transport.ts",
-		"providers/infrastructure/guarded-openai-realtime.ts",
+		"providers/infrastructure/openai-request.ts",
 	]);
 	const revealAccess: string[] = [];
 	for (const entry of readdirSync(source, {

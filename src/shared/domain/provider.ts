@@ -3,6 +3,7 @@ export const providerIds = [
 	"openai",
 	"anthropic",
 	"google",
+	"whisper-cpp",
 ] as const;
 export type ProviderId = (typeof providerIds)[number];
 

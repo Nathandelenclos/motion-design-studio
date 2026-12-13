@@ -1,5 +1,5 @@
 export { type Cost, cost } from "./domain/cost.js";
-export { wavDurationSeconds } from "./domain/wav-duration.js";
+export { readPcmWave, wavDurationSeconds } from "./domain/wav-duration.js";
 export {
 	type GenerationKey,
 	type ProviderId,

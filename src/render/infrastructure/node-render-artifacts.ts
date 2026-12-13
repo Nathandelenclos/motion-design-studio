@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
+import { alignmentReceiptPath } from "../../narration/index.js";
+import { readGenerationKey } from "../../shared/index.js";
 import { z } from "zod";
 import { musicFitFilePattern } from "../../music/index.js";
 import { videoFileSchema } from "../../project/index.js";
@@ -133,6 +135,9 @@ export class NodeRenderArtifacts implements RenderArtifacts {
         const content = await fileDigest(absolute, maxFingerprintBytes - bytes, true);
         bytes += content.bytes;
         hash.update(JSON.stringify([path, content.digest])).update("\n");
+        if (path.startsWith(`${video}/audio/`) && /^narration-[a-z0-9-]+\.wav$/.test(basename(path))) {
+          await add(alignmentReceiptPath(readGenerationKey(content.digest)));
+        }
       }
 
       for (const path of [

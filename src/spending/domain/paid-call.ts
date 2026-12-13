@@ -15,6 +15,7 @@ const ports = [
 ] as const;
 export const commands = [
 	"voice",
+	"voice-align",
 	"music-generate",
 	"sfx-generate",
 	"assistant",

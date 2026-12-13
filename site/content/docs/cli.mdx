@@ -122,6 +122,22 @@ Generate narration clips for a video
 motion-design-studio voice <video-slug> [--elevenlabs-voice <voice-id>] [--scene <scene-id>] [--estimate-only] [--max-cost <usd-micros>] [--json]
 ```
 
+## `voice-align`
+
+Align narration word timings
+
+```sh
+motion-design-studio voice-align <video-slug> [--scene <scene-id>] [--openai] [--estimate-only] [--max-cost <usd-micros>] [--json]
+```
+
+## `voice-align-install`
+
+Install Whisper and its model for offline narration alignment
+
+```sh
+motion-design-studio voice-align-install
+```
+
 ## `sfx`
 
 Place a local sound effect on the video timeline

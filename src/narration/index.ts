@@ -14,3 +14,8 @@ export { currentNarration, hasNarration, narrationFreshness, narrationTextChange
 export { voiceCommand } from "./interface/commands.js";
 export { type Caption, captionsForScene, estimateWordTimings, recordedWordTimings } from "./domain/caption.js";
 export type { WordTiming } from "./domain/word-timing.js";
+export { AlignNarrationUseCase } from "./application/use-cases/align-narration.js";
+export { voiceAlignCommand, voiceAlignInstallCommand } from "./interface/commands.js";
+export type { NarrationAudio } from "./application/ports/alignment-cache.js";
+export type { WordAligner } from "./application/ports/word-aligner.js";
+export { alignmentReceiptPath } from "./domain/alignment-receipt.js";

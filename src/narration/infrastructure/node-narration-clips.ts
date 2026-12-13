@@ -25,6 +25,11 @@ import type {
 } from "../application/ports/narration-clips.js";
 import { narrationKey } from "../application/ports/speech-synthesizer.js";
 import { wavDurationSeconds } from "../../shared/index.js";
+import { alignmentReceiptDirectory } from "../domain/alignment-receipt.js";
+import { alignWordTimings } from "../domain/align-word-timings.js";
+import type { AlignmentCache, AlignmentReceipt, NarrationAudio } from "../application/ports/alignment-cache.js";
+import { currentNarration } from "../domain/current-narration.js";
+import type { GenerationKey } from "../../shared/index.js";
 import { wordTimingsFitClip } from "../domain/word-timing.js";
 
 const maxAudioBytes = 64 * 1024 * 1024;
@@ -178,7 +183,18 @@ function readClip(
 	}
 }
 
-export class NodeNarrationClips implements NarrationClips {
+const alignmentSchema = z.strictObject({
+	digest: z.string().regex(/^[0-9a-f]{64}$/),
+	key: z.string().regex(/^[0-9a-f]{64}$/),
+	callId: z.uuid(),
+	words: timingsSchema,
+	usage: z.strictObject({
+		cost: z.int().nonnegative(),
+		units: z.strictObject({ seconds: z.number().nonnegative() }),
+	}).optional(),
+});
+
+export class NodeNarrationClips implements NarrationClips, AlignmentCache {
 	constructor(
 		private readonly project: string,
 		private readonly withProjectLock: <T>(operation: () => T) => Promise<T>,
@@ -221,7 +237,99 @@ export class NodeNarrationClips implements NarrationClips {
 					: null,
 			clip: readClip(scene, path, audio, record),
 			audio: audio?.bytes,
+			hasSynthesisReceipt: record !== undefined,
+			audioDigest: audio?.bytes ? readGenerationKey(audio.revision) : undefined,
 		};
+	}
+
+	#alignmentDirectory(create = false): string {
+		let path = realpathSync(this.project);
+		for (const part of alignmentReceiptDirectory.split("/")) {
+			path = join(path, part);
+			const entry = lstatSync(path, { throwIfNoEntry: false });
+			if (entry && !entry.isDirectory()) throw blocked();
+			if (create && !entry) mkdirSync(path);
+		}
+		return path;
+	}
+
+	readSource: AlignmentCache["readSource"] = (scene, narration) => {
+		const { clip, audio, audioDigest, hasSynthesisReceipt, path } = this.#snapshot(scene);
+		if (!audio || !audioDigest) return;
+		const current = currentNarration(clip, narration);
+		if (hasSynthesisReceipt && !current) return;
+		let durationSeconds: number;
+		try {
+			durationSeconds = current?.durationSeconds ?? wavDurationSeconds(audio);
+		} catch {
+			return;
+		}
+		return {
+			path, byteLength: audio.byteLength, durationSeconds, digest: audioDigest,
+			request: { narration }, wordTimings: current?.wordTimings ?? [],
+			timingWarning: current?.timingWarning,
+		};
+	};
+
+	readAudio: AlignmentCache["readAudio"] = (scene, digest) => {
+		const { audio, audioDigest } = this.#snapshot(scene);
+		return audioDigest === digest ? audio : undefined;
+	};
+
+	readPlayback(scene: NarrationScene, narration: string): NarrationAudio | undefined {
+		const source = this.readSource(scene, narration);
+		if (!source) return;
+		const { path, durationSeconds, request, timingWarning, wordTimings, digest } = source;
+		const receipt = wordTimings.length ? undefined : this.readAlignment(digest);
+		const aligned = receipt && alignWordTimings(narration, durationSeconds, receipt.words);
+		return {
+			path, durationSeconds, request,
+			wordTimings: aligned ?? wordTimings,
+			timingWarning: aligned ? undefined : receipt ? "unavailable" : timingWarning,
+			usedFallback: Boolean(receipt && !aligned),
+		};
+	}
+
+	readAlignment(digest: GenerationKey): AlignmentReceipt | undefined {
+		try {
+			const directory = this.#alignmentDirectory();
+			const file = readArtifact(join(directory, `${readGenerationKey(digest)}.json`), maxMetadataBytes);
+			if (!file?.bytes) return;
+			const { digest: recordedDigest, key, usage, ...receipt } = alignmentSchema.parse(JSON.parse(
+				new TextDecoder("utf-8", { fatal: true }).decode(file.bytes),
+			));
+			if (recordedDigest !== digest) return;
+			return {
+				...receipt,
+				key: readGenerationKey(key),
+				usage: usage && { cost: cost(usage.cost), units: readUsage(usage.units) },
+			};
+		} catch {
+			return undefined;
+		}
+	}
+
+	async publishAlignment(digest: GenerationKey, receipt: AlignmentReceipt) {
+		const serialized = JSON.stringify(alignmentSchema.parse({ digest, ...receipt }));
+		if (Buffer.byteLength(serialized) > maxMetadataBytes)
+			throw new NarrationError("check-failed", "The alignment receipt exceeds its size limit.");
+		await this.withProjectLock(() => {
+			const directory = this.#alignmentDirectory(true);
+			const path = join(directory, `${readGenerationKey(digest)}.json`);
+			const existing = this.readAlignment(digest);
+			if (existing?.usage || (existing && !receipt.usage)) return;
+			atomicallyReplace(path, serialized);
+		});
+	}
+
+	findAlignment(key: GenerationKey, callId: string): AlignmentReceipt | undefined {
+		const directory = this.#alignmentDirectory();
+		if (!lstatSync(directory, { throwIfNoEntry: false })) return;
+		for (const file of readdirSync(directory, { withFileTypes: true })) {
+			if (!file.isFile() || !/^[0-9a-f]{64}\.json$/.test(file.name)) continue;
+			const receipt = this.readAlignment(readGenerationKey(file.name.slice(0, -5)));
+			if (receipt?.key === key && receipt.callId === callId) return receipt;
+		}
 	}
 
 	publish: NarrationClips["publish"] = async (clip, audio, revision) => {
