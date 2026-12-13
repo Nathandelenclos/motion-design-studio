@@ -359,6 +359,110 @@ test("opens an inspector tab before focusing the shell action target", async ({ 
   }
 });
 
+test("keeps all 100 Home cards reachable at 320 CSS pixels", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  const title = "A".repeat(200);
+  const videos = Array.from({ length: 100 }, (_, index) => ({
+    id: index === 0 ? "example" : `video-${index}`, title: index === 0 ? title : `Video ${index}`,
+    format: { width: 1920, height: 1080 }, fps: 30, durationInFrames: 150, codec: "h264",
+  }));
+  await page.route("**/api/commands/studio-project", (route) =>
+    route.fulfill({ json: { name: "Studio fixture", videos, errors: [] } }));
+  await page.route("**/api/commands/studio-video-status", (route) =>
+    route.fulfill({ json: { ...route.request().postDataJSON(), script: "fresh", voice: "stale",
+      music: "fresh", review: "fresh", render: "missing", nextStep: "voice" } }));
+  const project = await fixture(page);
+  try {
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Open video Video 99", exact: true })).toBeVisible();
+    const last = page.getByRole("link", { name: "Open video Video 99", exact: true });
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    const open = page.getByRole("link", { name: `Open video ${title}`, exact: true });
+    await open.focus();
+    await expect(open).toBeFocused();
+    await open.press("Enter");
+    await expect(page).toHaveURL(/#video\/example$/);
+  } finally {
+    await project.close();
+  }
+});
+
+test("Home contains a card render failure and keeps the Studio navigation available", async ({ page }) => {
+  const status = Promise.withResolvers<void>();
+  await page.route("**/api/commands/studio-video-status", async (route) => {
+    await status.promise;
+    await route.fulfill({ json: { ...route.request().postDataJSON(), script: "fresh", voice: "fresh",
+      music: "fresh", review: "fresh", render: "missing", nextStep: "unknown-step" } });
+  });
+  const project = await fixture(page);
+  try {
+    status.resolve();
+    await expect(page.getByRole("alert").filter({ hasText: "Could not display Project Home." })).toBeVisible();
+    await page.getByRole("navigation", { name: "Studio" }).getByRole("link", { name: "Video" }).click();
+    await expect(page.getByRole("heading", { name: "Choose a video", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Open video Hello, motion" })).toBeVisible();
+  } finally {
+    status.resolve();
+    await project.close();
+  }
+});
+
+test("Home reads keep two slots and ignore superseded pipeline responses", async ({ page }) => {
+  const videos = ["example", "second", "third"].map((id) => ({
+    id, title: id, format: { width: 1920, height: 1080 }, fps: 30, durationInFrames: 150, codec: "h264",
+  }));
+  let name = "Initial project";
+  let active = 0;
+  let peak = 0;
+  let refreshed = 0;
+  const oldReads = Promise.withResolvers<void>();
+  const freshReads = Promise.withResolvers<void>();
+  await page.route("**/api/commands/studio-project", (route) =>
+    route.fulfill({ json: { name, videos, errors: [] } }));
+  await page.route("**/api/commands/studio-video-status", async (route) => {
+    const { videoSlug } = route.request().postDataJSON();
+    const refreshing = name === "Refreshed project";
+    active++;
+    peak = Math.max(peak, active);
+    if (refreshing) {
+      refreshed++;
+      await freshReads.promise;
+    } else if (videoSlug !== "example") await oldReads.promise;
+    active--;
+    await route.fulfill({ json: { videoSlug, script: refreshing ? "stale" : "fresh", voice: "fresh",
+      music: "fresh", review: "fresh", render: "missing", nextStep: "render" } });
+  });
+
+  const project = await fixture(page);
+  try {
+    const summary = page.getByRole("status", { name: "Pipeline status" });
+    await expect(summary).toHaveCount(1);
+    await expect(summary).toHaveText("Loading pipeline status…");
+    await expect(page.getByText("Script ready", { exact: true })).toHaveCount(1);
+    await expect.poll(() => active).toBe(2);
+
+    name = "Refreshed project";
+    await writeFile(project.scene, intro("Updated cut"));
+    await expect(page.getByRole("heading", { name })).toBeVisible();
+    await expect(page.getByText("Script ready", { exact: true })).toHaveCount(1);
+
+    oldReads.resolve();
+    await expect.poll(() => refreshed).toBe(2);
+    await expect(page.getByText("Script ready", { exact: true })).toHaveCount(1);
+    await expect(summary).toHaveText("Loading pipeline status…");
+    freshReads.resolve();
+    await expect(page.getByText("Script stale", { exact: true })).toHaveCount(3);
+    await expect(summary).toHaveText("Loaded status for 3 of 3 videos.");
+    expect(peak).toBe(2);
+  } finally {
+    oldReads.resolve();
+    freshReads.resolve();
+    await project.close();
+  }
+});
+
 for (const appearance of ["Dark", "Light"]) {
   test(`audits Studio and its preview in ${appearance} appearance`, async ({ page }) => {
     const project = await fixture(page);
@@ -373,6 +477,7 @@ for (const appearance of ["Dark", "Light"]) {
       await page.getByLabel("Appearance").selectOption({ label: appearance });
       await expect(page.locator("html")).toHaveAttribute("data-appearance", appearance.toLowerCase());
       await expect(page.getByText("videos/invalid/video.json")).toBeVisible();
+      await expect(page.getByText("Script ready", { exact: true })).toBeVisible();
       const home = await new AxeBuilder({ page }).withTags(wcag).analyze();
       expect(home.violations).toEqual([]);
 
@@ -513,6 +618,14 @@ for (const appearance of ["Dark", "Light"]) {
   });
 
   test(`audits the empty project in ${appearance} appearance`, async ({ page }) => {
+    await page.addInitScript((appearance) => {
+      Object.defineProperty(navigator, "clipboard", { value: {
+        writeText: async (prompt: string) => {
+          if (appearance === "Light") throw new Error("Clipboard unavailable");
+          sessionStorage.setItem("copied-prompt", prompt);
+        },
+      } });
+    }, appearance);
     const project = await fixture(page, true);
     try {
       await page.getByLabel("Appearance").selectOption({ label: appearance });
@@ -521,6 +634,14 @@ for (const appearance of ["Dark", "Light"]) {
       expect((await new AxeBuilder({ page }).withTags(wcag).analyze()).violations).toEqual([]);
       await expect(page.getByRole("main").getByRole("button", { name: "Copy prompt", exact: true })).toHaveClass(/\bprimary\b/);
       await expect(page.locator(".primary:visible")).toHaveCount(1);
+      const copy = page.getByRole("button", { name: "Copy prompt", exact: true });
+      await copy.focus();
+      await expect(copy).toBeFocused();
+      await copy.press("Enter");
+      await expect(page.getByText(appearance === "Dark" ? "Prompt copied." : "Could not copy the prompt.")).toBeVisible();
+      if (appearance === "Dark") {
+        expect(await page.evaluate(() => sessionStorage.getItem("copied-prompt"))).toContain("Create the first video");
+      }
       await page.getByRole("navigation", { name: "Studio" }).getByRole("link", { name: "Video" }).click();
       await expect(page.getByRole("heading", { name: "No videos yet" })).toBeVisible();
       await expect(page.getByRole("main").getByRole("button", { name: "Copy prompt", exact: true })).toBeVisible();

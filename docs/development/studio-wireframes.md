@@ -16,15 +16,20 @@ Use Geist for the Studio UI, with 20 px page titles, 16 px section headings, 14 
 +-----------------------------------------------------------------------+
 | Launch Film                                                           |
 |                                                                       |
+| Suggested next steps   [Ask agent about voice · Launch Teaser]        |
 | Videos                                                                |
-| Launch Teaser        16:9    30 fps    Script ready   [Open video]    |
-| Portrait Cut          9:16   30 fps    Needs script   [Open video]    |
+| [16:9 placeholder]    [9:16 placeholder]     New video                 |
+| Launch Teaser         Portrait Cut           [Copy prompt]            |
+| Script ready          Script ready                                    |
+| Voice stale           Voice ready                                     |
+| Render missing        Render ready                                    |
+| [Open video]          [Open video]                                    |
 +-----------------------------------------------------------------------+
 ```
 
-**Continue [video title]** resumes the last explicitly opened video in this session. **Choose a video** opens the list when there is no video to resume. Each secondary **Open video** link includes the title in its accessible name. An empty project offers **Copy prompt**.
+**Continue [video title]** resumes the last explicitly opened video in this session. **Choose a video** opens the list when there is no video to resume. Each secondary **Open video** link includes the title in its accessible name. An empty project offers **Copy prompt** as its only primary action and tells users where to paste it.
 
-Project Home cards (MDS-73) use the per-video `studio-video-status` response for labels such as **Script ready**, **Voice stale**, or **Not rendered**.
+Cards keep project order and show the full title, aspect ratio, dimensions, fps and duration. They wrap into one column at 320 CSS pixels. Pipeline chips and suggestions appear as reads complete. Suggestions link to the first three actionable videos in project order and use the reported next step. A failed status read offers **Retry** beside **Open video**. Invalid files appear in diagnostics. A failed project read keeps the project-level **Retry** action.
 
 ## Video workspace
 

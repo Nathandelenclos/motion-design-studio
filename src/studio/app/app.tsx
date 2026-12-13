@@ -3,7 +3,7 @@ import type { Appearance, ConnectionState, Project, StudioClient, Video } from "
 import { StudioErrorBoundary } from "./error-boundary.js";
 import { type InspectorHandle, VideoWorkspace } from "./preview/index.js";
 import type { ChangeDraft, ScriptDrafts } from "./script/index.js";
-import { ProjectHome } from "./project-home/index.js";
+import { ProjectHome, ProjectHomeScreen } from "./project-home/index.js";
 import {
   BudgetGauge,
   PrimaryAction,
@@ -272,7 +272,13 @@ export function Studio({ client }: { client: StudioClient }) {
         ) : project ? (
           screen === "Render" || screen === "Settings" ? (
             <ShellEmptyState screen={screen} />
-          ) : <ProjectHome project={project} chooser={screen === "Video"} />
+          ) : screen === "Video" ? (
+            <ProjectHome project={project} chooser />
+          ) : (
+            <StudioErrorBoundary fallback={<p role="alert">Could not display Project Home.</p>}>
+              <ProjectHomeScreen project={project} client={client} commentsRevision={commentsRevision} />
+            </StudioErrorBoundary>
+          )
         ) : (
           !failure && <p role="status">Loading project…</p>
         )}
