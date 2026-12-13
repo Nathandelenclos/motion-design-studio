@@ -16,6 +16,14 @@ describe("Studio project commands", () => {
     await mkdir(join(root, "videos", "good"), { recursive: true });
     await mkdir(join(root, "videos", "bad"));
     await mkdir(join(root, "theme"));
+    await mkdir(join(root, "library", "music"), { recursive: true });
+    await writeFile(join(root, "library", "music", "cue.wav"), "");
+    await writeFile(
+      join(root, "library", "music", "library.json"),
+      JSON.stringify({
+        tracks: { cue: { file: "library/music/cue.wav", source: "Fixture", license: "CC0" } },
+      }),
+    );
     await writeFile(join(root, "motion.json"), JSON.stringify({ name: "Kitchen demo" }));
     await writeFile(join(root, "theme", "tokens.json"), JSON.stringify({}));
     await writeFile(join(root, "theme", "sounds.json"), JSON.stringify({ sounds: {} }));
@@ -27,6 +35,7 @@ describe("Studio project commands", () => {
         fps: 30,
         format: { width: 1920, height: 1080 },
         render: { codec: "h264" },
+        musicBeds: [{ trackId: "cue", startSeconds: 1, endSeconds: 4 }],
       }),
     );
     const scene = {
@@ -57,6 +66,9 @@ describe("Studio project commands", () => {
     expect(preview.scenes).toEqual([
       { id: "opening", from: 0, duration: 31 },
       { id: "ending", from: 31, duration: 30 },
+    ]);
+    expect(preview.audio).toEqual([
+      { track: "music", label: "cue.wav", path: "library/music/cue.wav", from: 30, duration: 31, ducking: [] },
     ]);
     await expect(commands["studio-preview"].run({ video: "bad" })).rejects.toMatchObject({
       code: "not-found",

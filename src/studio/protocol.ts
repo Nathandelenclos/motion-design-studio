@@ -1,6 +1,12 @@
 import { z } from "zod";
+import { musicFilePath } from "../music/index.js";
 
 const frame = z.int().nonnegative();
+export const waveformBins = 512;
+const audioPath = z.union([
+  musicFilePath,
+  z.string().regex(/^videos\/[a-z0-9-]+\/audio\/narration-[a-z0-9-]+\.wav$/),
+]);
 export const playbackRate = z.union([z.literal(-2), z.literal(-1), z.literal(1), z.literal(2)]);
 export const studioMessage = z.discriminatedUnion("type", [
   z.strictObject({
@@ -10,6 +16,7 @@ export const studioMessage = z.discriminatedUnion("type", [
     fps: z.int().positive(),
     durationInFrames: z.int().positive(),
     scenes: z.array(z.strictObject({ id: z.string(), from: frame, duration: frame })),
+    audio: z.array(z.strictObject({ path: audioPath, duration: z.int().positive() })),
     tokens: z.unknown(),
     sounds: z.unknown(),
     frame,
@@ -22,10 +29,15 @@ export const studioMessage = z.discriminatedUnion("type", [
 
 export const previewMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("ready") }),
-  z.strictObject({ type: z.literal("loaded") }),
+  z.strictObject({ type: z.literal("loaded"), musicDucking: z.number().min(0).max(1) }),
   z.strictObject({ type: z.literal("frame"), frame }),
   z.strictObject({ type: z.literal("playing"), playing: z.boolean() }),
   z.strictObject({ type: z.literal("error") }),
+  z.strictObject({
+    type: z.literal("waveform"),
+    clip: frame,
+    peaks: z.array(z.number().min(0).max(1)).min(1).max(waveformBins).nullable(),
+  }),
 ]);
 
 export type StudioMessage = z.infer<typeof studioMessage>;

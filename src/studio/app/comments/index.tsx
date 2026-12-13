@@ -47,7 +47,7 @@ export function CommentHistory({
   );
 }
 
-function useCommentHistory(
+export function useCommentHistory(
   client: StudioClient,
   videoSlug: string,
   revision: number,
@@ -132,7 +132,7 @@ function useCommentSave(
 export function CommentsPanel({
   client,
   videoSlug,
-  revision,
+  history,
   frame,
   duration,
   seek,
@@ -140,7 +140,7 @@ export function CommentsPanel({
 }: {
   client: StudioClient;
   videoSlug: string;
-  revision: number;
+  history: ReturnType<typeof useCommentHistory>;
   frame: number;
   duration: number;
   seek(frame: number): void;
@@ -150,7 +150,7 @@ export function CommentsPanel({
     snapshot,
     error: loadError,
     refresh,
-  } = useCommentHistory(client, videoSlug, revision);
+  } = history;
   const [fieldError, setFieldError] = useState<"text" | "range">();
   const [pin, setPin] = useState<number>();
   const dialog = useRef<HTMLDialogElement>(null);

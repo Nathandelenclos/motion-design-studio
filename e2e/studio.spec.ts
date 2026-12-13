@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,9 @@ import AxeBuilder from "@axe-core/playwright";
 import { chromium, expect, type Page, test } from "@playwright/test";
 import { ensureBrowser, renderFrames, selectComposition } from "@remotion/renderer";
 import { composeVideoRenderer, prepareVideoCompositions } from "../src/catalog/compose.js";
+import { narrationKey, type NarrationRequest } from "../src/narration/index.js";
+import { NodeNarrationClips } from "../src/narration/infrastructure/node-narration-clips.js";
+import { cost } from "../src/shared/index.js";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 const cli = fileURLToPath(new URL("../dist/main.mjs", import.meta.url));
@@ -25,7 +28,7 @@ export default function Scene() {
 }
 `;
 
-async function fixture(page: Page, empty = false) {
+async function fixture(page: Page, empty = false, prepare?: (project: string) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), "mds-e2e-"));
   const project = join(root, "studio-fixture");
   let session: Session | undefined;
@@ -45,6 +48,7 @@ async function fixture(page: Page, empty = false) {
       await mkdir(join(project, "videos", "invalid"));
       await writeFile(join(project, "videos", "invalid", "video.json"), "{");
     }
+    await prepare?.(project);
     const { startStudio } = await import(server.href);
     session = await startStudio(project, join(root, "config")) as Session;
     await page.goto(pathToFileURL(session.startFile).href, { waitUntil: "commit" });
@@ -55,6 +59,119 @@ async function fixture(page: Page, empty = false) {
     throw error;
   }
 }
+
+async function addTimelineNarration(root: string) {
+  const scriptPath = join(root, "videos/example/script.json");
+  const script = JSON.parse(await readFile(scriptPath, "utf8"));
+  script.scenes[0].narration = "Opening";
+  await writeFile(scriptPath, JSON.stringify(script));
+
+  const request: NarrationRequest = {
+    narration: "Opening",
+    model: "fixture",
+    voiceId: "fixture",
+    language: "en",
+    settings: {},
+    format: "wav",
+    take: 1,
+  };
+  const provider = { provider: "openai", requestVersion: "fixture" } as const;
+  const audio = await readFile(join(root, "library/music/studio-loop.wav"));
+  const clips = new NodeNarrationClips(root, async (operation) => operation());
+  await clips.publish({
+    ...provider,
+    scene: { videoSlug: "example", sceneId: "intro" },
+    request,
+    generationKey: narrationKey(provider, request),
+    callId: randomUUID(),
+    usage: { cost: cost(0), units: { seconds: 3 } },
+    wordTimings: [{ word: "Opening", startSeconds: 0, endSeconds: 1 }],
+  }, audio, null);
+}
+
+test("shows timeline frame ranges with names in text and accessible controls", async ({ page }) => {
+  const project = await fixture(page, false, addTimelineNarration);
+  try {
+    await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    const timeline = page.getByRole("region", { name: "Timeline", exact: true });
+    const scene = timeline.getByRole("button", { name: "intro Frames 0–89" });
+    await expect(scene.getByText("Frames 0–89", { exact: true })).toBeVisible();
+    const voice = timeline.getByRole("figure", { name: "intro, Frames 0–89" });
+    await expect(voice.getByText("Frames 0–89", { exact: true })).toBeVisible();
+    const bed = timeline.getByRole("figure", { name: "studio-loop.wav, Frames 90–149" });
+    await expect(bed.getByText("Frames 90–149", { exact: true })).toBeVisible();
+    await expect(voice.getByRole("img", { name: "Waveform for intro" })).toBeVisible();
+    expect((await new AxeBuilder({ page }).withTags(wcag).include(".timeline").analyze()).violations).toEqual([]);
+  } finally {
+    await project.close();
+  }
+});
+
+test("shows ducked intervals on both overlapping music beds", async ({ page }) => {
+  const project = await fixture(page, false, async (root) => {
+    await addTimelineNarration(root);
+    const videoPath = join(root, "videos/example/video.json");
+    const video = JSON.parse(await readFile(videoPath, "utf8"));
+    video.musicBeds[1].startSeconds = 2;
+    await writeFile(videoPath, JSON.stringify(video));
+  });
+  try {
+    await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    const timeline = page.getByRole("region", { name: "Timeline", exact: true });
+    const music = timeline.getByRole("img", { name: "Waveform for studio-loop.wav" });
+    await expect(music).toHaveCount(2);
+    const [upper, lower] = await music.evaluateAll((plots) =>
+      plots.map((plot) => plot.getBoundingClientRect().top),
+    );
+    expect(lower).toBeGreaterThan(upper);
+    await expect(timeline.getByRole("img", { name: "Ducked from frame 0 to 89" })).toBeVisible();
+    await expect(timeline.getByRole("img", { name: "Ducked from frame 60 to 89" })).toBeVisible();
+    await expect(timeline.getByText("Music ducked under narration")).toBeVisible();
+  } finally {
+    await project.close();
+  }
+});
+
+test("keeps the playhead following after a scene click during playback", async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 900 });
+  const project = await fixture(page, false, async (root) => {
+    const scriptPath = join(root, "videos/example/script.json");
+    const script = JSON.parse(await readFile(scriptPath, "utf8"));
+    script.scenes[1].targetDurationSeconds = 30;
+    await writeFile(scriptPath, JSON.stringify(script));
+  });
+  try {
+    await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    const timeline = page.getByRole("region", { name: "Timeline", exact: true });
+    const frame = page.getByRole("textbox", { name: "Frame", exact: true });
+    const product = timeline.getByRole("button", { name: "product-shot Frames 90–989" });
+    await expect(product).toBeEnabled();
+    await product.press("Enter");
+    await expect(frame).toHaveValue("90");
+    await expect(product).toHaveAttribute("aria-current", "true");
+    const scroll = timeline.locator(".timeline-scroll");
+    await frame.fill("800");
+    await frame.press("Enter");
+    await expect.poll(() => scroll.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
+    const follow = timeline.getByRole("checkbox", { name: "Follow playhead" });
+    await follow.uncheck();
+    const previousOffset = await scroll.evaluate((node) => node.scrollLeft);
+    await frame.fill("0");
+    await frame.press("Enter");
+    expect(await scroll.evaluate((node) => node.scrollLeft)).toBe(previousOffset);
+    await follow.check();
+    await expect.poll(() => scroll.evaluate((node) => node.scrollLeft)).toBe(0);
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await product.click({ position: { x: 8, y: 8 } });
+    await expect(product).toBeFocused();
+    await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeEnabled();
+    await expect.poll(async () => Number(await frame.inputValue())).toBeGreaterThan(90);
+    await expect.poll(() => scroll.evaluate((node) => node.scrollLeft)).toBeGreaterThan(10);
+    await expect(follow).toBeChecked();
+  } finally {
+    await project.close();
+  }
+});
 
 const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
@@ -98,6 +215,7 @@ for (const appearance of ["Dark", "Light"]) {
         if (new URL(request.url()).pathname === "/api/commands/studio-preview") reloads.push(request.url());
       });
       const comments = page.getByRole("region", { name: "Comments" });
+      const timeline = page.getByRole("region", { name: "Timeline", exact: true });
       await expect(comments.getByText("No comments yet")).toBeVisible();
       const add = comments.getByRole("button", { name: "Add comment" });
       const frame = page.getByRole("textbox", { name: "Frame", exact: true });
@@ -114,6 +232,7 @@ for (const appearance of ["Dark", "Light"]) {
       await comments.getByRole("spinbutton", { name: "End frame" }).fill("8");
       await save.press("Enter");
       await expect(comments.getByText("Keep the title visible")).toBeVisible();
+      await expect(timeline.getByRole("button", { name: "1 comment at frame 3 (1 open, 0 resolved)", exact: true })).toBeVisible();
 
       await add.press("Enter");
       await comment.fill("Review the ending");
@@ -151,6 +270,10 @@ for (const appearance of ["Dark", "Light"]) {
       await frame.fill("0");
       await frame.press("Enter");
       await pinnedRange.press("Enter");
+      await expect(frame).toHaveValue("3");
+      await frame.fill("0");
+      await frame.press("Enter");
+      await timeline.getByRole("button", { name: "2 comments at frame 3 (1 open, 1 resolved)", exact: true }).press("Enter");
       await expect(frame).toHaveValue("3");
       expect((await new AxeBuilder({ page }).withTags(wcag).exclude('iframe[title="Video preview"]').analyze()).violations).toEqual([]);
       expect(reloads).toEqual([]);

@@ -13,8 +13,9 @@ import {
   type StudioMessage,
 } from "../../protocol.js";
 import type { Preview, Project, StudioClient, Video } from "../client.js";
-import { CommentsPanel } from "../comments/index.js";
+import { CommentsPanel, useCommentHistory } from "../comments/index.js";
 import { VideoErrors } from "../project-home/index.js";
+import { Timeline } from "../timeline/index.js";
 import { clampFrame, frameAtTime, shortcutAction } from "./transport.js";
 
 function SeekField({
@@ -78,7 +79,10 @@ type Playback = {
   ready: boolean;
   playing: boolean;
   failed: boolean;
+  musicDucking?: number;
 };
+
+const noWaveforms = {};
 
 function PreviewArea({
   video,
@@ -99,10 +103,15 @@ function PreviewArea({
   const [retry, setRetry] = useState(0);
   const [frame, setFrame] = useState(0);
   const [playback, setPlayback] = useState<Playback>();
+  const [waveforms, setWaveforms] = useState<{
+    generation: number;
+    peaks: Partial<Record<number, readonly number[] | null>>;
+  }>();
   const currentFrame = useRef(0);
   const iframe = useRef<HTMLIFrameElement>(null);
   const generation = useRef(0);
   const videoId = video.id;
+  const history = useCommentHistory(client, videoId, revision + commentsRevision);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: File revisions and Retry reload the preview.
   useEffect(() => {
@@ -152,6 +161,7 @@ function PreviewArea({
             fps: data.video.fps,
             durationInFrames: duration,
             scenes: data.scenes,
+            audio: data.audio.map(({ path, duration }) => ({ path, duration })),
             tokens: data.tokens,
             sounds: data.sounds,
             frame: start,
@@ -166,6 +176,7 @@ function PreviewArea({
             ready: true,
             playing: false,
             failed: false,
+            musicDucking: message.musicDucking,
           });
           break;
         case "frame": {
@@ -178,6 +189,16 @@ function PreviewArea({
           setPlayback((state) =>
             state?.generation === generation ? { ...state, playing: message.playing } : state,
           );
+          break;
+        case "waveform":
+          if (message.clip >= data.audio.length) break;
+          setWaveforms((previous) => ({
+            generation,
+            peaks: {
+              ...(previous?.generation === generation ? previous.peaks : noWaveforms),
+              [message.clip]: message.peaks,
+            },
+          }));
           break;
         case "error":
           clearTimeout(timeout);
@@ -343,6 +364,27 @@ function PreviewArea({
                 : "Loading preview…"}
         </p>
       </section>
+      {loaded ? (
+        <Timeline
+          preview={loaded.data}
+          frame={frame}
+          ready={ready}
+          playing={playing}
+          seek={seek}
+          comments={history.snapshot?.comments}
+          commentsError={history.error}
+          status={failed ? "Timeline data may be out of date." : loading ? "Updating timeline…" : undefined}
+          waveforms={waveforms && waveforms.generation === loaded.generation ? waveforms.peaks : noWaveforms}
+          musicDucking={status?.musicDucking ?? 0}
+        />
+      ) : (
+        <section className="timeline" aria-labelledby="timeline-title">
+          <h3 id="timeline-title">Timeline</h3>
+          <p className="muted" role="status">
+            {failed ? "Timeline unavailable. Retry the preview." : "Loading timeline…"}
+          </p>
+        </section>
+      )}
     </section>
   );
   return (
@@ -363,7 +405,7 @@ function PreviewArea({
         <CommentsPanel
           client={client}
           videoSlug={video.id}
-          revision={revision + commentsRevision}
+          history={history}
           frame={frame}
           duration={duration}
           seek={seek}

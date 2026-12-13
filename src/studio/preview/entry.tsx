@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import { createRoot } from "react-dom/client";
-import { Sequence } from "remotion";
+import { Sequence, staticFile } from "remotion";
 import type * as Runtime from "../../runtime/index.js";
 import type { BakedPhysicsAsset } from "../../staging/index.js";
 import {
@@ -19,6 +19,7 @@ import {
   receiveMessage,
   studioMessage,
 } from "../protocol.js";
+import { readWaveforms } from "./waveform.js";
 
 type ThemeRuntime = Pick<typeof Runtime, "readTheme" | "ThemeProvider">;
 type ScenesContext = {
@@ -107,6 +108,12 @@ function PreviewPlayer({
     reply({ type: "ready" });
   }, [reply]);
   useEffect(() => {
+    if (!video) return;
+    const controller = new AbortController();
+    void readWaveforms(video, staticFile, reply, controller.signal);
+    return () => controller.abort();
+  }, [video, reply]);
+  useEffect(() => {
     if (pendingRate.current !== rate) return;
     pendingRate.current = undefined;
     player.current?.play();
@@ -125,7 +132,7 @@ function PreviewPlayer({
     current.addEventListener("pause", pause);
     current.addEventListener("ended", pause);
     current.addEventListener("error", error);
-    reply({ type: "loaded" });
+    reply({ type: "loaded", musicDucking: video.theme.musicDucking });
     return () => {
       current.removeEventListener("frameupdate", frame);
       current.removeEventListener("play", play);
