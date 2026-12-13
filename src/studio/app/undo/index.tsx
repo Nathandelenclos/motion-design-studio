@@ -7,15 +7,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { StudioApprovalRequired, type StudioClient } from "../client.js";
+import type { StudioClient } from "../client.js";
+import { useUndoRequest } from "./use-undo-request.js";
 
 const Undo = createContext<{
   request(): void;
   paletteButton: ReactNode;
   feedback: ReactNode;
 } | null>(null);
-type UndoEdit = { id: number; path: string };
-type UndoChallenge = { edit: UndoEdit; approval: StudioApprovalRequired };
 
 export function UndoButton() {
   const undo = useContext(Undo);
@@ -45,72 +44,17 @@ export function StudioUndoControls({
   onRestored(path: string): void;
   children: ReactNode;
 }) {
-  const palette = useRef<HTMLDialogElement>(null);
-  const paletteTrigger = useRef<HTMLButtonElement>(null);
-  const paletteOpener = useRef<HTMLElement | null>(null);
+  const palette = useCommandPalette();
+  const { close, open } = palette;
   const approvalDialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
-  const search = useRef<HTMLInputElement>(null);
-  const running = useRef(false);
-  const [query, setQuery] = useState("");
-  const [message, setMessage] = useState("");
-  const [failure, setFailure] = useState<{
-    message: string;
-    edit?: UndoEdit;
-  }>();
-  const [challenge, setChallenge] = useState<UndoChallenge>();
+  const { state, submit, dismiss } = useUndoRequest(client, onRestored);
+  const challenge = state.kind === "confirm" ? state.challenge : undefined;
 
-  const requestUndo = useCallback(
-    async (confirmed?: UndoChallenge) => {
-      if (running.current || approvalDialog.current?.open) return;
-      running.current = true;
-      palette.current?.close();
-      setMessage("Checking the last Studio edit…");
-      setFailure(undefined);
-      let edit = confirmed?.edit;
-      try {
-        edit ??= (await client.command("studio-undo-state", {})) ?? undefined;
-        if (!edit) {
-          setMessage("No Studio edit to undo.");
-          return;
-        }
-        const { path } = await client.command(
-          "studio-undo",
-          { id: edit.id },
-          undefined,
-          confirmed?.approval.approval,
-        );
-        setMessage(`Undid the last edit to ${path}.`);
-        onRestored(path);
-      } catch (error) {
-        setMessage("");
-        if (error instanceof StudioApprovalRequired && edit) {
-          setChallenge({ edit, approval: error });
-        } else {
-          setFailure({
-            message:
-              error instanceof Error
-                ? error.message
-                : "Could not undo the Studio edit.",
-            edit,
-          });
-        }
-      } finally {
-        running.current = false;
-      }
-    },
-    [client, onRestored],
-  );
-
-  const openPalette = useCallback(() => {
-    paletteOpener.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    setQuery("");
-    palette.current?.showModal();
-    search.current?.focus();
-  }, []);
+  const requestUndo = useCallback(() => {
+    close();
+    void submit();
+  }, [close, submit]);
 
   useEffect(() => {
     if (challenge && approvalDialog.current && !approvalDialog.current.open) {
@@ -134,7 +78,7 @@ export function StudioUndoControls({
       const key = event.key.toLowerCase();
       if (key === "k") {
         event.preventDefault();
-        openPalette();
+        open();
       } else if (
         key === "z" &&
         !(
@@ -149,24 +93,25 @@ export function StudioUndoControls({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openPalette, requestUndo]);
+  }, [open, requestUndo]);
 
-  const matches = "undo last edit".includes(query.trim().toLowerCase());
+  const matches = "undo last edit".includes(palette.query.trim().toLowerCase());
   const paletteButton = (
     <button
       type="button"
-      ref={paletteTrigger}
+      ref={palette.trigger}
       aria-keyshortcuts="Control+K Meta+K"
-      onClick={openPalette}
+      onClick={palette.open}
     >
       Command palette
     </button>
   );
+  const failure = state.kind === "failure" ? state : undefined;
   const affected = failure?.edit;
   const feedback = (
     <>
       <div role="status" className="studio-undo-feedback">
-        {message}
+        {state.kind === "status" ? state.message : ""}
       </div>
       {failure && (
         <div className="studio-undo-feedback">
@@ -191,27 +136,24 @@ export function StudioUndoControls({
     >
       {children}
       <dialog
-        ref={palette}
+        ref={palette.dialog}
         aria-labelledby="command-palette-title"
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
-            palette.current?.close();
+            palette.close();
           }
         }}
-        onClose={() => {
-          const opener = paletteOpener.current;
-          (opener?.isConnected ? opener : paletteTrigger.current)?.focus();
-        }}
+        onClose={palette.restoreFocus}
       >
         <h2 id="command-palette-title">Command palette</h2>
         <label htmlFor="command-search">Search commands</label>
         <input
           id="command-search"
-          ref={search}
+          ref={palette.search}
           type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          value={palette.query}
+          onChange={(event) => palette.setQuery(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && matches) void requestUndo();
           }}
@@ -232,15 +174,14 @@ export function StudioUndoControls({
             <button
               type="button"
               onClick={() => {
-                setQuery("");
-                search.current?.focus();
+                palette.clear();
               }}
             >
               Clear search
             </button>
           </>
         )}
-        <button type="button" onClick={() => palette.current?.close()}>
+        <button type="button" onClick={palette.close}>
           Close
         </button>
       </dialog>
@@ -248,7 +189,7 @@ export function StudioUndoControls({
         ref={approvalDialog}
         aria-labelledby="undo-title"
         aria-describedby="undo-effect"
-        onClose={() => setChallenge(undefined)}
+        onClose={dismiss}
       >
         <h2 id="undo-title">Undo last edit</h2>
         <p id="undo-effect">{challenge?.approval.message}</p>
@@ -263,7 +204,7 @@ export function StudioUndoControls({
           type="button"
           onClick={() => {
             approvalDialog.current?.close();
-            if (challenge) void requestUndo(challenge);
+            if (challenge) void submit(challenge);
           }}
         >
           Confirm undo
@@ -271,4 +212,39 @@ export function StudioUndoControls({
       </dialog>
     </Undo.Provider>
   );
+}
+
+function useCommandPalette() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const [query, setQuery] = useState("");
+  const close = useCallback(() => dialog.current?.close(), []);
+  const clear = useCallback(() => {
+    setQuery("");
+    search.current?.focus();
+  }, []);
+  const open = useCallback(() => {
+    opener.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    dialog.current?.showModal();
+    clear();
+  }, [clear]);
+  function restoreFocus() {
+    (opener.current?.isConnected ? opener.current : trigger.current)?.focus();
+  }
+  return {
+    dialog,
+    trigger,
+    search,
+    query,
+    setQuery,
+    close,
+    clear,
+    open,
+    restoreFocus,
+  };
 }

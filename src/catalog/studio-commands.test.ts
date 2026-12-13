@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -116,7 +116,7 @@ describe("Studio project commands", () => {
     await expect(commands["script-write"].run(input)).rejects.toMatchObject({
       code: "conflict",
     });
-    const edit = await commands["studio-undo-state"].run();
+    const edit = await commands["studio-undo-state"].run({});
     expect(edit).toMatchObject({ path: "videos/good/script.json" });
     const undo = { id: edit?.id };
     await expect(commands["studio-undo"].run(undo)).rejects.toMatchObject({
@@ -143,13 +143,13 @@ describe("Studio project commands", () => {
     });
     const confirm = async () => true;
     const undo = async () => commands["studio-undo"].run(
-      { id: (await commands["studio-undo-state"].run())?.id }, { confirm },
+      { id: (await commands["studio-undo-state"].run({}))?.id }, { confirm },
     );
     await undo();
     expect(await readFile(path, "utf8")).toBe(before);
     await undo();
     await expect(readFile(path, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(commands["studio-undo-state"].run()).resolves.toBeNull();
+    await expect(commands["studio-undo-state"].run({})).resolves.toBeNull();
   });
 
   it("keeps an external comment edit made after undo confirmation was requested", async () => {
@@ -161,7 +161,7 @@ describe("Studio project commands", () => {
     await writeFile(join(folder, "video.json"), "{}");
     const { commands } = composeStudio(root, root, vi.fn());
     await commands["comments-add"].run({ videoSlug: "good", startFrame: 0, endFrame: 0, text: "Check title" });
-    const undo = await commands["studio-undo-state"].run();
+    const undo = await commands["studio-undo-state"].run({});
     await expect(commands["studio-undo"].run({ id: undo?.id }, {
       confirm: async () => {
         await writeFile(path, "External revision");
@@ -169,6 +169,56 @@ describe("Studio project commands", () => {
       },
     })).rejects.toMatchObject({ code: "conflict" });
     expect(await readFile(path, "utf8")).toBe("External revision");
+  });
+
+  it.each(["project", "video"])("refuses undo after the %s directory is replaced", async (directory) => {
+    const root = await mkdtemp(join(tmpdir(), "mds-undo-identity-"));
+    temporary.push(root);
+    const project = join(root, "project");
+    const video = join(project, "videos", "good");
+    const path = join(video, "comments.json");
+    await mkdir(video, { recursive: true });
+    await writeFile(join(video, "video.json"), "{}");
+    const { commands } = composeStudio(project, root, vi.fn());
+    await commands["comments-add"].run({ videoSlug: "good", startFrame: 0, endFrame: 0, text: "Check title" });
+    const saved = await readFile(path, "utf8");
+    const edit = await commands["studio-undo-state"].run({});
+    const undo = { id: edit?.id };
+    const moved = directory === "project" ? project : video;
+    await expect(commands["studio-undo"].run(undo, {
+      confirm: async () => {
+        await rename(moved, join(root, "original"));
+        await mkdir(video, { recursive: true });
+        await writeFile(join(video, "video.json"), "{}");
+        await writeFile(path, saved);
+        return true;
+      },
+    })).rejects.toMatchObject({ code: "conflict" });
+    expect(await readFile(path, "utf8")).toBe(saved);
+    await expect(commands["studio-undo"].prepare(undo)).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("prepares undo without writing or consuming the edit and declares both results", async () => {
+    const root = await mkdtemp(join(tmpdir(), "mds-undo-prepare-"));
+    temporary.push(root);
+    const folder = join(root, "videos", "good");
+    const path = join(folder, "comments.json");
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "video.json"), "{}");
+    const { commands } = composeStudio(root, root, vi.fn());
+    const saved = await commands["comments-add"].run({ videoSlug: "good", startFrame: 0, endFrame: 0, text: "Check title" });
+    const contents = await readFile(path, "utf8");
+    const edit = await commands["studio-undo-state"].run({});
+    const undo = { id: edit?.id };
+    expect(commands["studio-undo"]).toHaveProperty("prepare");
+    expect(commands["studio-undo"]).toHaveProperty("outputSchema");
+    expect(commands["studio-undo-state"]).toHaveProperty("outputSchema");
+    await expect(commands["studio-undo"].prepare(undo)).resolves.toEqual({
+      path: saved.path, currentRevision: saved.revision,
+    });
+    expect(await readFile(path, "utf8")).toBe(contents);
+    await expect(commands["studio-undo-state"].run({})).resolves.toEqual(edit);
+    await expect(commands["studio-undo"].run(undo, { confirm: async () => true })).resolves.toEqual({ path: saved.path });
   });
 
   it("defaults to Dark and persists appearance across launches without writing project files", async () => {

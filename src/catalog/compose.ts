@@ -67,7 +67,7 @@ import { WriteProjectDocumentUseCase } from "./application/use-cases/write-proje
 import { NodeDocumentWriter } from "./infrastructure/node-document-writer.js";
 import { createReadDispatcher } from "./read-dispatcher.js";
 
-import { CommandError } from "./command.js";
+import { CommandError, studioCommand } from "./command.js";
 
 export function composeSpending(
   project: string,
@@ -269,21 +269,30 @@ export function composeStudio(
     videoSlugSchema,
   );
   const undoInput = z.strictObject({ id: z.int().positive() });
+  const undoOutput = z.strictObject({ path: z.string() });
+  function undoId(input: unknown) {
+    const parsed = undoInput.safeParse(input);
+    if (!parsed.success) throw new CommandError("invalid-input", "Invalid Studio edit.");
+    return parsed.data.id;
+  }
   const commands = {
-    "studio-undo-state": {
-      description: "Read the last Studio edit available to undo",
-      effects: ["read"] as const,
-      inputSchema: z.strictObject({}),
-      run: () => undo.latest(),
-    },
+    "studio-undo-state": studioCommand(
+      "Read the last Studio edit available to undo",
+      ["read"],
+      z.strictObject({}),
+      undoOutput.extend(undoInput.shape).nullable(),
+      () => undo.latest(),
+    ),
     "studio-undo": {
       description: "Undo the last Studio edit",
       effects: ["write-project-files"] as const,
       inputSchema: undoInput,
-      run(input: unknown, approval?: StudioApproval) {
-        const parsed = undoInput.safeParse(input);
-        if (!parsed.success) throw new CommandError("invalid-input", "Invalid Studio edit.");
-        return undo.undo(parsed.data.id, approval?.confirm);
+      outputSchema: undoOutput,
+      prepare(input: unknown) {
+        return undo.prepare(undoId(input));
+      },
+      async run(input: unknown, approval?: StudioApproval) {
+        return undoOutput.parse(await undo.undo(undoId(input), approval?.confirm));
       },
     },
     "studio-script": studioScriptCommand(

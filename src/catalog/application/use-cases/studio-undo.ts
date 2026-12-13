@@ -37,25 +37,27 @@ export class StudioUndo {
     return edit ? { id: edit.id, path: edit.path } : null;
   }
 
+  prepare(id: number) {
+    return this.writeDocument.prepareRestore(this.target(id));
+  }
+
   undo(
     id: number,
     confirm: (message: string) => Promise<boolean> = async () => false,
   ) {
     return this.serialize(async () => {
-      const edit = this.edits.at(-1);
-      if (!edit || edit.id !== id) {
-        throw new CommandError(
-          "conflict",
-          "The last Studio edit changed. Open Undo again.",
-        );
-      }
-      const { path, previous, revision: expectedRevision } = edit;
-      const result = await this.writeDocument.restore(
-        { projectRoot: this.projectRoot, path, expectedRevision, confirm },
-        previous,
-      );
+      const { previous, ...target } = this.target(id);
+      const result = await this.writeDocument.restore({ ...target, confirm }, previous);
       this.edits.pop();
       return result;
     });
+  }
+
+  private target(id: number) {
+    const edit = this.edits.at(-1);
+    if (!edit || edit.id !== id) {
+      throw new CommandError("conflict", "The last Studio edit changed. Open Undo again.");
+    }
+    return { ...edit, projectRoot: this.projectRoot };
   }
 }

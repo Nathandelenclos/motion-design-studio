@@ -670,8 +670,11 @@ test("Studio undo shortcut preserves the script draft and refuses an external re
     await replace.getByRole("button", { name: "Replace script" }).click();
     await expect(scene.getByRole("button", { name: "Undo last edit" })).toBeVisible();
     const undo = page.getByRole("dialog", { name: "Undo last edit" });
+    await narration.press("End");
+    await narration.pressSequentially("!");
+    await expect(narration).toHaveValue("New narration!");
     await narration.press("ControlOrMeta+z");
-    await expect(undo).toBeHidden();
+    await expect(narration).toHaveValue("New narration");
     await narration.fill("Unsaved draft");
     await page.getByRole("button", { name: "Command palette" }).press("ControlOrMeta+z");
     await expect(undo.getByRole("button", { name: "Cancel" })).toBeFocused();
@@ -760,11 +763,12 @@ test("keeps a second Studio scene draft saveable after saving the first", async 
   }
 });
 
-test("shows a stale narration clip after editing recorded narration in Studio", async ({ page }) => {
+test("undoes a script edit and preserves an already stale narration clip", async ({ page }) => {
   const project = await fixture(page);
   try {
     const script = JSON.parse(await readFile(project.script, "utf8"));
     script.scenes[0].narration = "Original";
+    script.scenes[1].narration = "Recorded ending";
     await writeFile(project.script, JSON.stringify(script));
     const manifest = join(project.directory, "motion.json");
     const motion = JSON.parse(await readFile(manifest, "utf8"));
@@ -774,6 +778,9 @@ test("shows a stale narration clip after editing recorded narration in Studio", 
     await composeVoice(provider).run({ videoSlug: "example", maxCost: 100 }, {
       project: project.directory, configuration: project.configuration,
     });
+    script.scenes[1].narration = "Already edited ending";
+    const original = JSON.stringify(script, null, 2) + "\n";
+    await writeFile(project.script, original);
 
     await page.getByRole("link", { name: "Open video Hello, motion" }).click();
     const scene = page.getByRole("region", { name: "Script", exact: true }).getByRole("listitem").filter({
@@ -782,12 +789,24 @@ test("shows a stale narration clip after editing recorded narration in Studio", 
     const narration = scene.getByRole("textbox", { name: "Narration for intro" });
     await expect(narration).toHaveValue("Original");
     const badge = scene.getByText("Narration clip: Stale");
+    const ending = page.getByRole("region", { name: "Script", exact: true })
+      .getByRole("listitem").filter({ has: page.getByRole("heading", { name: "product-shot", exact: true }) });
+    const staleEnding = ending.getByText("Narration clip: Stale");
     await expect(badge).toHaveCount(0);
+    await expect(staleEnding).toBeVisible();
     await narration.fill("Revised");
     await scene.getByRole("button", { name: "Save scene" }).click();
     await page.getByRole("dialog", { name: "Replace script" })
       .getByRole("button", { name: "Replace script" }).click();
     await expect(badge).toBeVisible();
+
+    await scene.getByRole("button", { name: "Undo last edit" }).click();
+    await page.getByRole("dialog", { name: "Undo last edit" })
+      .getByRole("button", { name: "Confirm undo" }).click();
+    await expect(narration).toHaveValue("Original");
+    await expect(badge).toHaveCount(0);
+    await expect(staleEnding).toBeVisible();
+    expect(await readFile(project.script, "utf8")).toBe(original);
   } finally {
     await project.close();
   }
