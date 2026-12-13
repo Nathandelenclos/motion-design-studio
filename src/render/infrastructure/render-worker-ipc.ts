@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import type { RenderJobProgress } from "../domain/render-job.js";
 
 const phases = ["preparation", "bundling", "browser-download", "rendering", "encoding"] as const;
@@ -19,6 +20,20 @@ export type RenderWorkerRequest = {
 
 export function encodeRenderWorkerRequest(request: RenderWorkerRequest): string {
 	return encode(request, "Render worker input is too large.");
+}
+
+export async function waitForRenderWorkerRequest(): Promise<unknown> {
+	if (!process.connected) throw new Error("Render worker IPC is disconnected.");
+	const disconnected = new AbortController();
+	const onDisconnect = () => disconnected.abort();
+	process.once("disconnect", onDisconnect);
+	try {
+		const signal = AbortSignal.any([disconnected.signal, AbortSignal.timeout(10_000)]);
+		const [request] = await once(process, "message", { signal });
+		return request;
+	} finally {
+		process.off("disconnect", onDisconnect);
+	}
 }
 
 export function createRenderWorkerSender(job: string, send: (raw: string) => void) {

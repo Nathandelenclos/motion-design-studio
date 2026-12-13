@@ -11,12 +11,19 @@ import { encodeRenderWorkerRequest, readRenderWorkerMessage, type RenderWorkerRe
 type RenderInput = Parameters<RenderJobRenderer["render"]>[0];
 type Publish = (input: { projectDirectory: string; target: string; stagedFile: string }) => Promise<string>;
 type GroupPlatform = "darwin" | "linux";
+const identityAttempts = 3;
+const pollIntervalMs = 50;
+const terminalExitMs = 5_000;
 const stopGraceMs = 5_000;
-const poll = () => new Promise<void>((resolve) => setTimeout(resolve, 50));
+const maxStagingRetryMs = 5_000;
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
- * The fixed entry must keep descendants in the worker group. The Remotion entry PR must track
- * Chromium's separate group through cleanup before this adapter is enabled in Studio.
+ * The fixed entry must await waitForRenderWorkerRequest before rendering and keep descendants
+ * in the worker group. After the leader exits, ownership is unverifiable. A surviving group
+ * keeps the slot and receives no further signals, including SIGKILL.
+ * The Remotion entry PR must track Chromium's separate group through cleanup before enabling
+ * this adapter in Studio.
  */
 export class ForkedRenderJobRenderer implements RenderJobRenderer {
 	private constructor(
@@ -81,15 +88,20 @@ async function runWorker(
 		stdio: ["ignore", "ignore", "ignore", "ipc"],
 	});
 	const pid = child.pid;
-	const identity = pid !== undefined && pid > 1 ? readGroupIdentity(system, pid) : Promise.resolve(undefined);
+	const hasWorkerPid = pid !== undefined && pid > 1;
+	let exited = false;
+	const identity = hasWorkerPid ? captureGroupIdentity(system, pid, () => exited) : Promise.resolve(undefined);
 	const signals = new Set<NodeJS.Signals>();
+	const completion = Promise.withResolvers<number | null>();
 	let stopping: Promise<void> | undefined;
+	let exitTimer: ReturnType<typeof setTimeout> | undefined;
 	let result: RenderWorkerResult | undefined;
 	let failed = false;
-	let exited = false;
 	let canceledBySignal = false;
+	let disconnectedBeforeStart = false;
 	const stop = () => {
-		if (pid === undefined || pid <= 1) return;
+		clearTimeout(exitTimer);
+		if (!hasWorkerPid) return;
 		stopping ??= stopGroup(
 			pid,
 			async () => {
@@ -114,19 +126,26 @@ async function runWorker(
 		else {
 			result = message;
 			if (message.kind === "failure") stop();
+			else if (!exited && !stopping) exitTimer = setTimeout(fail, terminalExitMs);
 		}
 	});
 	child.on("error", fail);
-	child.once("exit", (_code, exitSignal) => {
+	child.once("exit", (code, exitSignal) => {
 		exited = true;
 		canceledBySignal = exitSignal !== null && signals.has(exitSignal);
 		stop();
+		// Node may omit close after the parent disconnects IPC locally.
+		if (disconnectedBeforeStart) completion.resolve(code);
 	});
-	const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
+	child.once("close", completion.resolve);
 	signal.addEventListener("abort", stop, { once: true });
 	try {
 		if (!await identity) {
 			fail();
+			if (hasWorkerPid && !exited && child.connected) {
+				disconnectedBeforeStart = true;
+				child.disconnect();
+			}
 		} else if (!exited && !signal.aborted) {
 			try {
 				child.send(request, (error) => { if (error) fail(); });
@@ -134,7 +153,7 @@ async function runWorker(
 				fail();
 			}
 		}
-		const code = await closed;
+		const code = await completion.promise;
 		stop();
 		await stopping;
 		if (result?.kind === "failure") {
@@ -146,6 +165,14 @@ async function runWorker(
 		if (code !== 0 || result?.kind !== "success") throw new RenderJobError("The render worker did not complete.");
 	} finally {
 		signal.removeEventListener("abort", stop);
+	}
+}
+
+async function captureGroupIdentity(system: GroupPlatform, pid: number, leaderExited: () => boolean) {
+	for (let attempt = 1; attempt <= identityAttempts && !leaderExited(); attempt++) {
+		const identity = await readGroupIdentity(system, pid);
+		if (identity !== undefined) return identity;
+		if (attempt < identityAttempts) await delay(pollIntervalMs);
 	}
 }
 
@@ -203,17 +230,17 @@ async function stopGroup(
 				else killed = true;
 			}
 		}
-		await poll();
+		await delay(pollIntervalMs);
 	}
 }
 
 async function removeStaging(work: string) {
-	for (;;) {
+	for (let retryMs = pollIntervalMs; ; retryMs = Math.min(retryMs * 2, maxStagingRetryMs)) {
 		try {
 			await rm(work, { recursive: true, force: true });
 			return;
 		} catch {
-			await poll();
+			await delay(retryMs);
 		}
 	}
 }
