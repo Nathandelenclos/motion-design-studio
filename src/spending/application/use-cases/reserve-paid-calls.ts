@@ -10,7 +10,7 @@ import {
 	isBilledGeneration,
 	readClaim,
 	readPaidCall,
-	SpendingError,
+	ReservationPlanChangedError,
 } from "../../domain/paid-call.js";
 import {
 	authorizeGrant,
@@ -36,7 +36,7 @@ export class ReservePaidCallsUseCase {
 		const { store, process, deferred } = this.#claims;
 		return store.withProjectLock(async () => {
 			if (checkPlan && !(await checkPlan()))
-				throw new SpendingError("conflict", "The narration plan changed. Request a new quote.");
+				throw new ReservationPlanChangedError();
 			const requests = calls.map(readPaidCall);
 			if (requests.length === 0) return [];
 			const ledger = store.ledger();

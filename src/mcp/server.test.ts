@@ -9,7 +9,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { commands } from "../catalog/compose.js";
-import { createMcpServer } from "./server.js";
+import { createMcpServer, studioAgentReads } from "./server.js";
 
 const script = {
   $schema: "../../.schemas/script.json",
@@ -86,6 +86,14 @@ describe("project MCP server", () => {
     const result = await client.callTool({ name: "script", arguments: { videoSlug: "demo" } });
     expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("unknown-command") }] });
     expect(result).not.toHaveProperty("structuredContent");
+  });
+
+  it("keeps paid voice generation outside the Studio agent allowlist", async () => {
+    expect(studioAgentReads).not.toContain("voice");
+    await connect(undefined, [...studioAgentReads]);
+    expect((await client.listTools()).tools.map(({ name }) => name)).not.toContain("voice");
+    const result = await client.callTool({ name: "voice", arguments: { videoSlug: "demo" } });
+    expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("unknown-command") }] });
   });
 
   it("reports status through the read catalog", async () => {

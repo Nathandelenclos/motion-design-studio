@@ -42,9 +42,13 @@ export class CommandError extends Error {
       | "oversized-bake"
       | "stale-bake",
     message: string,
-    readonly details?: { currentRevision: string | null },
+    readonly details?: {
+      currentRevision?: string | null;
+      budget?: { estimate: number; remainingBudget: number | null };
+    },
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
   }
 }
 

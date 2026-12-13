@@ -39,7 +39,7 @@ type StudioQuote = Readonly<{
 	estimate: Cost;
 	maxCost: number | null;
 	remainingBudget: Cost | null;
-	canExecute: boolean;
+	needsPayment: boolean;
 }>;
 
 type VoiceScope = Readonly<{
@@ -236,7 +236,7 @@ export class GenerateNarrationUseCase {
 				operation: "generate-narration", provider: this.synth?.provider ?? null,
 				scenes: plan.filter(({ work }) => work).map(({ scene }) => scene.id),
 				replacements, estimate, maxCost: input.maxCost ?? null, remainingBudget,
-				canExecute: !needsPayment || (remainingBudget !== null && estimate <= remainingBudget),
+				needsPayment,
 			};
 			if (input.estimateOnly) return quote;
 			const binding = this.binding(input, scope, prepared);
@@ -394,6 +394,7 @@ export class GenerateNarrationUseCase {
 			permits.map((permit) => [permit.generationKey, permit]),
 		);
 
+		let failure: { error: unknown } | undefined;
 		try {
 			for (const job of jobs) {
 				let source = job.cached;
@@ -455,10 +456,24 @@ export class GenerateNarrationUseCase {
 					);
 				}
 			}
-		} finally {
-			for (const permit of pending.values())
-				await spending.release.execute(permit.callId);
+		} catch (error) {
+			failure = { error };
 		}
+		const errors: unknown[] = [];
+		for (const permit of pending.values()) {
+			try {
+				await spending.release.execute(permit.callId);
+			} catch (error) {
+				errors.push(error);
+			}
+		}
+		if (errors.length) {
+			const message = "Could not release unused narration reservations.";
+			const primary = failure?.error;
+			if (!(primary instanceof Error)) throw new AggregateError(errors, message, { cause: primary });
+			primary.cause = new AggregateError(errors, message, { cause: primary.cause });
+		}
+		if (failure) throw failure.error;
 	}
 
 	private async synthesize(

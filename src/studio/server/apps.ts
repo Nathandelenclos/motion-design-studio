@@ -173,7 +173,9 @@ export function createStudioApp({
         const result = await command.run(input.data, {
           approvedRevision: pending?.revision,
           expiresAt: pending?.expires,
-          signal: signal ? AbortSignal.any([signal, c.req.raw.signal]) : c.req.raw.signal,
+          // A voice invocation belongs to the launch, even if its POST disconnects.
+          signal: name === "voice" ? signal
+            : signal ? AbortSignal.any([signal, c.req.raw.signal]) : c.req.raw.signal,
           started: name === "voice" ? () => {
             if (activeVoice.size >= 8) throw new CommandError("conflict", "Studio is busy generating narration.");
             invocationId = randomUUID();
@@ -220,7 +222,11 @@ export function createStudioApp({
             approvals.set(approval, { request, revision, expires: now() + 120_000 });
             return c.json({ code: error.code, message: summary, approval, preview }, 409);
           }
-          return c.json({ code: error.code, message: error.message, invocationId }, status[error.code]);
+          const budget = name === "voice" ? error.details?.budget : undefined;
+          return c.json({
+            code: error.code, message: error.message, invocationId,
+            ...(budget && { estimate: budget.estimate, remainingBudget: budget.remainingBudget }),
+          }, status[error.code]);
         }
         return c.json(
           {

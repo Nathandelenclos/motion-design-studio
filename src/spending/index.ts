@@ -17,4 +17,4 @@ export {
 	studioBudgetCommand,
 } from "./interface/commands.js";
 
-export { BilledGenerationError } from "./domain/paid-call.js";
+export { BilledGenerationError, ReservationPlanChangedError } from "./domain/paid-call.js";

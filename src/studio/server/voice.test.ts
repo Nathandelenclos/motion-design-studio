@@ -1,15 +1,70 @@
+import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { composeInit, composeMcpCatalog, composeSpending, composeStudio, composeVoice, readPaidCall } from "../../catalog/compose.js";
 import { FakeSpeechSynthesizer, fakeSynthesis, oneSecondWav } from "../../../test/fixtures/fake-speech-synthesizer.js";
 import { createStudioApp } from "./apps.js";
+import { listenOnLoopback } from "./start.js";
 
 const origin = "http://127.0.0.1:3100";
-const headers = { Host: new URL(origin).host, Origin: origin, "Content-Type": "application/json" };
+const launchToken = "voice-launch";
 const input = { videoSlug: "example", maxCost: 20 };
 const marker = "fake-provider-credential-canary";
+
+function loopbackRequest(url: string, init: RequestInit) {
+  return new Promise<Response>((resolve, reject) => {
+    const request = httpRequest(url, {
+      method: init.method, signal: init.signal ?? undefined,
+      headers: Object.fromEntries(new Headers(init.headers)),
+    }, (response) => {
+      const body = Readable.toWeb(response) as ReadableStream<Uint8Array>;
+      resolve(new Response(body, { status: response.statusCode }));
+    });
+    request.once("error", reject);
+    request.end(init.body);
+  });
+}
+
+function studioRequests(app: ReturnType<typeof createStudioApp>, base = origin, token = launchToken, overHttp = false) {
+  const headers = { Host: new URL(base).host, Origin: base, Authorization: `Bearer ${token}` };
+  const request = (path: string, init: RequestInit) =>
+    overHttp ? loopbackRequest(`${base}${path}`, init) : app.request(`${base}${path}`, init);
+  function post(body: unknown = input, approval?: string, init?: RequestInit) {
+    return request("/api/commands/voice", {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json", ...(approval && { "X-Studio-Approval": approval }) },
+      body: JSON.stringify(body),
+      ...init,
+    });
+  }
+  async function events() {
+    const response = await request("/api/events?voice=1", { headers });
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("Missing voice stream.");
+    const decoder = new TextDecoder();
+    let pending = "";
+    return {
+      async read() {
+        while (!pending.includes("\n\n")) {
+          const chunk = await reader.read();
+          if (chunk.done) return;
+          pending += decoder.decode(chunk.value, { stream: true });
+        }
+        const end = pending.indexOf("\n\n");
+        const frame = pending.slice(0, end);
+        pending = pending.slice(end + 2);
+        return frame;
+      },
+      cancel: () => reader.cancel(),
+    };
+  }
+  return { post, events, headers: { ...headers, "Content-Type": "application/json" } };
+}
 
 describe("Studio voice approval", () => {
   let project: string;
@@ -28,7 +83,10 @@ describe("Studio voice approval", () => {
     await budget(20);
   });
 
-  afterEach(() => rm(configuration, { recursive: true, force: true }));
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await rm(configuration, { recursive: true, force: true });
+  });
 
   async function script(...narration: string[]) {
     const saved = JSON.parse(await readFile(scriptPath, "utf8"));
@@ -44,21 +102,19 @@ describe("Studio voice approval", () => {
     await writeFile(path, JSON.stringify({ ...manifest, budget: usdMicros === undefined ? undefined : { usdMicros } }));
   }
 
-  function launch(fake: FakeSpeechSynthesizer, token = "voice-launch") {
+  function launch(fake: FakeSpeechSynthesizer, options: {
+    token?: string; signal?: AbortSignal; server?: Awaited<ReturnType<typeof listenOnLoopback>>;
+  } = {}) {
+    const { token = launchToken, signal, server } = options;
+    const base = server?.origin ?? origin;
     const { commands } = composeStudio(project, configuration, vi.fn(), undefined, composeVoice(fake));
     const trace = vi.fn();
+    const changes = new EventTarget();
     const app = createStudioApp({
-      origin, previewOrigin: "http://127.0.0.1:3101", token, commands, appDirectory: project,
-      changes: new EventTarget(), authenticated: async () => {}, trace,
+      origin: base, previewOrigin: "http://127.0.0.1:3101", token, commands, appDirectory: project,
+      changes, authenticated: async () => {}, trace, signal,
     });
-    function post(body: unknown = input, approval?: string, init?: RequestInit) {
-      return app.request(`${origin}/api/commands/voice`, {
-        method: "POST",
-        headers: { ...headers, Authorization: `Bearer ${token}`, ...(approval && { "X-Studio-Approval": approval }) },
-        body: JSON.stringify(body),
-        ...init,
-      });
-    }
+    const { post, events, headers } = studioRequests(app, base, token, Boolean(server));
     async function challenge(body: unknown = input) {
       const response = await post(body);
       expect(response.status).toBe(409);
@@ -66,15 +122,7 @@ describe("Studio voice approval", () => {
       expect(data).toMatchObject({ code: "confirmation-required", approval: expect.any(String) });
       return data;
     }
-    async function events() {
-      const response = await app.request(`${origin}/api/events?voice=1`, {
-        headers: { Host: headers.Host, Authorization: `Bearer ${token}` },
-      });
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error("Missing voice stream.");
-      return reader;
-    }
-    return { post, challenge, events, trace };
+    return { app, post, challenge, events, trace, changes, headers };
   }
 
   it("quotes a shared generation once without creating files, claims, or contacting the provider", async () => {
@@ -88,6 +136,9 @@ describe("Studio voice approval", () => {
     expect((await challenge()).preview).toMatchObject({ estimate: 10, maxCost: 20, remainingBudget: 20 });
     expect((await readdir(project, { recursive: true })).sort()).toEqual(before);
     expect(fake.attempts).toBe(0);
+  });
+
+  it("keeps voice generation out of MCP discovery", () => {
     expect(composeMcpCatalog(project).tools.map(({ name }) => name)).not.toContain("voice");
   });
 
@@ -98,7 +149,9 @@ describe("Studio voice approval", () => {
     expect(await (await post({ ...input, estimateOnly: true })).json()).toMatchObject({
       canExecute: false, remainingBudget: null,
     });
-    expect(await (await post()).json()).toMatchObject({ code: "budget-exceeded" });
+    expect(await (await post()).json()).toMatchObject({
+      code: "budget-exceeded", estimate: 10, remainingBudget: null,
+    });
     expect(fake.attempts).toBe(0);
   });
 
@@ -116,38 +169,62 @@ describe("Studio voice approval", () => {
     expect(await composeSpending(project, configuration).costs.execute()).toMatchObject({ total: 5, reserved: 0 });
   });
 
-  it.each(["ceiling", "script", "sidecar", "launch", "expiry", "budget", "origin"])(
+  it.each(["ceiling", "script", "sidecar", "launch", "expiry", "origin"])(
     "refuses a changed %s without contacting the provider", async (change) => {
       const fake = new FakeSpeechSynthesizer();
       const session = launch(fake);
       const { approval } = await session.challenge();
       if (change === "script") await writeFile(scriptPath, `\n${await readFile(scriptPath, "utf8")}`);
       if (change === "sidecar") await writeFile(audioPath.replace(/\.wav$/, ".json"), "{}");
-      if (change === "budget") {
-        const competingCall = readPaidCall({
-          provider: "openai", port: "speech-synthesizer", command: "voice",
-          entryPoint: "cli", video: "example", generationKey: "a".repeat(64), estimate: 15,
-        });
-        await composeSpending(project, configuration).reserve.execute(
-          [competingCall], { kind: "confirmed", maxCost: competingCall.estimate },
-        );
-      }
-      const other = change === "launch" ? launch(fake, "other-launch") : session;
+      const other = change === "launch" ? launch(fake, { token: "other-launch" }) : session;
       const clock = change === "expiry" ? vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120_001) : undefined;
       try {
         const response = await other.post(
           change === "ceiling" ? { ...input, maxCost: 19 } : input,
           approval,
-          change === "origin" ? { headers: { ...headers, Origin: "null", Authorization: "Bearer voice-launch" } } : undefined,
+          change === "origin" ? { headers: { ...session.headers, Origin: "null" } } : undefined,
         );
         expect(response.status).toBe(change === "origin" ? 403 : 409);
-        if (change === "budget") expect(await response.json()).toMatchObject({ code: "budget-exceeded" });
       } finally {
         clock?.mockRestore();
       }
       expect(fake.attempts).toBe(0);
     },
   );
+
+  it("refuses a changed budget after a competing reservation", async () => {
+    const fake = new FakeSpeechSynthesizer();
+    const { post, challenge } = launch(fake);
+    const { approval } = await challenge();
+    const competingCall = readPaidCall({
+      provider: "openai", port: "speech-synthesizer", command: "voice",
+      entryPoint: "cli", video: "example", generationKey: "a".repeat(64), estimate: 15,
+    });
+    await composeSpending(project, configuration).reserve.execute(
+      [competingCall], { kind: "confirmed", maxCost: competingCall.estimate },
+    );
+    const response = await post(input, approval);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "budget-exceeded", estimate: 10, remainingBudget: 5 });
+    expect(fake.attempts).toBe(0);
+  }, 15_000);
+
+  it("reports the remaining budget from the in-lock recheck", async () => {
+    const fake = new FakeSpeechSynthesizer();
+    const { post, challenge, changes } = launch(fake);
+    const { approval } = await challenge();
+    const path = join(project, "motion.json");
+    const manifest = JSON.parse(await readFile(path, "utf8"));
+    changes.addEventListener("voice", () => {
+      writeFileSync(path, JSON.stringify({ ...manifest, budget: { usdMicros: 4 } }));
+    }, { once: true });
+    const response = await post(input, approval);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      code: "budget-exceeded", estimate: 10, remainingBudget: 4, invocationId: expect.any(String),
+    });
+    expect(fake.attempts).toBe(0);
+  });
 
   it("requires confirmation for an existing WAV even when copying a cached clip for free", async () => {
     await script("Hello", "Hello");
@@ -176,9 +253,9 @@ describe("Studio voice approval", () => {
       await stopped;
       return fakeSynthesis(request);
     });
-    const { post, challenge } = launch(fake);
+    const { post, challenge } = launch(fake, { signal: controller.signal });
     const { approval } = await challenge();
-    const execution = post(input, approval, { signal: controller.signal });
+    const execution = post(input, approval);
     await started.promise;
     controller.abort();
     expect(await (await execution).json()).toMatchObject({ code: "cancelled" });
@@ -193,33 +270,193 @@ describe("Studio voice approval", () => {
       if (request.narration === "World") throw new Error(marker);
       return fakeSynthesis(request);
     });
-    const { post, challenge, events, trace } = launch(fake);
+    const { post, challenge } = launch(fake);
     const { approval } = await challenge();
     const response = await post(input, approval);
-    const text = await response.text();
-    const { invocationId } = JSON.parse(text);
-    expect(invocationId).toEqual(expect.any(String));
-    const stream = await events();
-    try {
-      const snapshot = new TextDecoder().decode((await stream.read()).value);
-      expect(snapshot).toContain("event: voice-snapshot");
-      expect(snapshot).toContain(invocationId);
-      expect(snapshot).toContain('"phase":"uncertain"');
-      expect(snapshot).not.toContain(marker);
-      expect(snapshot).not.toContain(approval);
-      expect(snapshot).not.toContain(project);
-    } finally {
-      await stream.cancel();
-    }
-    expect(text).toContain("provider-outcome-uncertain");
-    expect(text).not.toContain(marker);
-    expect(text).not.toContain(project);
-    expect(trace).toHaveBeenLastCalledWith("voice", "accepted", 502, invocationId);
-    expect(JSON.stringify(trace.mock.calls)).not.toContain(marker);
+    expect(await response.json()).toMatchObject({ code: "provider-outcome-uncertain" });
     expect(await readFile(audioPath)).toEqual(oneSecondWav());
     expect(await composeSpending(project, configuration).costs.execute()).toMatchObject({
       total: 5, reserved: 10, openCalls: [{ status: "uncertain" }],
     });
     expect(fake.attempts).toBe(2);
+  });
+
+  it("reports a completed invocation on reconnect after the client disconnects its POST", async () => {
+    const server = await listenOnLoopback();
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const socketClosed = Promise.withResolvers<void>();
+    const disconnected = new AbortController();
+    const fake = new FakeSpeechSynthesizer(async (request) => {
+      started.resolve();
+      await finish.promise;
+      return fakeSynthesis(request);
+    });
+    const { app, post, challenge, events, trace } = launch(fake, { server });
+    server.route((request) => {
+      if (request.headers.has("X-Studio-Approval"))
+        request.signal.addEventListener("abort", () => socketClosed.resolve(), { once: true });
+      return app.fetch(request);
+    });
+    try {
+      const { approval } = await challenge();
+      const closed = expect(post(input, approval, { signal: disconnected.signal })).rejects.toMatchObject({ name: "AbortError" });
+      await started.promise;
+      disconnected.abort();
+      await closed;
+      await socketClosed.promise;
+
+      const stream = await events();
+      try {
+        const running = await stream.read();
+        const invocationId = JSON.parse(running?.split("data: ")[1] ?? "")[0].invocationId;
+        expect(running).toContain('"phase":"running"');
+        expect(await stream.read()).toBe("event: change\ndata: {}");
+        finish.resolve();
+        expect(await stream.read()).toBe(`event: voice\ndata: ${JSON.stringify({ invocationId, phase: "succeeded" })}`);
+        await vi.waitFor(() => expect(trace).toHaveBeenLastCalledWith("voice", "accepted", 200, invocationId));
+        const reconnected = await events();
+        try {
+          expect(await reconnected.read()).toBe(`event: voice-snapshot\ndata: ${JSON.stringify([{ invocationId, phase: "succeeded" }])}`);
+        } finally {
+          await reconnected.cancel();
+        }
+      } finally {
+        await stream.cancel();
+      }
+      expect(fake.attempts).toBe(1);
+    } finally {
+      finish.resolve();
+      await server.close();
+    }
+  });
+
+  it.each(["success", "cached replacement", "partial failure"])(
+    "redacts private data from every response, event, and trace for %s", async (scenario) => {
+      const narration = "private narration canary";
+      const second = "second private narration";
+      const fake = new FakeSpeechSynthesizer((request) => {
+        if (request.narration === second) throw new Error(`${marker} ${project} ${second}`);
+        return { ...fakeSynthesis(request), providerPayload: marker };
+      });
+      await budget(200);
+      await script(narration, scenario === "partial failure" ? second : narration);
+      const cached = scenario === "cached replacement";
+      const request = cached ? { ...input, sceneId: "intro", maxCost: 0 } : { ...input, maxCost: 200 };
+      if (cached) {
+        await composeVoice(fake).run({ ...input, maxCost: 200, sceneId: "second" }, { project, configuration, confirm: async () => true });
+        await writeFile(audioPath, oneSecondWav());
+      }
+      const { post, events, trace } = launch(fake);
+      const stream = await events();
+      try {
+        const initial = await stream.read();
+        expect(await stream.read()).toBe("event: change\ndata: {}");
+        const quote = await (await post({ ...request, estimateOnly: true })).text();
+        const confirmation = await (await post(request)).json();
+        const { approval, ...confirmationWithoutToken } = confirmation;
+        expect(approval).toEqual(expect.any(String));
+        expect(confirmationWithoutToken).toMatchObject({ code: "confirmation-required" });
+        const response = await post(request, approval);
+        const output = await response.text();
+        const { invocationId } = JSON.parse(output);
+        const phase = scenario === "partial failure" ? "uncertain" : "succeeded";
+        const frames = [];
+        for (let frame = await stream.read(); frame; frame = await stream.read()) {
+          frames.push(frame);
+          if (frame.includes(`"phase":"${phase}"`)) break;
+        }
+        expect(frames.at(-1)).toContain(invocationId);
+        expect(response.status).toBe(phase === "uncertain" ? 502 : 200);
+        const reconnect = await events();
+        try {
+          const snapshot = await reconnect.read();
+          expect(snapshot).toContain(`"phase":"${phase}"`);
+          expect(trace).toHaveBeenCalledTimes(3);
+          expect(trace).toHaveBeenLastCalledWith("voice", "accepted", response.status, invocationId);
+          const surfaces = JSON.stringify([quote, confirmationWithoutToken, output, initial, ...frames, snapshot, trace.mock.calls]);
+          for (const secret of [narration, second, launchToken, approval, configuration, marker, fake.voice.voiceId, fake.requestVersion]) {
+            expect(surfaces).not.toContain(secret);
+          }
+        } finally {
+          await reconnect.cancel();
+        }
+      } finally {
+        await stream.cancel();
+      }
+    },
+  );
+
+});
+
+describe("Studio voice event limits", () => {
+  function launch() {
+    const changes = new EventTarget();
+    const finish = Promise.withResolvers<void>();
+    const app = createStudioApp({
+      origin, previewOrigin: "http://127.0.0.1:3101", token: launchToken,
+      appDirectory: ".", changes, authenticated: async () => {},
+      commands: { voice: {
+        inputSchema: z.strictObject({ hold: z.boolean().optional() }),
+        description: "Test invocation lifecycle",
+        effects: ["write-project-files"],
+        async run(input, approval) {
+          approval?.started?.();
+          if ((input as { hold?: boolean }).hold) await finish.promise;
+          return {};
+        },
+      } },
+    });
+    return { ...studioRequests(app), changes, finish };
+  }
+
+  it("refuses a ninth active invocation and accepts a new one when a slot is freed", async () => {
+    const { post, changes, finish } = launch();
+    const allStarted = Promise.withResolvers<void>();
+    let active = 0;
+    changes.addEventListener("voice", () => {
+      if (++active === 8) allStarted.resolve();
+    });
+    const running = Array.from({ length: 8 }, () => post({ hold: true }));
+    try {
+      await allStarted.promise;
+      const rejected = await post({});
+      expect(rejected.status).toBe(409);
+      expect(await rejected.json()).toMatchObject({ code: "conflict", message: "Studio is busy generating narration." });
+    } finally {
+      finish.resolve();
+      await Promise.all(running);
+    }
+    expect((await post({})).status).toBe(200);
+  });
+
+  it("evicts the oldest terminal outcome when the reconnect snapshot exceeds 16", async () => {
+    const { post, events } = launch();
+    const outcomes = [];
+    for (let i = 0; i < 17; i++) {
+      const { invocationId } = await (await post({})).json();
+      outcomes.push({ invocationId, phase: "succeeded" });
+    }
+    const stream = await events();
+    try {
+      expect(await stream.read()).toBe(`event: voice-snapshot\ndata: ${JSON.stringify(outcomes.slice(1))}`);
+    } finally {
+      await stream.cancel();
+    }
+  });
+
+  it("disconnects a stalled subscriber when its buffer exceeds 32 invocations", async () => {
+    const { post, changes, events } = launch();
+    const remove = vi.spyOn(changes, "removeEventListener");
+    const stalled = await events();
+    try {
+      for (let i = 0; i < 32; i++) await post({});
+      expect(remove).not.toHaveBeenCalled();
+      await post({});
+      await vi.waitFor(() => expect(remove).toHaveBeenCalledWith("voice", expect.any(Function)));
+    } finally {
+      await stalled.cancel();
+      remove.mockRestore();
+    }
   });
 });

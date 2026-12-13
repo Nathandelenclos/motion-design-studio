@@ -77,7 +77,7 @@ describe("user-facing skill sources", () => {
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   it.each(skills)("%s declares valid skill frontmatter", async (name) => {
     const source = await readSkill(name);

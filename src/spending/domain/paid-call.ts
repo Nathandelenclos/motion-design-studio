@@ -120,6 +120,12 @@ export class BilledGenerationError extends SpendingError {
 	}
 }
 
+export class ReservationPlanChangedError extends SpendingError {
+	constructor() {
+		super("conflict", "The reservation plan changed.");
+	}
+}
+
 export function record(input: unknown): Record<string, unknown> {
 	if (typeof input !== "object" || input === null || Array.isArray(input)) {
 		throw new Error("Invalid spending record.");

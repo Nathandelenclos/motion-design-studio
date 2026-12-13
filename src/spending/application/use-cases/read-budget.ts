@@ -1,5 +1,5 @@
-import { cost } from "../../../shared/index.js";
-import { claimsNotInLedger } from "../../domain/claim.js";
+import type { Cost } from "../../../shared/index.js";
+import { remainingBudget } from "../../domain/budget.js";
 import { SpendingError, total } from "../../domain/paid-call.js";
 import type { SpendingStore } from "../ports/spending-store.js";
 
@@ -11,7 +11,7 @@ export class ReadBudgetUseCase {
 	}
 
 	available() {
-		let budget: number | undefined;
+		let budget: Cost | undefined;
 		try {
 			budget = this.#store.configuredBudget();
 		} catch (error) {
@@ -21,7 +21,7 @@ export class ReadBudgetUseCase {
 		if (budget === undefined) return null;
 		const claims = this.#store.claims();
 		const ledger = this.#store.ledger();
-		return cost(Math.max(0, budget - total([...ledger, ...claimsNotInLedger(claims, ledger)])));
+		return remainingBudget(budget, ledger, claims);
 	}
 
 	execute() {
