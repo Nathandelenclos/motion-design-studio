@@ -50,6 +50,7 @@ type VideoCompositionError = Readonly<
         | "invalid-video-json"
         | "invalid-video-script";
       path: string;
+      message?: string;
     }
   | {
       code: "invalid-video-file" | "invalid-music-library";
@@ -132,7 +133,11 @@ export class PrepareVideoCompositionsUseCase {
         });
       } catch (error) {
         if (!(error instanceof ScriptError)) throw error;
-        errors.push({ code: "invalid-video-script", path: scriptPath });
+        errors.push({
+          code: "invalid-video-script",
+          path: scriptPath,
+          ...(videoSlug !== undefined && { message: error.message }),
+        });
         continue;
       }
 

@@ -4,6 +4,7 @@ import { CommandError, studioCommand } from "../../catalog/command.js";
 import { pipelineStates } from "../../project/index.js";
 import { RenderError, type ReportRenderProgress } from "../application/ports/video-renderer.js";
 import type { PreviewVideo } from "../application/ports/preview-bundler.js";
+import type { CheckVideoUseCase } from "../application/use-cases/check-video.js";
 import type { ReadVideoStatusUseCase } from "../application/use-cases/read-video-status.js";
 import {
   compositionIdPattern,
@@ -91,6 +92,50 @@ export function renderCommand(renderVideo: RenderVideoUseCase) {
       } catch (error) {
         if (error instanceof RenderError) throw new CommandError(error.code, error.message);
         throw new CommandError("internal", "Could not render the video.");
+      }
+    },
+  };
+}
+
+const checkInput = inputSchema.pick({ videoSlug: true });
+const checkOutput = z.strictObject({
+  stills: z.array(z.strictObject({ sceneId: z.string(), frame: z.int().nonnegative(), path: z.string() })),
+  contactSheet: z.string(),
+  loudnessLufs: z.number().nullable(),
+});
+
+export function checkCommand(checkVideo: CheckVideoUseCase) {
+  return {
+    name: "check" as const,
+    description: "Check a video and render its contact sheet",
+    inputSchema: checkInput,
+    outputSchema: checkOutput,
+    effects: ["runs-code", "write-project-files"] as const,
+    cli: {
+      positional: "videoSlug",
+      usage: "check <video> [--json]",
+      flags: {},
+      json: true,
+    },
+    async run(
+      input: unknown,
+      context: {
+        projectDirectory: string;
+        reportProgress?: ReportRenderProgress;
+      },
+    ) {
+      const parsed = checkInput.safeParse(input);
+      if (!parsed.success) {
+        throw new CommandError(
+          "invalid-input",
+          "Provide a video slug such as example or launch-demo.",
+        );
+      }
+      try {
+        return checkOutput.parse(await checkVideo.execute({ ...context, ...parsed.data }));
+      } catch (error) {
+        if (error instanceof RenderError) throw new CommandError(error.code, error.message);
+        throw new CommandError("internal", "Could not check the video.");
       }
     },
   };

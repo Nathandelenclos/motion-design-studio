@@ -49,6 +49,17 @@ The example starts with `videos/example/scenes/intro.tsx` and follows with a Thr
 in `videos/example/scenes/product-shot.tsx`. [3D scene authoring](docs/product/3d-scenes.md) covers
 the camera, lighting and material presets.
 
+## Check a video
+
+Run `motion-design-studio check example` from the project directory. It validates the script
+and scene durations, and reports hard-coded colors, `Math.random`, and `Date` found in the
+scene source with their file and line.
+
+Each successful check writes a midpoint PNG per scene and a `contact-sheet.png` under a new
+folder in `videos/example/out/`. Open the contact sheet and inspect every scene before calling
+the video done. The report includes integrated loudness in LUFS when the mix has a measurable
+level. Use `--json` to get the artifact paths and frame numbers as structured output.
+
 ## Render a video
 
 From the project directory, run `motion-design-studio render example`. The CLI runs the scenes

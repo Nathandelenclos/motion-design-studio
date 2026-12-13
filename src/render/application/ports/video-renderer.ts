@@ -28,6 +28,18 @@ export interface VideoRenderer {
 	}>;
 }
 
+export interface VideoChecker {
+	check(input: {
+    projectDirectory: string;
+    video: VideoComposition;
+    reportProgress?: ReportRenderProgress;
+  }): Promise<{
+		stills: { sceneId: string; frame: number; path: string }[];
+		contactSheet: string;
+		loudnessLufs: number | null;
+	}>;
+}
+
 export class RenderError extends Error {
 	constructor(
 		readonly code: "not-found" | "forbidden" | "check-failed" | "internal"

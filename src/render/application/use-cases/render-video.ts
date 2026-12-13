@@ -22,25 +22,7 @@ export class RenderVideoUseCase {
 	}) {
 		const { projectDirectory, videoSlug, subtitles, reportProgress } = input;
 		const fingerprint = await this.artifacts.fingerprint(projectDirectory, videoSlug);
-		const { videos, errors } = await this.prepareVideoCompositions({
-			projectDirectory,
-			videoSlug,
-		});
-		const video = videos.find(({ id }) => id === videoSlug);
-		if (!video) {
-			const videoPrefix = `videos/${videoSlug}/`;
-			const error = errors.find(
-				({ path }) => path === "videos" || path.startsWith(videoPrefix),
-			);
-			if (error) {
-				throw new RenderError(
-					"check-failed",
-					`Could not prepare ${error.path} (${error.code}).`,
-				);
-			}
-			throw new RenderError("not-found", "Video not found.");
-		}
-
+		const video = await requireVideoComposition(this.prepareVideoCompositions, { projectDirectory, videoSlug });
 		const { sources, ...output } = await this.renderer.render({
 			projectDirectory,
 			video: subtitles === "burn" || subtitles === "both"
@@ -55,4 +37,27 @@ export class RenderVideoUseCase {
 		}
 		return { ...output, ...(video.warnings && { warnings: [...video.warnings] }) };
 	}
+}
+
+export async function requireVideoComposition(
+	prepare: PrepareVideoCompositionsUseCase["execute"],
+	{ projectDirectory, videoSlug, includeScriptDiagnostic }: {
+		projectDirectory: string;
+		videoSlug: string;
+		includeScriptDiagnostic?: boolean;
+	},
+) {
+	const { videos, errors } = await prepare({ projectDirectory, videoSlug });
+	const video = videos.find(({ id }) => id === videoSlug);
+	if (video) return video;
+	const videoPrefix = `videos/${videoSlug}/`;
+	const error = errors.find(({ path }) => path === "videos" || path.startsWith(videoPrefix));
+	if (error) {
+		const summary = `Could not prepare ${error.path} (${error.code}).`;
+		throw new RenderError(
+			"check-failed",
+			includeScriptDiagnostic && error.message ? `${summary} ${error.message}` : summary,
+		);
+	}
+	throw new RenderError("not-found", "Video not found.");
 }
