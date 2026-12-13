@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RenderQueue } from "./render-job.js";
+import { type RenderJobProgress, RenderQueue } from "./render-job.js";
 
 describe("render queue state", () => {
   it("keeps a terminal result when a late outcome arrives", () => {
@@ -21,6 +21,47 @@ describe("render queue state", () => {
     expect(queue.beginPublication("launch:1")).toBe(false);
     queue.finish("launch:1", { state: "complete", path: "intro" });
     expect(queue.snapshot().recent[0]).toMatchObject({ state: "failed", code: "render-failed" });
+  });
+
+  it("grants publication again to the job already publishing", () => {
+    const queue = new RenderQueue("launch", { queued: 0, recent: 1 });
+    queue.enqueue("intro");
+    expect(queue.beginPublication("launch:1")).toBe(true);
+
+    expect(queue.beginPublication("launch:1")).toBe(true);
+  });
+
+  it("ignores progress once publication has begun", () => {
+    const queue = new RenderQueue("launch", { queued: 0, recent: 1 });
+    queue.enqueue("intro");
+    queue.reportProgress("launch:1", { phase: "rendering", renderedFrames: 20, totalFrames: 20 });
+    queue.beginPublication("launch:1");
+
+    queue.reportProgress("launch:1", { phase: "encoding", percentage: 80 });
+
+    expect(queue.snapshot().rendering?.progress).toStrictEqual({
+      phase: "publication", renderedFrames: 20, totalFrames: 20,
+    });
+  });
+
+  it.each<[string, Partial<RenderJobProgress>, Partial<RenderJobProgress>]>([
+    ["NaN rendered count", { renderedFrames: NaN }, { totalFrames: 20, percentage: 25.5 }],
+    ["negative rendered count", { renderedFrames: -1 }, { totalFrames: 20, percentage: 25.5 }],
+    ["fractional rendered count", { renderedFrames: 0.5 }, { totalFrames: 20, percentage: 25.5 }],
+    ["rendered count above total", { renderedFrames: 21 }, { totalFrames: 20, percentage: 25.5 }],
+    ["NaN total", { totalFrames: NaN }, { renderedFrames: 0, percentage: 25.5 }],
+    ["negative total", { totalFrames: -1 }, { renderedFrames: 0, percentage: 25.5 }],
+    ["fractional total", { totalFrames: 0.5 }, { renderedFrames: 0, percentage: 25.5 }],
+    ["NaN percentage", { percentage: NaN }, { renderedFrames: 0, totalFrames: 20 }],
+    ["percentage below zero", { percentage: -1 }, { renderedFrames: 0, totalFrames: 20 }],
+    ["percentage above 100", { percentage: 101 }, { renderedFrames: 0, totalFrames: 20 }],
+  ])("omits a %s from progress", (_name, invalid, expected) => {
+    const queue = new RenderQueue("launch", { queued: 0, recent: 1 });
+    queue.enqueue("intro");
+
+    queue.reportProgress("launch:1", { phase: "rendering", renderedFrames: 0, totalFrames: 20, percentage: 25.5, ...invalid });
+
+    expect(queue.snapshot().rendering?.progress).toStrictEqual({ phase: "rendering", ...expected });
   });
 
   it("reserves immediately when the waiting limit is zero", () => {

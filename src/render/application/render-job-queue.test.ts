@@ -59,7 +59,7 @@ describe("render job queue", () => {
     await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
   });
 
-  it.each([undefined, -1, 0, 27])("projects a safe failure with reported frame %s", async (frame) => {
+  it.each([undefined, -1, 0.5, NaN, 0, 27])("projects a safe failure with reported frame %s", async (frame) => {
     const { queue, workers } = renderQueue();
     queue.enqueue(intro);
     await vi.waitFor(() => expect(workers).toHaveLength(1));
@@ -202,13 +202,27 @@ describe("render job queue", () => {
     }]);
   });
 
+  it("reports an unknown job when asked to cancel another launch's job", () => {
+    const { queue } = renderQueue();
+    queue.enqueue(intro);
+
+    expect(queue.cancel("elsewhere:1")).toBe("unknown-job");
+  });
+
+  it("leaves a canceled waiting job unchanged on repeat cancellation", () => {
+    const { queue } = renderQueue();
+    queue.enqueue(intro);
+    queue.enqueue(demo);
+    expect(queue.cancel("launch-1:2")).toBe("canceled");
+
+    expect(queue.cancel("launch-1:2")).toBe("unchanged");
+  });
+
   it("cancels a waiting job without starting its worker", async () => {
     const { queue, workers } = renderQueue();
     queue.enqueue(intro);
     queue.enqueue(demo);
-    expect(queue.cancel("elsewhere:1")).toBe("unknown-job");
     expect(queue.cancel("launch-1:2")).toBe("canceled");
-    expect(queue.cancel("launch-1:2")).toBe("unchanged");
     await Promise.resolve();
     workers[0].publish();
     await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
@@ -216,32 +230,92 @@ describe("render job queue", () => {
     expect(queue.snapshot().recent[0]).toEqual({ id: "launch-1:2", target: demo, state: "canceled" });
   });
 
-  it("denies publication and keeps the slot when cancellation wins", async () => {
+  it("denies publication during abort notification when cancellation wins", async () => {
+    const { queue, workers } = renderQueue();
+    queue.enqueue(intro);
+    await Promise.resolve();
+    const worker = workers[0];
+    const onAbort = vi.fn(() => [queue.snapshot().rendering?.state, worker.beginPublication()]);
+    worker.signal.addEventListener("abort", onAbort);
+
+    expect(queue.cancel("launch-1:1")).toBe("cancel-requested");
+    expect(onAbort.mock.results).toEqual([{ type: "return", value: ["cancel-requested", false] }]);
+  });
+
+  it("leaves an active cancellation unchanged on repeat cancellation", async () => {
+    const { queue } = renderQueue();
+    queue.enqueue(intro);
+    await Promise.resolve();
+    queue.cancel("launch-1:1");
+
+    expect(queue.cancel("launch-1:1")).toBe("unchanged");
+  });
+
+  it("leaves a publishing job unchanged on cancellation", async () => {
+    const { queue, workers } = renderQueue();
+    queue.enqueue(intro);
+    await Promise.resolve();
+    const worker = workers[0];
+    expect(worker.beginPublication()).toBe(true);
+
+    expect(queue.cancel("launch-1:1")).toBe("unchanged");
+    expect(worker.signal.aborted).toBe(false);
+  });
+
+  it("ignores progress after cancellation is requested", async () => {
+    const { queue, workers } = renderQueue();
+    queue.enqueue(intro);
+    await Promise.resolve();
+    const worker = workers[0];
+    const progress = { phase: "rendering", renderedFrames: 5, totalFrames: 20, percentage: 25 } as const;
+    worker.reportProgress(progress);
+    queue.cancel("launch-1:1");
+
+    worker.reportProgress({ phase: "encoding" });
+
+    expect(queue.snapshot().rendering?.progress).toEqual(progress);
+  });
+
+  it("refuses a duplicate target during cancellation cleanup", async () => {
+    const { queue } = renderQueue();
+    queue.enqueue(intro);
+    await Promise.resolve();
+    queue.cancel("launch-1:1");
+
+    expect(queue.enqueue(intro)).toEqual({ ok: false, reason: "duplicate-target" });
+  });
+
+  it("hands over the slot only after cancellation cleanup", async () => {
+    const { queue, workers } = renderQueue();
+    queue.enqueue(intro);
+    queue.enqueue(demo);
+    await Promise.resolve();
+    queue.cancel("launch-1:1");
+    const worker = workers[0];
+    expect(workers).toHaveLength(1);
+
+    worker.cleanup.reject(worker.signal.reason);
+
+    await vi.waitFor(() => expect(workers).toHaveLength(2));
+    expect(workers[1].target).toBe(demo);
+    expect(queue.snapshot().recent[0]?.state).toBe("canceled");
+    workers[1].publish();
+    await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
+  });
+
+  it("ignores callbacks from a canceled worker after the slot changes hands", async () => {
     const { queue, workers } = renderQueue();
     queue.enqueue(intro);
     queue.enqueue(demo);
     await Promise.resolve();
     const worker = workers[0];
-    const progress = { phase: "rendering", renderedFrames: 5, totalFrames: 20, percentage: 25 } as const;
-    worker.reportProgress(progress);
-    const onAbort = vi.fn(() => [queue.snapshot().rendering?.state, worker.beginPublication()]);
-    worker.signal.addEventListener("abort", onAbort);
-    expect(queue.cancel("launch-1:1")).toBe("cancel-requested");
-    expect(queue.cancel("launch-1:1")).toBe("unchanged");
-    expect(onAbort.mock.results).toEqual([{ type: "return", value: ["cancel-requested", false] }]);
-    worker.reportProgress({ phase: "encoding" });
-    expect(queue.snapshot().rendering?.progress).toEqual(progress);
-    expect(queue.enqueue(intro)).toEqual({ ok: false, reason: "duplicate-target" });
-    expect(workers).toHaveLength(1);
-
+    queue.cancel("launch-1:1");
     worker.cleanup.reject(worker.signal.reason);
-    await vi.waitFor(() => expect(workers).toHaveLength(2));
+    await vi.waitFor(() => expect(workers[1]?.target).toBe(demo));
+
     worker.reportProgress({ phase: "bundling" });
     expect(worker.beginPublication()).toBe(false);
     expect(queue.snapshot().rendering?.progress).toEqual({ phase: "preparation" });
-    expect(queue.snapshot().recent[0]?.state).toBe("canceled");
-    workers[1].publish();
-    await vi.waitFor(() => expect(queue.snapshot().rendering).toBeNull());
   });
 
   it("reports pending cleanup at the shared shutdown deadline and records a later failure", async () => {

@@ -38,6 +38,10 @@ export type RenderQueueSnapshot = Readonly<{
 
 export type RenderQueueLimits = Readonly<{ queued: number; recent: number }>;
 
+function isFrameNumber(value: number | undefined): value is number {
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0;
+}
+
 export class RenderQueue {
   readonly #queued: QueuedRenderJob[] = [];
   readonly #recent: TerminalRenderJob[] = [];
@@ -106,7 +110,7 @@ export class RenderQueue {
         state: "failed", phase,
         code: publication ? "publication-failed" : "render-failed",
         message: publication ? "The render could not be published." : "The render failed.",
-        ...(frame !== undefined && Number.isSafeInteger(frame) && frame >= 0 ? { frame } : {}),
+        ...(isFrameNumber(frame) ? { frame } : {}),
       });
     } else {
       this.#record(active, outcome);
@@ -137,8 +141,20 @@ export class RenderQueue {
 
   #updateProgress(id: RenderJobId, { phase, renderedFrames, totalFrames, percentage }: RenderJobProgress): boolean {
     const active = this.#rendering;
-    if (active?.id !== id || active.state !== "rendering" || active.progress.phase === "publication") return false;
-    this.#rendering = { ...active, progress: { phase, renderedFrames, totalFrames, percentage } };
+    if (active?.id !== id || active.state !== "rendering") return false;
+    if (active.progress.phase === "publication") return phase === "publication";
+
+    const total = isFrameNumber(totalFrames) ? totalFrames : undefined;
+    const validRendered = isFrameNumber(renderedFrames) && (total === undefined || renderedFrames <= total);
+    this.#rendering = {
+      ...active,
+      progress: {
+        phase,
+        ...(validRendered ? { renderedFrames } : {}),
+        ...(total !== undefined ? { totalFrames: total } : {}),
+        ...(percentage !== undefined && percentage >= 0 && percentage <= 100 ? { percentage } : {}),
+      },
+    };
     return true;
   }
 
