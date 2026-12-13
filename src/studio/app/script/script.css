@@ -21,9 +21,23 @@
   background: var(--color-selected);
 }
 
+.script-scene summary {
+  min-height: var(--target);
+  padding-block: var(--space-1);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.script-scene summary:hover {
+  background: var(--color-raised);
+}
+
+.script-scene-status {
+  display: block;
+}
+
 .script-stale {
   color: var(--color-warning);
-  margin: var(--space-1) 0;
 }
 
 .script-form textarea {

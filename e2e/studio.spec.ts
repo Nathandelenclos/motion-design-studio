@@ -298,7 +298,8 @@ test("reflows the workspace and navigates its inspector with the keyboard", asyn
     expect(bottom.y).toBeGreaterThan(right.y);
     expect([bottom.x, bottom.x + bottom.width]).toEqual([left.x, right.x + right.width]);
 
-    const agent = inspector.getByRole("tab", { name: "Agent" });
+    const tabs = inspector.getByRole("tablist", { name: "Inspector sections" });
+    const agent = tabs.getByRole("tab", { name: "Agent" });
     const details = inspector.getByRole("tab", { name: "Details" });
     await expect(agent).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("tabpanel")).toHaveCount(1);
@@ -1289,14 +1290,19 @@ for (const appearance of ["Dark", "Light"]) {
       await page.getByRole("link", { name: "Open video Hello, motion" }).click();
       await page.getByRole("tab", { name: "Script" }).click();
       const script = page.getByRole("region", { name: "Script", exact: true });
-      const opening = script.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "intro", exact: true }) });
-      const ending = script.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "product-shot" }) });
+      const opening = script.getByRole("listitem").filter({ has: page.getByText("intro", { exact: true }) });
+      const ending = script.getByRole("listitem").filter({ has: page.getByText("product-shot", { exact: true }) });
       await expect(opening).toHaveAttribute("aria-current", "true");
+      await expect(opening.getByRole("textbox", { name: "Narration" })).toBeVisible();
+      await expect(ending.getByRole("textbox", { name: "Narration" })).toBeHidden();
       const frame = page.getByRole("textbox", { name: "Frame" });
       await expect(frame).toBeEnabled();
       await frame.fill("9999");
       await frame.press("Enter");
       await expect(ending).toHaveAttribute("aria-current", "true");
+      await expect(ending.getByRole("textbox", { name: "Narration" })).toBeVisible();
+      await expect(opening.getByRole("textbox", { name: "Narration" })).toBeHidden();
+      await opening.locator("summary").filter({ hasText: /^intro/ }).press("Enter");
       const narration = opening.getByRole("textbox", { name: "Narration" });
       await narration.fill('New <narration> "line"');
       await narration.press("Tab");
@@ -1327,6 +1333,73 @@ for (const appearance of ["Dark", "Light"]) {
     }
   });
 }
+
+test("keeps the focused Script editor open as playback advances", async ({ page }) => {
+  const project = await fixture(page);
+  try {
+    await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    const scriptTab = page.getByRole("tab", { name: "Script" });
+    await scriptTab.click();
+    const script = page.getByRole("tabpanel", { name: "Script" });
+    const opening = script.getByRole("textbox", { name: "Narration for intro" });
+    const ending = script.getByRole("textbox", { name: "Narration for product-shot" });
+    await expect(opening).toBeVisible();
+    await expect(ending).toBeHidden();
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await opening.fill("Editing during playback");
+    await expect(ending).toBeVisible();
+    await expect(opening).toBeFocused();
+    await scriptTab.focus();
+    await expect(opening).toBeHidden();
+    await expect(scriptTab).toBeFocused();
+    await script.locator("summary").filter({ hasText: /^intro/ }).press("Enter");
+    await expect(opening).toHaveValue("Editing during playback");
+  } finally {
+    await project.close();
+  }
+});
+
+test("restores focus when a Script scene disappears only if its editor had focus", async ({ page }) => {
+  const project = await fixture(page, false, async (root) => {
+    const videoPath = join(root, "videos/example/video.json");
+    const video = JSON.parse(await readFile(videoPath, "utf8"));
+    await writeFile(videoPath, JSON.stringify({ ...video, musicBeds: [] }));
+  });
+  try {
+    await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    const scriptTab = page.getByRole("tab", { name: "Script" });
+    await scriptTab.click();
+    const script = page.getByRole("tabpanel", { name: "Script" });
+    await expect(script.getByText("product-shot", { exact: true })).toBeVisible();
+    const details = page.getByRole("tab", { name: "Details" });
+    await details.click();
+
+    const original = await readFile(project.script, "utf8");
+    const saved = JSON.parse(original);
+    saved.scenes.pop();
+    saved.scenes[0].intent = "Reloaded intent";
+    await writeFile(project.script, JSON.stringify(saved));
+
+    await expect(page.getByLabel("Intent for intro", { exact: true }))
+      .toHaveValue("Reloaded intent");
+    await expect(details).toBeFocused();
+    await scriptTab.click();
+    await expect(script.getByText("product-shot", { exact: true })).toHaveCount(0);
+    await expect(scriptTab).toBeFocused();
+
+    await writeFile(project.script, original);
+    const ending = script.locator("summary").filter({ hasText: /^product-shot/ });
+    await ending.click();
+    const narration = script.getByRole("textbox", { name: "Narration for product-shot" });
+    await narration.focus();
+    await expect(narration).toBeFocused();
+    await writeFile(project.script, JSON.stringify(saved));
+    await expect(narration).toHaveCount(0);
+    await expect(script.getByRole("heading", { name: "Script", exact: true })).toBeFocused();
+  } finally {
+    await project.close();
+  }
+});
 
 test("undoes a Studio comment from the command palette with accessible confirmation", async ({ page }) => {
   const project = await fixture(page);
@@ -1442,7 +1515,7 @@ test("Studio undo shortcut preserves the script draft and refuses an external re
     await page.getByRole("link", { name: "Open video Hello, motion" }).click();
     await page.getByRole("tab", { name: "Script" }).click();
     const scene = page.getByRole("region", { name: "Script", exact: true })
-      .getByRole("listitem").filter({ has: page.getByRole("heading", { name: "intro", exact: true }) });
+      .getByRole("listitem").filter({ has: page.getByText("intro", { exact: true }) });
     const narration = scene.getByRole("textbox", { name: "Narration" });
     await narration.fill("New narration");
     await scene.getByRole("button", { name: "Save scene" }).click();
@@ -1480,11 +1553,16 @@ test("keeps a Studio script draft and preserves external edits to untouched fiel
     await page.getByRole("tab", { name: "Script" }).click();
     const script = page.getByRole("region", { name: "Script", exact: true });
     const scene = script.getByRole("listitem").filter({
-      has: page.getByRole("heading", { name: "intro", exact: true }),
+      has: page.getByText("intro", { exact: true }),
     });
     const narration = scene.getByRole("textbox", { name: "Narration for intro" });
     const intent = scene.getByRole("textbox", { name: "Intent for intro" });
     await narration.fill("My draft");
+    const summary = scene.locator("summary").filter({ hasText: /^intro/ });
+    await summary.press("Space");
+    await expect(narration).toBeHidden();
+    await summary.press("Space");
+    await expect(narration).toHaveValue("My draft");
     const frame = page.getByRole("textbox", { name: "Frame", exact: true });
     await frame.fill("3");
     await frame.press("Enter");
@@ -1526,12 +1604,13 @@ test("keeps a second Studio scene draft saveable after saving the first", async 
     await page.getByRole("tab", { name: "Script" }).click();
     const script = page.getByRole("region", { name: "Script", exact: true });
     const first = script.getByRole("listitem").filter({
-      has: page.getByRole("heading", { name: "intro", exact: true }),
+      has: page.getByText("intro", { exact: true }),
     });
     const second = script.getByRole("listitem").filter({
-      has: page.getByRole("heading", { name: "product-shot" }),
+      has: page.getByText("product-shot", { exact: true }),
     });
     await first.getByRole("textbox", { name: "Narration for intro" }).fill("First draft");
+    await second.getByText("product-shot", { exact: true }).click();
     const narration = second.getByRole("textbox", { name: "Narration for product-shot" });
     await narration.fill("Second draft");
 
@@ -1583,13 +1662,13 @@ test("undoes a script edit and preserves an already stale narration clip", async
     await page.getByRole("link", { name: "Open video Hello, motion" }).click();
     await page.getByRole("tab", { name: "Script" }).click();
     const scene = page.getByRole("region", { name: "Script", exact: true }).getByRole("listitem").filter({
-      has: page.getByRole("heading", { name: "intro", exact: true }),
+      has: page.getByText("intro", { exact: true }),
     });
     const narration = scene.getByRole("textbox", { name: "Narration for intro" });
     await expect(narration).toHaveValue("Original");
     const badge = scene.getByText("Narration clip: Stale");
     const ending = page.getByRole("region", { name: "Script", exact: true })
-      .getByRole("listitem").filter({ has: page.getByRole("heading", { name: "product-shot", exact: true }) });
+      .getByRole("listitem").filter({ has: page.getByText("product-shot", { exact: true }) });
     const staleEnding = ending.getByText("Narration clip: Stale");
     await expect(badge).toHaveCount(0);
     await expect(staleEnding).toBeVisible();
@@ -1633,7 +1712,7 @@ test("retains Studio script drafts when the video becomes unavailable or the use
     await page.getByRole("tab", { name: "Script" }).click();
     await expect(narration).toHaveValue("Unsaved text");
     const scene = script.getByRole("listitem").filter({
-      has: page.getByRole("heading", { name: "intro", exact: true }),
+      has: page.getByText("intro", { exact: true }),
     });
     await scene.getByRole("button", { name: "Discard draft" }).click();
     await expect(narration).toHaveValue("");
