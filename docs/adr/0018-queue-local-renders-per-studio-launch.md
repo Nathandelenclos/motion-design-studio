@@ -4,13 +4,13 @@ Date: 2026-12-13
 
 ## Status
 
-Accepted
+Accepted (Nathan Delenclos, maintainer decision on MDS-65, 2026-12-13)
 
 ## Context and problem
 
 The CLI waits for `render` to finish and chooses a free export name. Studio needs to return control while the video renders, let the user queue another video and show the outcome after a browser reconnect. A queued job may wait long enough for an existing export to change after the user confirms its replacement.
 
-[ADR-0007](0007-expose-commands-to-the-studio-through-a-loopback-api-with-a-launch-token.md) anticipates a job ID, progress events and cancellation. [ADR-0015](0015-restrict-browser-network-access-during-renders.md) and [ADR-0016](0016-launch-one-configured-agent-from-studio.md) keep renders off the Studio and agent allowlists because scene code runs with incomplete network isolation. Studio must keep render start disabled until the maintainer accepts the exception below.
+[ADR-0007](0007-expose-commands-to-the-studio-through-a-loopback-api-with-a-launch-token.md) anticipates a job ID, progress events and cancellation. [ADR-0015](0015-restrict-browser-network-access-during-renders.md) and [ADR-0016](0016-launch-one-configured-agent-from-studio.md) keep renders off the Studio and agent allowlists because scene code runs with incomplete network isolation. Studio will expose render start when MDS-82 adds the Studio commands.
 
 ## Decision criteria
 
@@ -70,7 +70,7 @@ Immediately before writing, recheck both revisions or expected absences. A confl
 
 ### Studio access and network limits
 
-The proposed exception to ADR-0015 and ADR-0016 covers only Studio-initiated jobs in trusted local projects. Under ADR-0007, expose three Studio-only catalog commands for both discovery and dispatch. `render-start` runs code and writes project files, `render-cancel` accepts a job ID from this launch and `render-queue` reads the snapshot. Reject foreign job IDs. Keep raw `render` and `check` unavailable to Studio and agents. Grant agents no queue access.
+The exception to ADR-0015 and ADR-0016 covers only Studio-initiated jobs in trusted local projects. Under ADR-0007, expose three Studio-only catalog commands for both discovery and dispatch. `render-start` runs code and writes project files, `render-cancel` accepts a job ID from this launch and `render-queue` reads the snapshot. Reject foreign job IDs. Keep raw `render` and `check` unavailable to Studio and agents. Grant agents no queue access.
 
 Keep loopback binding, exact `Host`, the launch bearer token and bounded JSON. Require the exact Studio `Origin` on all three commands. [Preview messages](0006-host-the-studio-in-a-custom-spa-with-a-preview-compiled-by-rspack.md) affect display only. Send coalesced, versioned progress on authenticated `/api/events`. Read a fresh snapshot on reconnect. Keep launch credentials, approval tokens and provider keys out of worker inputs, including inherited environment variables, and out of events and logs.
 
