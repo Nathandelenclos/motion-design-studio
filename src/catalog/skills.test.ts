@@ -16,8 +16,9 @@ const sourceDirectory = new URL("../../skills/", import.meta.url);
 const skills = (await readdir(sourceDirectory, { withFileTypes: true }))
   .filter((entry) => entry.isDirectory())
   .map((entry) => entry.name);
-const shellBlock = /^```sh\n([\s\S]*?)^```/gm;
-const cliExample = /(?:^|[\s;&|])motion-design-studio ([a-z-]+)([^\n;&|]*)/gm;
+const shellBlock = /^```(?:sh|bash|shell|zsh)\n([\s\S]*?)^```/gm;
+const inlineCommand = /`((?:npm exec --offline -- )?motion-design-studio [^`\n]+)`/g;
+const cliExample = /(?:^|[\s;&|])motion-design-studio ([a-z][a-z0-9-]*)(?=\s|$)([^\n;&|]*)/gm;
 
 function readSkill(name: string) {
   return readFile(new URL(`${name}/SKILL.md`, sourceDirectory), "utf8");
@@ -61,6 +62,7 @@ describe("user-facing skill sources", () => {
           "storyboard",
           "render",
           "create-video",
+          "voice",
         ]),
       );
       expect(
@@ -89,9 +91,8 @@ describe("user-facing skill sources", () => {
 
   it.each(skills)("%s invokes shipped catalog commands", async (name) => {
     const source = await readSkill(name);
-    const examples = [...source.matchAll(shellBlock)].flatMap(([, shell]) => [
-      ...shell.matchAll(cliExample),
-    ]);
+    const snippets = [...source.matchAll(shellBlock), ...source.matchAll(inlineCommand)];
+    const examples = snippets.flatMap(([, snippet]) => [...snippet.matchAll(cliExample)]);
     expect(examples.length).toBeGreaterThan(0);
     for (const [, command, args] of examples) {
       expect(Object.hasOwn(commands, command)).toBe(true);
@@ -102,6 +103,13 @@ describe("user-facing skill sources", () => {
         ).toBe(true);
       }
     }
+  });
+
+  it("references packaged skills from the create-video workflow", async () => {
+    const source = await readSkill("create-video");
+    const references = [...source.matchAll(/\]\(\.\.\/([^/]+)\/SKILL\.md\)/g)];
+    expect(references).toHaveLength(5);
+    for (const [, name] of references) expect(skills).toContain(name);
   });
 
   it.each([
