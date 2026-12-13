@@ -116,7 +116,12 @@ export function Studio({ client }: { client: StudioClient }) {
             />
           </StudioErrorBoundary>
         ) : screen === "Settings" ? (
-          <SettingsScreen client={client} budget={budget} videos={project?.videos} appearance={appearance} />
+          <SettingsScreen
+            client={client}
+            budget={budget}
+            videos={project?.videos ?? (projectReadError === undefined ? undefined : null)}
+            appearance={appearance}
+          />
         ) : project ? (
           screen === "Render" ? (
             <ShellEmptyState />

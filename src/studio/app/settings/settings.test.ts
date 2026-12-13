@@ -34,6 +34,16 @@ describe("Settings values", () => {
     expect(html).toContain("Theme files missing.");
   });
 
+  it.each([
+    [undefined, '<p role="status">Loading video settings…</p>'],
+    [null, "<p>Video settings unavailable.</p>"],
+  ] as const)("distinguishes loading video settings from a failed read", (videos, message) => {
+    const html = renderToStaticMarkup(createElement(ProjectSettings, {
+      budget: undefined, videos, theme: { status: "missing" },
+    }));
+    expect(html).toContain(message);
+  });
+
   it("shows render defaults per video and summarizes the theme", () => {
     const html = renderToStaticMarkup(createElement(ProjectSettings, {
       videos: [{ id: "test", title: "Test", format: { width: 1080, height: 1920 }, fps: 24, codec: "gif", durationInFrames: 100 }],

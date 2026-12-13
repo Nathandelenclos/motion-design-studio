@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import type { Settings, StudioClient, Video } from "../client.js";
 import { BudgetGauge } from "../shell/index.js";
 import { AppearanceSelect, type AppearanceControls, ShortcutList } from "./controls.js";
@@ -44,7 +44,7 @@ export function ComputerSettings({ agent, providers }: Omit<Computer, "scope">) 
 }
 
 export function ProjectSettings({ theme, budget, videos }: {
-  theme: Project["theme"]; budget: Budget | null | undefined; videos?: Video[];
+  theme: Project["theme"]; budget: Budget | null | undefined; videos?: Video[] | null;
 }) {
   return (
     <>
@@ -53,7 +53,8 @@ export function ProjectSettings({ theme, budget, videos }: {
       </SettingsCard>
       <SettingsCard title="Render defaults">
         <p>Defined per video in <code>video.json</code>.</p>
-        {videos === undefined ? <p>Video settings unavailable.</p> : videos.length === 0 ? <p>No videos available.</p> : (
+        {videos === undefined ? <p role="status">Loading video settings…</p> :
+          videos === null ? <p>Video settings unavailable.</p> : videos.length === 0 ? <p>No videos available.</p> : (
           <dl>
             {videos.map(({ id, title, format, fps, codec }) => (
               <div key={id}>
@@ -77,13 +78,19 @@ export function ProjectSettings({ theme, budget, videos }: {
 }
 
 function ScopedSettings({ client, scope, budget, videos }: {
-  client: StudioClient; scope: Settings["scope"]; budget: Budget | null | undefined; videos?: Video[];
+  client: StudioClient; scope: Settings["scope"]; budget: Budget | null | undefined; videos?: Video[] | null;
 }) {
   const { result, retry } = useSettings(client, scope);
+  const status = useRef<HTMLParagraphElement>(null);
   if (!result) return (
     <div>
-      <p role="status">{result === null ? "Settings unavailable." : "Loading settings…"}</p>
-      {result === null && <button type="button" onClick={retry}>Retry settings</button>}
+      <p ref={status} role="status" tabIndex={-1}>{result === null ? "Settings unavailable." : "Loading settings…"}</p>
+      {result === null && (
+        <button type="button" onClick={() => {
+          status.current?.focus();
+          retry();
+        }}>Retry settings</button>
+      )}
     </div>
   );
   return result.scope === "computer" ? <ComputerSettings {...result} /> : (
@@ -92,12 +99,12 @@ function ScopedSettings({ client, scope, budget, videos }: {
 }
 
 export function SettingsScreen({ client, budget, videos, appearance }: {
-  client: StudioClient; budget: Budget | null | undefined; videos?: Video[]; appearance: AppearanceControls;
+  client: StudioClient; budget: Budget | null | undefined; videos?: Video[] | null; appearance: AppearanceControls;
 }) {
   const [scope, setScope] = useState<Settings["scope"]>("computer");
   return (
-    <div className="settings">
-      <h1>Settings</h1>
+    <section className="settings" aria-labelledby="settings-heading">
+      <h1 id="settings-heading">Settings</h1>
       <fieldset className="settings-scope">
         <legend>Settings scope</legend>
         <label><input type="radio" name="settings-scope" checked={scope === "computer"} onChange={() => setScope("computer")} /> This computer</label>
@@ -112,6 +119,6 @@ export function SettingsScreen({ client, budget, videos, appearance }: {
           </>
         )}
       </div>
-    </div>
+    </section>
   );
 }

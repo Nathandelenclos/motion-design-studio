@@ -484,6 +484,7 @@ test("Settings retries the selected scope and ignores an obsolete response", asy
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const finished = Promise.withResolvers<void>();
+  const releaseRetry = Promise.withResolvers<void>();
   let computerReads = 0;
   let projectReads = 0;
   try {
@@ -501,32 +502,66 @@ test("Settings retries the selected scope and ignores an obsolete response", asy
         } finally {
           finished.resolve();
         }
-      } else if (route.request().postDataJSON().scope === "project" && ++projectReads === 1) {
-        await route.fulfill({ status: 500, json: { message: "Internal fixture error" } });
+      } else if (route.request().postDataJSON().scope === "project") {
+        if (++projectReads === 1) {
+          await route.fulfill({ status: 500, json: { message: "Internal fixture error" } });
+        } else {
+          await releaseRetry.promise;
+          await route.continue();
+        }
       } else {
         await route.continue();
       }
     });
-    const main = page.getByRole("main");
+    const settings = page.getByRole("region", { name: "Settings", exact: true });
     await page.getByRole("link", { name: "Settings", exact: true }).click();
-    await expect(main.getByRole("status")).toHaveText("Loading settings…");
+    await expect(settings.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+    const status = settings.getByRole("status");
+    await expect(status).toHaveText("Loading settings…");
     await started.promise;
-    await main.getByRole("radio", { name: "This computer" }).press("ArrowRight");
-    await expect(main.getByRole("radio", { name: "Project" })).toBeChecked();
-    await expect(main.getByRole("status")).toHaveText("Settings unavailable.");
-    await main.getByRole("button", { name: "Retry settings" }).press("Enter");
-    await expect(main.getByRole("heading", { name: "Render defaults" })).toBeVisible();
+    await settings.getByRole("radio", { name: "This computer" }).press("ArrowRight");
+    await expect(settings.getByRole("radio", { name: "Project" })).toBeChecked();
+    await expect(status).toHaveText("Settings unavailable.");
+    await settings.getByRole("button", { name: "Retry settings" }).press("Enter");
+    await expect(status).toHaveText("Loading settings…");
+    await expect(status).toBeFocused();
+    releaseRetry.resolve();
+    await expect(settings.getByRole("heading", { name: "Render defaults" })).toBeVisible();
     release.resolve();
     await finished.promise;
-    await expect(main.getByRole("heading", { name: "Render defaults" })).toBeVisible();
-    await expect(main.getByText("Agent settings invalid.")).toHaveCount(0);
+    await expect(settings.getByRole("heading", { name: "Render defaults" })).toBeVisible();
+    await expect(settings.getByText("Agent settings invalid.")).toHaveCount(0);
     expect(projectReads).toBe(2);
 
-    await main.getByRole("radio", { name: "This computer" }).click();
-    await expect(main.getByRole("heading", { name: "Providers & keys" })).toBeVisible();
+    await settings.getByRole("radio", { name: "This computer" }).click();
+    await expect(settings.getByRole("heading", { name: "Providers & keys" })).toBeVisible();
     expect(computerReads).toBe(2);
   } finally {
     release.resolve();
+    releaseRetry.resolve();
+    await project.close();
+  }
+});
+
+test("Settings shows video defaults loading while the project read is pending", async ({ page }) => {
+  const project = await fixture(page);
+  const releaseProject = Promise.withResolvers<void>();
+  try {
+    await page.route("**/api/commands/studio-project", async (route) => {
+      await releaseProject.promise;
+      await route.continue();
+    });
+    await page.reload();
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
+    const settings = page.getByRole("region", { name: "Settings", exact: true });
+    await settings.getByRole("radio", { name: "Project", exact: true }).check();
+    await expect(settings.getByRole("heading", { name: "Render defaults" })).toBeVisible();
+    await expect(settings.getByRole("status").filter({ hasText: "Loading video settings…" })).toBeVisible();
+    await expect(settings.getByText("Video settings unavailable.")).toHaveCount(0);
+    releaseProject.resolve();
+    await expect(settings.getByText(/fps · h264/)).toBeVisible();
+  } finally {
+    releaseProject.resolve();
     await project.close();
   }
 });
