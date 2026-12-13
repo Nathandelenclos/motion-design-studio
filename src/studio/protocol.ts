@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { musicFilePath } from "../music/index.js";
+import { soundEffectFilePattern } from "../shared/index.js";
 
 const frame = z.int().nonnegative();
 export const waveformBins = 512;
 const audioPath = z.union([
   musicFilePath,
+  z.string().regex(soundEffectFilePattern),
   z.string().regex(/^videos\/[a-z0-9-]+\/audio\/narration-[a-z0-9-]+\.wav$/),
 ]);
 export const playbackRate = z.union([z.literal(-2), z.literal(-1), z.literal(1), z.literal(2)]);
@@ -62,6 +64,18 @@ export type StudioMessage = z.infer<typeof studioMessage>;
 export type PreviewMessage = z.infer<typeof previewMessage>;
 export type PlaybackRate = z.infer<typeof playbackRate>;
 export type LoadPreview = Extract<StudioMessage, { type: "load" }>;
+
+export function loadPreviewMessage(
+  { video, scenes, audio, tokens, sounds }: Pick<LoadPreview, "scenes" | "audio" | "tokens" | "sounds"> & {
+    video: Pick<LoadPreview, "fps" | "durationInFrames"> & { format: Pick<LoadPreview, "width" | "height"> };
+  },
+  frame: number,
+): LoadPreview {
+  return {
+    type: "load", ...video.format, fps: video.fps, durationInFrames: video.durationInFrames,
+    scenes, audio: audio.map(({ path, duration }) => ({ path, duration })), tokens, sounds, frame,
+  };
+}
 
 export function receiveMessage<T>(
   event: Pick<MessageEvent, "origin" | "source" | "data">,

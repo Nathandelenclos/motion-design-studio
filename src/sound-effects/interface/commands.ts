@@ -1,19 +1,22 @@
 import { z } from "zod";
 import { CommandError } from "../../catalog/command.js";
+import { maxSoundEffectDuration } from "../application/ports/sound-effect-generator.js";
 import { type GenerateSoundEffectUseCase, SoundEffectError } from "../application/use-cases/generate-sound-effect.js";
 
 const inputSchema = z.strictObject({
   text: z.string().trim().min(1).max(500),
-  durationSeconds: z.number().min(0.5).max(30),
+  durationSeconds: z.number().min(0.5).max(maxSoundEffectDuration),
   take: z.int().positive().optional(),
   estimateOnly: z.boolean().optional(),
   maxCost: z.int().nonnegative().optional(),
 });
 const outputSchema = z.strictObject({
   estimate: z.int().nonnegative(),
-  path: z.string().optional(),
-  durationSeconds: z.number().positive().optional(),
-  chargedOverEstimate: z.boolean().optional(),
+  result: z.strictObject({
+    path: z.string(),
+    durationSeconds: z.number().positive(),
+    chargedOverEstimate: z.boolean().optional(),
+  }).optional(),
 });
 
 type Scope = Parameters<GenerateSoundEffectUseCase["execute"]>[1] & {

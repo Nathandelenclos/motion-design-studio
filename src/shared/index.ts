@@ -7,3 +7,4 @@ export {
 	readProviderId,
 } from "./domain/provider.js";
 export { isProjectSlug, maxProjectSlugLength, projectSlugPattern } from "./domain/project-slug.js";
+export { soundEffectFilePattern } from "./domain/sound-effect-file-path.js";

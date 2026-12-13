@@ -4,6 +4,7 @@ import {
 } from "../../domain/budget.js";
 import {
 	type PaidCall,
+	isBilledGeneration,
 	readClaim,
 	readPaidCall,
 	SpendingError,
@@ -34,9 +35,7 @@ export class ReservePaidCallsUseCase {
 			if (requests.length === 0) return [];
 			const ledger = store.ledger();
 			if (requireUnspentGeneration && requests.some((request) =>
-				ledger.some((entry) => entry.generationKey === request.generationKey &&
-					entry.outcome !== "uncertain" &&
-					(entry.actualCost ?? entry.estimate) > 0),
+				ledger.some((entry) => isBilledGeneration(entry, request.generationKey)),
 			)) {
 				throw new SpendingError("conflict", "This generation has already been billed. Check the cached output or costs.");
 			}

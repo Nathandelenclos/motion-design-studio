@@ -147,7 +147,9 @@ export function composeSoundEffectGeneration(
     const lookup: PaidOutputLookup = async ({ provider, command, port, generationKey, callId }) => {
       if (command !== "sfx-generate" || port !== "sound-effect-generator" || provider !== generator.provider) return false;
       const effect = await library.read(generationKey).catch(() => undefined);
-      return effect?.callId === callId ? { actualCost: effect.actualCost, usage: effect.usage } : false;
+      return effect?.callId === callId && effect.provider === provider
+        ? { actualCost: effect.actualCost, usage: effect.usage }
+        : false;
     };
     return new GenerateSoundEffectUseCase(generator, library, composeSpending(project, configuration, lookup));
   });

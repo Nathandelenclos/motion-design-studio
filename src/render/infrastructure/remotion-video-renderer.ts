@@ -265,7 +265,9 @@ async function stageAssets(root: string, asset: string, publicDir: string) {
 		recursive: true,
 		async filter(path) {
 			const entry = await lstat(path);
-			if (entry.isFile() || entry.isDirectory()) return true;
+			const [folder, collection] = relative(root, path).split(sep);
+			const soundEffect = folder === "library" && collection === "sfx";
+			if (entry.isDirectory() || (entry.isFile() && (!soundEffect || entry.nlink === 1))) return true;
 			throw new RenderError(
 				"forbidden",
 				"Assets must be regular files or directories.",

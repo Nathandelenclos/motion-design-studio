@@ -265,6 +265,24 @@ describe("the project spending guard", () => {
 		expect((await guard.costs.execute()).reserved).toBe(800_000);
 	});
 
+	it("reconciles an overrun against the grant during recovery exactly once", async () => {
+		const store = new FileSpendingStore(project, configuration);
+		const guard = spending();
+		await guard.grant.execute(cost(900_000));
+		const [permit] = await guard.reserve.execute([request()], unattended);
+		await permit.consume();
+		const recover = createSpending(store, {
+			owner: store.owner,
+			now: () => store.now(),
+			newId: () => store.newId(),
+			isInactive: () => true,
+		}, async () => ({ actualCost: cost(875_000), usage: readUsage({ credits: 5 }) }));
+		await recover.recover.execute();
+		await recover.recover.execute();
+		expect(store.grant()).toMatchObject({ remaining: 25_000, pending: {} });
+		expect(store.ledger()).toHaveLength(1);
+	});
+
 	it("refuses manual settlement of a live owner's call", async () => {
 		const guard = spending();
 		const [permit] = await guard.reserve.execute([request()], confirmed);

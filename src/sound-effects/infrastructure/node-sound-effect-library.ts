@@ -3,9 +3,10 @@ import { constants } from "node:fs";
 import { lstat, mkdir, mkdtemp, open, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { cost, type GenerationKey, wavDurationSeconds } from "../../shared/index.js";
+import { cost, type GenerationKey, readProviderId, wavDurationSeconds } from "../../shared/index.js";
 import { readUsage } from "../../spending/index.js";
-import type { SoundEffectLibrary, SoundEffectReceipt } from "../application/ports/sound-effect-library.js";
+import { soundEffectKey, soundEffectRequestSchema } from "../application/ports/sound-effect-generator.js";
+import type { SoundEffectLibrary } from "../application/ports/sound-effect-library.js";
 import { SoundEffectError } from "../application/use-cases/generate-sound-effect.js";
 
 const segments = ["library", "sfx", "generated"] as const;
@@ -13,6 +14,11 @@ const receiptSchema = z.strictObject({
   callId: z.uuid(),
   actualCost: z.int().nonnegative(),
   usage: z.strictObject({ credits: z.int().nonnegative(), seconds: z.number().positive() }),
+  generationKey: z.string().regex(/^[a-f0-9]{64}$/),
+  provider: z.string(),
+  requestVersion: z.string().min(1),
+  request: soundEffectRequestSchema,
+  size: z.int().positive(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
 });
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -32,7 +38,7 @@ export class NodeSoundEffectLibrary implements SoundEffectLibrary {
         if (error.code !== "ENOENT") throw error;
       });
       if (!info) return;
-      if (!info.isDirectory()) throw blocked();
+      if (!info.isDirectory() || await realpath(path) !== path) throw blocked();
     }
     return path;
   }
@@ -42,10 +48,14 @@ export class NodeSoundEffectLibrary implements SoundEffectLibrary {
     if (!directory) return;
     try {
       const audio = await readArtifact(join(directory, "effect.wav"), 4 * 1024 * 1024);
-      const record = await readArtifact(join(directory, "receipt.json"), 2048);
+      const record = await readArtifact(join(directory, "receipt.json"), 4096);
       const receipt = receiptSchema.parse(JSON.parse(record.toString("utf8")));
-      if (receipt.sha256 !== sha256(audio)) throw new Error("Audio digest mismatch.");
+      const provider = readProviderId(receipt.provider);
+      const expected = soundEffectKey({ provider, requestVersion: receipt.requestVersion }, receipt.request);
+      if (receipt.generationKey !== key || expected !== key || receipt.size !== audio.length ||
+          receipt.sha256 !== sha256(audio)) throw new Error("Audio or generation key mismatch.");
       return {
+        provider,
         callId: receipt.callId,
         actualCost: cost(receipt.actualCost),
         usage: readUsage(receipt.usage),
@@ -58,7 +68,7 @@ export class NodeSoundEffectLibrary implements SoundEffectLibrary {
     }
   }
 
-  async publish(key: GenerationKey, audio: Uint8Array, receipt: SoundEffectReceipt) {
+  async publish(key: GenerationKey, audio: Uint8Array, receipt: Parameters<SoundEffectLibrary["publish"]>[2]) {
     const directory = await this.directory(segments, true);
     if (!directory) throw blocked();
     const staging = await mkdtemp(join(directory, ".effect-"));
@@ -66,7 +76,7 @@ export class NodeSoundEffectLibrary implements SoundEffectLibrary {
       wavDurationSeconds(audio);
       await writeFile(join(staging, "effect.wav"), audio, { flag: "wx", flush: true });
       await writeFile(join(staging, "receipt.json"), JSON.stringify(
-        receiptSchema.parse({ ...receipt, sha256: sha256(audio) }),
+        receiptSchema.parse({ ...receipt, generationKey: key, sha256: sha256(audio), size: audio.length }),
       ), { flag: "wx", flush: true });
       await rename(staging, join(directory, key));
     } finally {
@@ -79,11 +89,13 @@ export class NodeSoundEffectLibrary implements SoundEffectLibrary {
 }
 
 async function readArtifact(path: string, limit: number) {
-  if (!(await lstat(path)).isFile()) throw blocked();
+  const observed = await lstat(path);
+  if (!observed.isFile() || observed.nlink !== 1 || await realpath(path) !== path) throw blocked();
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await file.stat();
-    if (!info.isFile() || info.size > limit) throw blocked();
+    if (!info.isFile() || info.nlink !== 1 || info.ino !== observed.ino || info.dev !== observed.dev ||
+        info.size > limit || await realpath(path) !== path) throw blocked();
     const bytes = Buffer.alloc(info.size + 1);
     const { bytesRead } = await file.read(bytes);
     if (bytesRead !== info.size) throw blocked();

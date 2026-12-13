@@ -105,6 +105,7 @@ export function finishGrantReservation(
 	grant: SpendingGrant | undefined,
 	claim: Claim,
 	refund: boolean,
+	actualCost?: Cost,
 ): SpendingGrant | undefined {
 	if (!grant || grant.id !== claim.grantId) return;
 	const { [claim.callId]: amount, ...pending } = grant.pending;
@@ -112,6 +113,8 @@ export function finishGrantReservation(
 	return {
 		...grant,
 		pending,
-		remaining: refund ? cost(grant.remaining + amount) : grant.remaining,
+		remaining: refund
+			? cost(grant.remaining + amount)
+			: cost(Math.max(0, grant.remaining - Math.max(0, (actualCost ?? amount) - amount))),
 	};
 }

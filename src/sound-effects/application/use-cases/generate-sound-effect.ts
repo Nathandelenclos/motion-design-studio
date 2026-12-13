@@ -6,7 +6,7 @@ import {
   soundEffectKey,
   type SoundEffectRequest,
 } from "../ports/sound-effect-generator.js";
-import type { SoundEffectLibrary } from "../ports/sound-effect-library.js";
+import type { GeneratedSoundEffect, SoundEffectLibrary } from "../ports/sound-effect-library.js";
 
 export class SoundEffectError extends Error {
   constructor(readonly code: "confirmation-required" | "provider-failed" | "provider-outcome-uncertain" | "cancelled" | "check-failed" | "forbidden", message: string) {
@@ -24,6 +24,16 @@ function providerError(kind: ProviderFailureKind) {
     : `Sound effect generation failed (${kind}).`);
 }
 
+function paidResult(estimate: number, quote: number, effect: GeneratedSoundEffect) {
+  return {
+    estimate,
+    result: {
+      path: effect.path, durationSeconds: effect.durationSeconds,
+      ...(effect.actualCost > quote && { chargedOverEstimate: true }),
+    },
+  };
+}
+
 export class GenerateSoundEffectUseCase {
   constructor(
     private readonly generator: SoundEffectGenerator,
@@ -34,6 +44,7 @@ export class GenerateSoundEffectUseCase {
   async prepare({ text, durationSeconds, take = 1 }: { text: string; durationSeconds: number; take?: number }) {
     const request: SoundEffectRequest = {
       text, durationSeconds, model: "eleven_text_to_sound_v2", format: "wav_24000", take,
+      settings: { loop: false, promptInfluence: 0.3 },
     };
     const key = soundEffectKey(this.generator, request);
     const existing = await this.library.read(key);
@@ -52,7 +63,7 @@ export class GenerateSoundEffectUseCase {
     if (scope.signal?.aborted) throw providerError("cancelled");
     const overruns = await this.spending.recover.execute();
     if (existing) {
-      return { estimate, path: existing.path, durationSeconds: existing.durationSeconds, chargedOverEstimate: existing.actualCost > quote || undefined };
+      return paidResult(estimate, quote, existing);
     }
     if (overruns.includes(key)) throw providerError("refused-request");
 
@@ -88,7 +99,7 @@ export class GenerateSoundEffectUseCase {
 
     if (!consumed) {
       await this.spending.release.execute(permit.callId);
-      if ("path" in result) return { estimate: 0, path: result.path, durationSeconds: result.durationSeconds, chargedOverEstimate: result.actualCost > quote || undefined };
+      if ("path" in result) return paidResult(0, quote, result);
       throw providerError(result.kind === "succeeded" ? "refused-request" : result.kind);
     }
     if (!("kind" in result) || result.kind !== "succeeded") {
@@ -99,8 +110,11 @@ export class GenerateSoundEffectUseCase {
     const actualCost = result.usage.cost;
     const usage = readUsage(result.usage.units);
     try {
-      const effect = await this.library.publish(key, result.audio, { callId: permit.callId, actualCost, usage });
-      return { estimate, path: effect.path, durationSeconds: effect.durationSeconds, chargedOverEstimate: actualCost > estimate || undefined };
+      const effect = await this.library.publish(key, result.audio, {
+        callId: permit.callId, actualCost, usage, request,
+        provider: this.generator.provider, requestVersion: this.generator.requestVersion,
+      });
+      return paidResult(estimate, quote, effect);
     } catch {
       throw new SoundEffectError("check-failed", "The provider charged for an effect that could not be cached. Check costs before requesting a new --take.");
     } finally {

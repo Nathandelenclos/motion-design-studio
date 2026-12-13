@@ -121,9 +121,9 @@ export function createGuardedSoundEffectTransport(
 	readKey: () => string | undefined,
 ): SendSoundEffectRequest {
 	const send = createGuardedElevenLabsRequest(fetcher, readKey);
-	return (permit, key, { text, model, durationSeconds }) =>
+	return (permit, key, { text, model, durationSeconds, settings }) =>
 		send(permit, key, "/sound-generation?output_format=wav_24000",
-			{ text, model_id: model, duration_seconds: durationSeconds },
+			{ text, model_id: model, duration_seconds: durationSeconds, loop: settings.loop, prompt_influence: settings.promptInfluence },
 			async (response) => {
 				if (!response.body) throw new Error("Missing audio.");
 				const reader = response.body.getReader();

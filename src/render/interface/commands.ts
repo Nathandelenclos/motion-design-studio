@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { musicDuckingRanges } from "../../mix/index.js";
+import { soundEffectFilePattern } from "../../shared/index.js";
 import { CommandError, studioCommand } from "../../catalog/command.js";
 import { pipelineStates } from "../../project/index.js";
 import { RenderError, type ReportRenderProgress } from "../application/ports/video-renderer.js";
@@ -142,7 +143,7 @@ const audioPlacement = {
 };
 const audioTrackItem = z.discriminatedUnion("track", [
   z.strictObject({ ...audioPlacement, track: z.literal("narration") }),
-  z.strictObject({ ...audioPlacement, track: z.literal("sound-effects") }),
+  z.strictObject({ ...audioPlacement, path: z.string().regex(soundEffectFilePattern), track: z.literal("sound-effects") }),
   z.strictObject({
     ...audioPlacement,
     track: z.literal("music"),

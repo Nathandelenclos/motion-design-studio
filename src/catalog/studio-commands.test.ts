@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { loadPreviewMessage, receiveMessage, studioMessage } from "../studio/protocol.js";
 import { composeStudio } from "./compose.js";
 
 const temporary: string[] = [];
@@ -20,6 +21,9 @@ describe("Studio project commands", () => {
     await writeFile(join(root, "library", "music", "cue.wav"), "");
     await mkdir(join(root, "library", "sfx"));
     await writeFile(join(root, "library", "sfx", "impact.wav"), "");
+    const generated = `library/sfx/generated/${"a".repeat(64)}/effect.wav`;
+    await mkdir(join(root, generated, ".."), { recursive: true });
+    await writeFile(join(root, generated), "");
     await writeFile(
       join(root, "library", "music", "library.json"),
       JSON.stringify({
@@ -38,7 +42,10 @@ describe("Studio project commands", () => {
         format: { width: 1920, height: 1080 },
         render: { codec: "h264" },
         musicBeds: [{ trackId: "cue", startSeconds: 1, endSeconds: 4 }],
-        soundEffects: [{ path: "library/sfx/impact.wav", cue: "impact", sceneId: "ending", durationInFrames: 8 }],
+        soundEffects: [
+          { path: "library/sfx/impact.wav", cue: "impact", sceneId: "ending", durationInFrames: 8 },
+          { path: generated, frame: 2, durationInFrames: 3 },
+        ],
       }),
     );
     const scene = {
@@ -76,7 +83,12 @@ describe("Studio project commands", () => {
     expect(preview.audio).toEqual([
       { track: "music", label: "cue.wav", path: "library/music/cue.wav", from: 30, duration: 31, ducking: [] },
       { track: "sound-effects", label: "impact", path: "library/sfx/impact.wav", from: 35, duration: 8 },
+      { track: "sound-effects", label: "effect.wav", path: generated, from: 2, duration: 3 },
     ]);
+    const origin = new URL(preview.url).origin;
+    const iframe = {} as Window;
+    const data = loadPreviewMessage(preview, 0);
+    expect(receiveMessage({ origin, source: iframe, data }, iframe, origin, studioMessage)).toEqual(data);
     await expect(commands["studio-preview"].run({ video: "bad" })).rejects.toMatchObject({
       code: "not-found",
     });

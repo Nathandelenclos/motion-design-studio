@@ -80,6 +80,7 @@ export class PaidCallClaims {
 			(entry.actualCost ?? entry.estimate) === 0 &&
 				entry.usage === undefined &&
 				mayRefundBeforeGeneration(entry.outcome),
+			entry.actualCost,
 		);
 		this.store.release(claim);
 		this.deferred.delete(claim.callId);
@@ -91,9 +92,9 @@ export class PaidCallClaims {
 		this.deferred.delete(claim.callId);
 	}
 
-	#finishGrant(claim: Claim, refund: boolean) {
+	#finishGrant(claim: Claim, refund: boolean, actualCost?: Cost) {
 		if (!claim.grantId) return;
-		const grant = finishGrantReservation(this.store.grant(), claim, refund);
+		const grant = finishGrantReservation(this.store.grant(), claim, refund, actualCost);
 		if (grant) this.store.saveGrant(grant);
 	}
 

@@ -281,8 +281,8 @@ const handlers = {
         take: values.take === undefined ? undefined : Number(values.take),
       }, spendingScope(invocation));
       if (json) return JSON.stringify(result);
-      const warning = result.chargedOverEstimate ? "The provider charge exceeded the estimate. Check costs." : undefined;
-      return [`Estimated cost: ${dollars(result.estimate)}`, result.path, warning].filter(Boolean).join("\n");
+      const warning = result.result?.chargedOverEstimate ? "The provider charge exceeded the estimate. Check costs." : undefined;
+      return [`Estimated cost: ${dollars(result.estimate)}`, result.result?.path, warning].filter(Boolean).join("\n");
     },
   },
   init: {

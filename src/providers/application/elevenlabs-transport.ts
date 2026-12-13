@@ -14,7 +14,10 @@ export type SendTimedSpeechRequest = (
 export type SendSoundEffectRequest = (
 	permit: Permit,
 	key: GenerationKey,
-	request: Readonly<{ text: string; model: string; durationSeconds: number }>,
+	request: Readonly<{
+		text: string; model: string; durationSeconds: number; format: "wav_24000";
+		settings: Readonly<{ loop: boolean; promptInfluence: number }>;
+	}>,
 ) => Promise<
 	| Readonly<{ kind: "received"; credits: number; audio: Uint8Array }>
 	| ProviderFailure

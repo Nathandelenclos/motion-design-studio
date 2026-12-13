@@ -1,6 +1,7 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, link, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import process from "node:process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "../cli/run.js";
 import { createExampleMusic } from "../music/index.js";
@@ -78,9 +79,9 @@ describe("sound effect commands", () => {
       .rejects.toMatchObject({ code: "conflict" });
   });
 
-  it("refuses a symlink without writing the placement", async () => {
+  it.each([["a symlink", symlink], ["a hard link", link]] as const)("refuses %s without writing the placement", async (_name, makeLink) => {
     await writeFile(join(base, "outside.wav"), createExampleMusic().audio);
-    await symlink(join(base, "outside.wav"), join(project, placement.path));
+    await makeLink(join(base, "outside.wav"), join(project, placement.path));
     const document = join(project, "videos", "demo", "video.json");
     const before = await readFile(document, "utf8");
     await expect(commands.sfx.run({ videoSlug: "demo", placement }, { projectRoot: project }))
@@ -88,11 +89,41 @@ describe("sound effect commands", () => {
     expect(await readFile(document, "utf8")).toBe(before);
   });
 
+  it("excludes a video that directly declares a hard-linked sound effect", async () => {
+    const outside = join(base, "outside.wav");
+    await writeFile(outside, createExampleMusic().audio);
+    await link(outside, join(project, placement.path));
+    const document = join(project, "videos", "demo", "video.json");
+    await writeFile(document, JSON.stringify({
+      ...JSON.parse(await readFile(document, "utf8")), soundEffects: [placement],
+    }));
+    const result = await prepareVideoCompositions({ projectDirectory: project });
+    expect(result.videos).toEqual([]);
+    expect(result.errors).toMatchObject([{ fields: [{ path: "soundEffects.0.path" }] }]);
+  });
+
   it("quotes through the CLI without opening a provider call", async () => {
     const output = { log: vi.fn(), error: vi.fn() };
-    await expect(generation.prepare(prompt, { project, configuration })).resolves.toEqual({ estimate: 6000, overwrites: [] });
-    await expect(runCli(["sfx-generate", prompt.text, "--duration", "3", "--estimate-only", "--json"], output, { project, configuration })).resolves.toBe(0);
-    expect(output.log).toHaveBeenCalledWith(JSON.stringify({ estimate: 6000 }));
+    const filesBefore = (await readdir(base, { recursive: true })).sort();
+    const fetcher = vi.fn<typeof fetch>();
+    const original = process.env;
+    const readCredential = vi.fn(() => "synthetic-credential-canary");
+    vi.stubGlobal("fetch", fetcher);
+    process.env = new Proxy(original, {
+      get: (env, name) => name === "ELEVENLABS_API_KEY" ? readCredential() : Reflect.get(env, name),
+    });
+    try {
+      await expect(generation.prepare(prompt, { project, configuration })).resolves.toEqual({ estimate: 6000, overwrites: [] });
+      await expect(runCli(["sfx-generate", prompt.text, "--duration", "3", "--estimate-only", "--json"], output, { project, configuration })).resolves.toBe(0);
+      expect(output.log).toHaveBeenCalledWith(JSON.stringify({ estimate: 60000 }));
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(readCredential).not.toHaveBeenCalled();
+      expect(generate).not.toHaveBeenCalled();
+      expect((await readdir(base, { recursive: true })).sort()).toEqual(filesBefore);
+    } finally {
+      process.env = original;
+      vi.unstubAllGlobals();
+    }
   });
 
   it("refuses to start generation above the caller's ceiling", async () => {
@@ -105,11 +136,14 @@ describe("sound effect commands", () => {
   it("reuses generated local audio", async () => {
     const scope = { project, configuration, confirm };
     const first = await generation.run({ ...prompt, maxCost: 6000 }, scope);
-    expect(first).toMatchObject({ estimate: 6000, path: expect.stringMatching(/^library\/sfx\/generated\/.*\/effect.wav$/), durationSeconds: 3 });
+    expect(first).toEqual({
+      estimate: 6000,
+      result: { path: expect.stringMatching(/^library\/sfx\/generated\/.*\/effect.wav$/), durationSeconds: 3 },
+    });
     await expect(generation.run(prompt, scope)).resolves.toEqual({ ...first, estimate: 0 });
     expect(generate).toHaveBeenCalledOnce();
-    if (!first.path) throw new Error("Missing effect path.");
-    expect(await readFile(join(project, first.path))).toEqual(Buffer.from(createExampleMusic().audio));
+    if (!first.result) throw new Error("Missing effect path.");
+    expect(await readFile(join(project, first.result.path))).toEqual(Buffer.from(createExampleMusic().audio));
   });
 
   it("keeps the paid clip when reported cost exceeds the estimate", async () => {
@@ -122,19 +156,64 @@ describe("sound effect commands", () => {
     });
     const scope = { project, configuration, confirm };
     const result = await generation.run({ ...prompt, maxCost: 6000 }, scope);
-    expect(result).toMatchObject({ chargedOverEstimate: true, path: expect.any(String) });
+    expect(result).toMatchObject({ result: { chargedOverEstimate: true, path: expect.any(String) } });
     await expect(generation.run(prompt, scope)).resolves.toEqual({ ...result, estimate: 0 });
+    expect(generate).toHaveBeenCalledOnce();
+  });
+
+  it("debits an overrun from the unattended grant before authorizing another take", async () => {
+    const scope = { project, configuration };
+    await commands["spending-grant"].run({ usdMicros: 9000 }, { ...scope, confirm });
+    generate.mockImplementationOnce(async (_request, permit) => {
+      await permit.consume();
+      return {
+        kind: "succeeded", audio: createExampleMusic().audio,
+        usage: { cost: cost(9000), units: { credits: 180, seconds: 3 } },
+      };
+    });
+    const request = { ...prompt, maxCost: 6000 };
+    await generation.run(request, scope);
+    const cheaper = composeSoundEffectGeneration({ provider: "elevenlabs", requestVersion: "test", estimate: () => cost(2000), generate });
+    await expect(cheaper.run({ ...request, take: 2 }, scope)).rejects.toMatchObject({ code: "budget-exceeded" });
+    expect(generate).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a copied audio and receipt pair bound to a different prompt", async () => {
+    const scope = { project, configuration, confirm };
+    const request = { ...prompt, maxCost: 6000 };
+    const first = await generation.run(request, scope);
+    const other = { ...request, text: "Different effect" };
+    const second = await generation.run(other, scope);
+    if (!first.result || !second.result) throw new Error("Missing audio.");
+    const target = dirname(join(project, second.result.path));
+    await rm(target, { recursive: true });
+    await cp(dirname(join(project, first.result.path)), target, { recursive: true });
+    await expect(generation.run(other, scope)).rejects.toMatchObject({ code: "check-failed" });
+    expect(generate).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["effect.wav", "receipt.json"])("refuses a cache entry with a hard-linked %s", async (name) => {
+    const scope = { project, configuration, confirm };
+    const request = { ...prompt, maxCost: 6000 };
+    const generated = await generation.run(request, scope);
+    if (!generated.result) throw new Error("Missing audio.");
+    const cacheFile = join(dirname(join(project, generated.result.path)), name);
+    const outside = join(base, name);
+    await writeFile(outside, await readFile(cacheFile));
+    await rm(cacheFile);
+    await link(outside, cacheFile);
+    await expect(generation.run(request, scope)).rejects.toMatchObject({ code: "forbidden" });
     expect(generate).toHaveBeenCalledOnce();
   });
 
   it("can request a distinct take when a billed clip is missing", async () => {
     const scope = { project, configuration, confirm };
     const first = await generation.run({ ...prompt, maxCost: 6000 }, scope);
-    if (!first.path) throw new Error("Missing first take.");
-    await rm(join(project, first.path, ".."), { recursive: true });
+    if (!first.result) throw new Error("Missing first take.");
+    await rm(dirname(join(project, first.result.path)), { recursive: true });
     await expect(generation.run({ ...prompt, maxCost: 6000 }, scope)).rejects.toMatchObject({ code: "conflict" });
     const second = await generation.run({ ...prompt, take: 2, maxCost: 6000 }, scope);
-    expect(second.path).not.toBe(first.path);
+    expect(second.result?.path).not.toBe(first.result.path);
     expect(generate).toHaveBeenCalledTimes(2);
   });
 

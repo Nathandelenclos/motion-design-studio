@@ -25,7 +25,7 @@ motion-design-studio sfx-generate "Soft mechanical click" --duration 1 --estimat
 Ask for approval before generating. Set `--max-cost` to the approved USD micros and respect the project budget and spending grant.
 
 ```sh
-motion-design-studio sfx-generate "Soft mechanical click" --duration 1 --max-cost 2000 --json
+motion-design-studio sfx-generate "Soft mechanical click" --duration 1 --max-cost 60000 --json
 ```
 
-Use the returned local `path` and convert `durationSeconds` into frames at the video's FPS, rounding up. A matching request reuses the cached effect. If billing is uncertain, reconcile the call before retrying. When a billed clip is missing, check costs and request a different `--take` with a new approved ceiling.
+Use the returned local `result.path` and convert `result.durationSeconds` into frames at the video's FPS, rounding up. The estimate reserves the provider's maximum clip duration. A matching request reuses the cached effect. If billing is uncertain, reconcile the call before retrying. When a billed clip is missing, check costs and request a different `--take` with a new approved ceiling.
