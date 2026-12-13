@@ -53,7 +53,7 @@ const signed = (type = "patch", packageManager = "npm_and_yarn") => ({
   commits: [{
     sha: head,
     author: { login: "dependabot[bot]" },
-    committer: { login: "web-flow" },
+      committer: { login: "dependabot[bot]" },
     commit: {
       message: "chore: bump pkg\n\n---\nupdated-dependencies:\n- dependency-name: pkg\n  update-type: version-update:semver-" + type + "\n...\n",
       verification: { verified: true },
@@ -71,7 +71,9 @@ const inputs = (files, rest = {}) => ({
 
 for (const [file, rule] of [
   [".github/workflows/ci.yml", "workflows"],
+  [".GITHUB/workflows/ci.yml", "workflows"],
   ["src/agent-bridge/worker.ts", "runs-code"],
+  ["Src/Agent-Bridge/worker.ts", "runs-code"],
   ["src/render/infrastructure/worker.ts", "runs-code"],
   ["src/render/interface/runs.ts", "runs-code"],
   ["src/catalog/compose.ts", "provider-keys"],
@@ -82,19 +84,27 @@ for (const [file, rule] of [
     "src/" + name + "/infrastructure/provider.ts", "provider-keys",
   ]),
   ["src/project/domain/manifest.ts", "project-format"],
+  ["Src/Project/Domain/manifest.ts", "project-format"],
   ["src/project/infrastructure/file.ts", "project-format"],
   ...[
     "biome.jsonc", "tsconfig.node.json", "vitest.config.ts", "playwright.config.mjs",
-    ".dependency-cruiser.cjs", "scripts/lint-architecture.js", "lefthook.yml",
+    ".dependency-cruiser.cjs", "scripts/lint-architecture.js", "VITEST.config.ts",
+    "src/biome.json", "packages/widget/BIOME.JSONC",
     "commitlint.config.js", ".gitleaks.toml", "osv-scanner.toml",
   ].map(name => [name, "test-lint-config"]),
   ...[
     ".lefthook/pre-commit/check.sh", ".claude/skills/example.md", ".codex/config.toml",
     ".agents/skills/example.md", ".grace/config.json", ".mcp.json", "AGENTS.md", "CLAUDE.md", "mise.toml",
+    "lefthook.yml", "lefthook-local.yml", "lefthook-custom.yml", "Lefthook.yml", ".lefthook.yml", "lefthook.yaml",
+    "lefthook.toml", "lefthook.json", "lefthook.jsonc", ".config/lefthook.yaml", ".lefthook-local.json",
+    ".mise.toml", "mise.local.toml", "Mise.toml", ".config/mise.toml", ".config/mise/config.toml",
+    ".mise/config.toml", "mise/config.toml", "packages/widget/.CONFIG/MISE/conf.d/ci.toml", ".tool-versions",
+    "src/AGENTS.md", "src/CLAUDE.md", "src/Agents.override.md", ".Claude/skills/example.md",
+    "packages/widget/.AGENTS/skills/example.md", ".CODEX/config.toml", ".MCP.json",
   ].map(name => [name, "agent-tooling"]),
   ...[
     "cliff.toml", ".npmrc", "pnpm-workspace.yaml", ".node-version", "pnpm-lock.yaml",
-    "tsdown.config.ts", ".pnpmfile.cjs",
+    "tsdown.config.ts", ".pnpmfile.cjs", "TSDOWN.config.ts", "Package.JSON", "PNPM-LOCK.YAML",
   ].map(name => [name, "release-install"]),
 ]) {
   test(file + " matches " + rule, () => {
@@ -137,6 +147,9 @@ test("a pure source rename can be classified from its paths", () => {
 for (const [description, file] of [
   ["an empty source file", changed("src/ui/empty.ts", "", { status: "added", additions: 0, deletions: 0, patch: undefined })],
   ["a binary source file", changed("src/ui/asset.bin", "", { additions: 0, deletions: 0, patch: undefined })],
+  ["a binary source file with a case variant in the path", changed("Src/ui/asset.bin", "", {
+    additions: 0, deletions: 0, patch: undefined,
+  })],
   ["a missing source patch", changed("src/ui/widget.ts", "", { patch: undefined })],
   ["an incomplete patch hunk", changed("src/ui/widget.ts", "", { patch: "@@ -1,2 +1,2 @@\n-previous\n+next" })],
   ["a patch with missing additions", changed("src/ui/widget.ts", "", { additions: 2 })],
@@ -174,6 +187,7 @@ const dependencyData = {
   manifests: [{ dependencies: { pkg: "1.2.3" } }, { dependencies: { pkg: "1.2.4" } }],
   lockfiles: [beforeLockfile, afterLockfile],
 };
+const botCommit = signed().commits[0];
 
 for (const type of ["minor", "patch"]) {
   test("exempts verified Dependabot npm " + type + " updates", () => {
@@ -185,6 +199,18 @@ for (const [description, proof] of [
   ["a major update", signed("major")],
   ["a non-npm update", signed("patch", "github_actions")],
   ["an unsigned commit", { ...signed(), commits: [commit()] }],
+  ["an unverified bot signature", {
+    ...signed(), commits: [{ ...botCommit, commit: { ...botCommit.commit, verification: { verified: false } } }],
+  }],
+  ["a writer's GitHub-signed squash that preserves bot authorship", {
+    ...signed(), commits: [{ ...botCommit, committer: { login: "web-flow" } }],
+  }],
+  ["a writer's edited commit alongside a verified bot commit", {
+    ...signed(), commits: [
+      { ...botCommit, sha: base },
+      { ...botCommit, committer: { login: "maintainer" } },
+    ],
+  }],
   ["duplicate commits", { ...signed(), commits: [...signed().commits, commit()] }],
   ["a fork", { ...signed(), pr: { ...signed().pr, head: { ...signed().pr.head, repo: { id: 55 } } } }],
 ]) {

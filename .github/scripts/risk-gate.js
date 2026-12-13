@@ -11,13 +11,16 @@ const COUNT = (value) => Number.isSafeInteger(value) && value >= 0;
 const ID = (value) => COUNT(value) && value > 0;
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const paths = [
-  ["workflows", /^\.github\//],
-  ["agent-tooling", /^(?:\.lefthook\/|\.claude\/|\.codex\/|\.agents\/|\.grace\/|\.mcp\.json$|AGENTS\.md$|CLAUDE\.md$|mise\.toml$)/],
-  ["runs-code", /^src\/(?:agent-bridge\/|render\/(?:infrastructure|interface)\/)/],
+  ["workflows", /^\.github\//i],
+  ["agent-tooling", /(?:^|\/)\.(?:lefthook|claude|codex|agents|grace)\//i],
+  ["agent-tooling", /(?:^|\/)(?:\.mcp\.json|AGENTS(?:\.override)?\.md|CLAUDE\.md|\.?lefthook[^/]*\.(?:ya?ml|toml|jsonc?))$/i],
+  ["agent-tooling", /(?:^|\/)(?:\.?mise(?:\.[^/]+)?\.toml$|\.?mise\/|\.tool-versions$)/i],
+  ["runs-code", /^src\/(?:agent-bridge\/|render\/(?:infrastructure|interface)\/)/i],
   ["provider-keys", /^src\/(?:(?:narration|music|sound-effects|assistant)\/infrastructure\/|catalog\/compose\.ts$|.*(?:key|secret|credential))/i],
-  ["project-format", /^src\/project\/(?:domain|infrastructure)\//],
-  ["test-lint-config", /^(?:biome\.json[^/]*|tsconfig[^/]*\.json|(?:vitest|playwright)\.config\.[^/]+|\.dependency-cruiser\.cjs|scripts\/lint-architecture\.js|lefthook\.yml|commitlint\.config\.[^/]+|\.gitleaks[^/]*|osv-scanner\.toml)$/],
-  ["release-install", /^(?:cliff\.toml|\.npmrc|pnpm-workspace\.yaml|\.node-version|tsdown\.config\.[^/]+|\.pnpmfile\.cjs)$/],
+  ["project-format", /^src\/project\/(?:domain|infrastructure)\//i],
+  ["test-lint-config", /(?:^|\/)biome\.json[^/]*$/i],
+  ["test-lint-config", /^(?:tsconfig[^/]*\.json|(?:vitest|playwright)\.config\.[^/]+|\.dependency-cruiser\.cjs|scripts\/lint-architecture\.js|commitlint\.config\.[^/]+|\.gitleaks[^/]*|osv-scanner\.toml)$/i],
+  ["release-install", /^(?:cliff\.toml|\.npmrc|pnpm-workspace\.yaml|\.node-version|tsdown\.config\.[^/]+|\.pnpmfile\.cjs)$/i],
 ];
 const MAX_FILES = 3_000;
 const MAX_COMMITS = 250;
@@ -118,7 +121,7 @@ function npmUpdate(input) {
     commits.length > 0 && commits.some(({ sha }) => sha === pr.head.sha) &&
     new Set(commits.map(({ sha }) => sha)).size === commits.length &&
     commits.every(({ author, committer, commit }) => {
-      if (author?.login !== "dependabot[bot]" || committer?.login !== "web-flow" ||
+      if (author?.login !== "dependabot[bot]" || committer?.login !== "dependabot[bot]" ||
           commit.verification?.verified !== true) return false;
       // Dependabot writes this document into the signed commit message.
       const metadata = commit.message.match(/^---\r?\nupdated-dependencies:\r?\n([\s\S]*?)^\.\.\.\r?$/m);
@@ -166,7 +169,7 @@ export function classify(input) {
 
     const lines = patchAdditions(file);
     const unchanged = additions === 0 && deletions === 0;
-    if (lines === null && !(unchanged && (status === "renamed" || !affected.some((path) => path.startsWith("src/"))))) {
+    if (lines === null && !(unchanged && (status === "renamed" || !affected.some((path) => /^src\//i.test(path))))) {
       add("unreadable-input", filename);
     }
     if (lines?.some((line) => /\b(?:child_process|execa|worker_threads)\b/.test(line))) add("runs-code", filename);
@@ -174,9 +177,10 @@ export function classify(input) {
       add("provider-keys", filename);
     }
 
-    if (affected.includes("package.json")) {
-      if (status !== "modified") {
-        add("release-install", "package.json");
+    const manifestPath = affected.find((path) => path.toLowerCase() === "package.json");
+    if (manifestPath) {
+      if (status !== "modified" || filename !== "package.json") {
+        add("release-install", manifestPath);
       } else {
         requireInput(manifests?.every(object) && manifests.length === 2, "Incomplete package change data.");
         const [before, after] = manifests;
@@ -192,11 +196,12 @@ export function classify(input) {
         if (lines === null) add("release-install", "package.json");
       }
     }
-    if (affected.includes("pnpm-lock.yaml") &&
+    const lockfilePath = affected.find((path) => path.toLowerCase() === "pnpm-lock.yaml");
+    if (lockfilePath &&
         !(exception && lines && lockfiles?.length === 2 &&
           lockfiles.every((lockfile) => /^lockfileVersion: /m.test(lockfile)) &&
           lockfileSettings(lockfiles[0]) === lockfileSettings(lockfiles[1]))) {
-      add("release-install", "pnpm-lock.yaml");
+      add("release-install", lockfilePath);
     }
   }
   if (breaking(pr.title, pr.body ?? "")) add("breaking-change", "pull request");
