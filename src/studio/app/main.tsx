@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
-import { Studio, StudioErrorBoundary } from "./app.js";
+import { Studio } from "./app.js";
+import { StudioErrorBoundary } from "./error-boundary.js";
 import { studioClient, takeLaunchToken } from "./client.js";
 import "./studio.css";
 

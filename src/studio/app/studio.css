@@ -44,6 +44,7 @@
   --color-on-accent: #141a37;
   --color-focus: #ffcf76;
   --color-danger: #ffabb5;
+  --color-warning: #ffd082;
 }
 
 :root[data-appearance="light"] {
@@ -60,6 +61,7 @@
   --color-on-accent: #fff;
   --color-focus: #7a3d00;
   --color-danger: #a42b42;
+  --color-warning: #7b4200;
 }
 
 @media (prefers-color-scheme: light) {
@@ -77,6 +79,7 @@
     --color-on-accent: #fff;
     --color-focus: #7a3d00;
     --color-danger: #a42b42;
+    --color-warning: #7b4200;
   }
 }
 
@@ -390,7 +393,7 @@ dialog::backdrop {
 
 @media (min-width: 72rem) {
   .workspace {
-    grid-template-columns: var(--layout-nav) minmax(0, 1fr) var(--layout-inspector);
+    grid-template-columns: var(--layout-nav) minmax(0, 1.3fr) minmax(var(--layout-inspector), 1fr);
   }
 }
 

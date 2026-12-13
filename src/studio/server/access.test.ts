@@ -150,6 +150,76 @@ describe("Studio loopback access", () => {
     expect(saved.comments.map(({ text }) => text)).toEqual(["First", "Meanwhile", "Second"]);
   });
 
+  it("binds script approval to the exact edit and consumes it once", async () => {
+    const project = await mkdtemp(join(tmpdir(), "mds-script-approval-"));
+    directories.push(project);
+    await mkdir(join(project, "videos", "demo"), { recursive: true });
+    const path = join(project, "videos", "demo", "script.json");
+    const original = JSON.stringify({ $schema: "script", scenes: [
+      { id: "intro", narration: "Before", intent: "", targetDurationSeconds: 1, visualNotes: "" },
+    ] });
+    await writeFile(path, original);
+    const { commands } = composeStudio(project, project, vi.fn());
+    const { revision } = await commands["studio-script"].run({ videoSlug: "demo" });
+    const app = createStudioApp({
+      origin: studio, previewOrigin: preview, token, commands, appDirectory: project,
+      changes: new EventTarget(), authenticated: async () => {},
+    });
+    const input = {
+      videoSlug: "demo", sceneId: "intro", expectedRevision: revision, narration: "After", intent: "",
+    };
+    const write = (value: unknown = input, approval?: string) =>
+      app.request(`${studio}/api/commands/script-write`, {
+        method: "POST",
+        headers: {
+          Host: "127.0.0.1:3100", Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          ...(approval && { "X-Studio-Approval": approval }),
+        },
+        body: JSON.stringify(value),
+      });
+
+    expect((await write({ ...input, expectedRevision: undefined })).status).toBe(400);
+    expect((await write({ videoSlug: "demo", expectedRevision: revision, data: JSON.parse(original) })).status).toBe(400);
+    const oversizedRead = await app.request(`${studio}/api/commands/studio-script`, {
+      method: "POST",
+      headers: {
+        Host: "127.0.0.1:3100", Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ videoSlug: "x".repeat(4096) }),
+    });
+    expect(oversizedRead.status).toBe(413);
+    const prepare = await write();
+    expect(prepare.status).toBe(409);
+    const confirmation = await prepare.json();
+    expect(confirmation).toMatchObject({
+      code: "confirmation-required", message: `Replace videos/demo/script.json at revision ${revision}?`,
+    });
+    expect(await readFile(path, "utf8")).toBe(original);
+    expect((await write({ ...input, narration: "Different" }, confirmation.approval)).status).toBe(409);
+    expect((await write(input, confirmation.approval)).status).toBe(409);
+
+    const { approval } = await (await write()).json();
+    await writeFile(path, `${original}\n`);
+    expect((await write(input, approval)).status).toBe(409);
+    expect(await readFile(path, "utf8")).toBe(`${original}\n`);
+
+    await writeFile(path, original);
+    const expired = await (await write()).json();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120_001);
+    try {
+      expect((await write(input, expired.approval)).status).toBe(409);
+      expect(await readFile(path, "utf8")).toBe(original);
+    } finally {
+      clock.mockRestore();
+    }
+    const ready = await (await write()).json();
+    expect((await write(input, ready.approval)).status).toBe(200);
+    expect(await readFile(path, "utf8")).toBe(original.replace("Before", "After"));
+    expect((await write(input, ready.approval)).status).toBe(409);
+  });
+
   it("blocks embedding the Studio document and binds the real listener to IPv4 loopback", async () => {
     const directory = await mkdtemp(join(tmpdir(), "mds-loopback-"));
     directories.push(directory);
@@ -246,8 +316,10 @@ describe("Studio loopback access", () => {
         "comments",
         "comments-add",
         "comments-resolve",
+        "script-write",
         "studio-preview",
         "studio-project",
+        "studio-script",
       ]);
       const render = await loopbackRequest(
         new URL("/api/commands/render", session.origin),

@@ -117,12 +117,12 @@ function documentError(error: unknown): CommandError {
 }
 
 export class NodeDocumentWriter implements DocumentWriter {
-  async read(projectRoot: string, path: string) {
+  async read(projectRoot: string, path: string, preserveBom = false) {
     try {
       const snapshot = await readFileSnapshot(await documentPath(projectRoot, path));
       if (!snapshot) return null;
       try {
-        const contents = new TextDecoder("utf-8", { fatal: true }).decode(snapshot.bytes);
+        const contents = new TextDecoder("utf-8", { fatal: true, ignoreBOM: preserveBom }).decode(snapshot.bytes);
         return { contents, revision: snapshot.revision };
       } catch {
         throw new CommandError("check-failed", "The document must use UTF-8.");

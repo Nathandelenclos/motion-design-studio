@@ -8,6 +8,7 @@ import {
 type WriteDocument = DocumentTarget & {
   projectRoot: string;
   data: unknown;
+  formattedContents?: string;
   expectedRevision?: string | null;
   confirm?: (message: string) => Promise<boolean>;
 };
@@ -21,8 +22,8 @@ export function revisionConflict(path: string, currentRevision: string | null) {
 export class WriteProjectDocumentUseCase {
   constructor(private readonly writer: DocumentWriter) {}
 
-  async prepare({ projectRoot, path, data }: WriteDocument) {
-    const contents = `${JSON.stringify(data, null, 2)}\n`;
+  async prepare({ projectRoot, path, data, formattedContents }: WriteDocument) {
+    const contents = formattedContents ?? `${JSON.stringify(data, null, 2)}\n`;
     if (new TextEncoder().encode(contents).length > maxDocumentBytes) {
       throw new CommandError("invalid-input", "The document must be at most 1 MiB.");
     }

@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -78,6 +78,44 @@ describe("Studio project commands", () => {
     });
     expect(prepareBundle).toHaveBeenCalledOnce();
     expect(prepareBundle).toHaveBeenCalledWith(expect.objectContaining({ id: "good", fps: 30, durationInFrames: 61 }));
+  });
+
+  it("prepares and saves only the edited scene text in the original formatting", async () => {
+    const root = await mkdtemp(join(tmpdir(), "mds-script-"));
+    temporary.push(root);
+    const folder = join(root, "videos", "good");
+    const path = join(folder, "script.json");
+    await mkdir(folder, { recursive: true });
+    const scene =
+      '{"intent" : "First", "id":"opening","visualNotes":"Keep", "targetDurationSeconds":1e0,"narration":"Before"}';
+    const escapedKey = String.raw`narr\u0061tion`;
+    const original = `\uFEFF{ "scenes": [${scene}, ${scene.replace("opening", "ending").replace("narration", escapedKey)}],\r\n"$schema": "script" }\r\n`;
+    await writeFile(path, original);
+    const { commands } = composeStudio(root, root, vi.fn());
+    const snapshot = await commands["studio-script"].run({ videoSlug: "good" });
+    const input = {
+      videoSlug: "good",
+      sceneId: "ending",
+      expectedRevision: snapshot.revision,
+      narration: 'After "quotes"',
+      intent: "First",
+    };
+
+    await expect(commands["script-write"].prepare?.(input)).resolves.toEqual({
+      path: "videos/good/script.json",
+      currentRevision: snapshot.revision,
+    });
+    expect(await readFile(path, "utf8")).toBe(original);
+    await commands["script-write"].run(input);
+    expect(await readFile(path, "utf8")).toBe(
+      original.replace(
+        `"id":"ending","visualNotes":"Keep", "targetDurationSeconds":1e0,"${escapedKey}":"Before"`,
+        `"id":"ending","visualNotes":"Keep", "targetDurationSeconds":1e0,"${escapedKey}":${JSON.stringify(input.narration)}`,
+      ),
+    );
+    await expect(commands["script-write"].run(input)).rejects.toMatchObject({
+      code: "conflict",
+    });
   });
 
   it("defaults to Dark and persists appearance across launches without writing project files", async () => {

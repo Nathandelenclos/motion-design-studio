@@ -1,4 +1,5 @@
 export {
+  compositionIdPattern,
   PrepareVideoCompositionsUseCase,
   type VideoComposition,
 } from "./application/use-cases/prepare-video-compositions.js";

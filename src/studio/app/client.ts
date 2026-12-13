@@ -8,8 +8,12 @@ type Result<Name extends keyof Commands> = Awaited<ReturnType<Commands[Name]["ru
 export type Project = Result<"studio-project">;
 export type Video = Project["videos"][number];
 export type Preview = Result<"studio-preview">;
+export type ScriptSnapshot = Result<"studio-script">;
+export type EditScene = Input<"script-write">;
 export type Comments = Result<"comments">;
 export type AddComment = Input<"comments-add">;
+
+export class StudioCommandFailure extends Error {}
 
 export class StudioApprovalRequired extends Error {
   constructor(message: string, readonly approval: string) {
@@ -55,7 +59,7 @@ export function studioClient(token: string) {
         ) {
           throw new StudioApprovalRequired(error.message, error.approval);
         }
-        throw new Error(
+        throw new StudioCommandFailure(
           typeof error?.message === "string"
             ? error.message
             : "Studio could not load project data.",
