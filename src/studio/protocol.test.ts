@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { receiveMessage, studioMessage, previewMessage } from "./protocol.js";
+import { receiveMessage, studioMessage, previewMessage, waveformBins } from "./protocol.js";
 
 describe("Preview message boundary", () => {
   const frame = {} as Window;
@@ -43,7 +43,7 @@ describe("Preview message boundary", () => {
   it("only accepts bounded waveform samples from the preview", () => {
     const data = { type: "waveform", clip: 0, peaks: [0, 0.5, 1] };
     expect(receiveMessage({ ...event, data }, frame, origin, previewMessage)).toEqual(data);
-    for (const peaks of [[1.1], [NaN], Array(129).fill(0.5), []]) {
+    for (const peaks of [[1.1], [NaN], Array(waveformBins + 1).fill(0.5), []]) {
       expect(previewMessage.safeParse({ ...data, peaks }).success).toBe(false);
     }
     expect(previewMessage.safeParse({ ...data, clip: -1 }).success).toBe(false);

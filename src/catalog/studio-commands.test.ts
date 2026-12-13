@@ -68,7 +68,7 @@ describe("Studio project commands", () => {
       { id: "ending", from: 31, duration: 30 },
     ]);
     expect(preview.audio).toEqual([
-      { track: "music", label: "cue.wav", path: "library/music/cue.wav", from: 30, duration: 31 },
+      { track: "music", label: "cue.wav", path: "library/music/cue.wav", from: 30, duration: 31, ducking: [] },
     ]);
     await expect(commands["studio-preview"].run({ video: "bad" })).rejects.toMatchObject({
       code: "not-found",

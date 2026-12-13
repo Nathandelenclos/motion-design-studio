@@ -364,7 +364,7 @@ function PreviewArea({
                 : "Loading preview…"}
         </p>
       </section>
-      {loaded && (
+      {loaded ? (
         <Timeline
           preview={loaded.data}
           frame={frame}
@@ -372,9 +372,18 @@ function PreviewArea({
           playing={playing}
           seek={seek}
           comments={history.snapshot?.comments}
+          commentsError={history.error}
+          status={failed ? "Timeline data may be out of date." : loading ? "Updating timeline…" : undefined}
           waveforms={waveforms && waveforms.generation === loaded.generation ? waveforms.peaks : noWaveforms}
           musicDucking={status?.musicDucking ?? 0}
         />
+      ) : (
+        <section className="timeline" aria-labelledby="timeline-title">
+          <h3 id="timeline-title">Timeline</h3>
+          <p className="muted" role="status">
+            {failed ? "Timeline unavailable. Retry the preview." : "Loading timeline…"}
+          </p>
+        </section>
       )}
     </section>
   );

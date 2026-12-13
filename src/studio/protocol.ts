@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { musicFilePath } from "../music/index.js";
 
 const frame = z.int().nonnegative();
-export const waveformBins = 128;
-const audioPath = z.string().regex(
-  /^(?:library\/music\/|videos\/[a-zA-Z0-9\u4e00-\u9fff-]+\/audio\/)(?:[\p{L}\p{N}_][\p{L}\p{N}\p{M}_. -]*\/)*[\p{L}\p{N}_][\p{L}\p{N}\p{M}_. -]*\.(?:wav|mp3|ogg|m4a|aac|flac)$/iu,
-);
+export const waveformBins = 512;
+const audioPath = z.union([
+  musicFilePath,
+  z.string().regex(/^videos\/[a-z0-9-]+\/audio\/narration-[a-z0-9-]+\.wav$/),
+]);
 export const playbackRate = z.union([z.literal(-2), z.literal(-1), z.literal(1), z.literal(2)]);
 export const studioMessage = z.discriminatedUnion("type", [
   z.strictObject({

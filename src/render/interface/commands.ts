@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { musicDuckingRanges } from "../../mix/index.js";
 import { CommandError, studioCommand } from "../../catalog/command.js";
 import { RenderError, type ReportRenderProgress } from "../application/ports/video-renderer.js";
 import type { PreviewVideo } from "../application/ports/preview-bundler.js";
@@ -87,13 +88,20 @@ const scene = z.strictObject({
   from: z.int().nonnegative(),
   duration: z.int().nonnegative(),
 });
-const audioClip = z.strictObject({
-  track: z.enum(["narration", "music"]),
+const audioPlacement = {
   label: z.string(),
   path: z.string(),
   from: z.int().nonnegative(),
   duration: z.int().positive(),
-});
+};
+const audioTrackItem = z.discriminatedUnion("track", [
+  z.strictObject({ ...audioPlacement, track: z.literal("narration") }),
+  z.strictObject({
+    ...audioPlacement,
+    track: z.literal("music"),
+    ducking: z.array(z.strictObject({ start: z.int().nonnegative(), end: z.int().positive() })),
+  }),
+]);
 const manifest = z.object({ name: z.string().regex(/\S/) });
 
 export function studioVideoCommands({
@@ -137,7 +145,7 @@ export function studioVideoCommands({
         video,
         url: z.url(),
         scenes: z.array(scene),
-        audio: z.array(audioClip),
+        audio: z.array(audioTrackItem),
         tokens: z.unknown(),
         sounds: z.unknown(),
       }),
@@ -171,12 +179,13 @@ export function studioVideoCommands({
                 duration: durationInFrames,
               }] : [],
             ),
-            ...(selected.musicBeds ?? []).map(({ file, startFrame, endFrame }) => ({
+            ...(selected.musicBeds ?? []).map((bed) => ({
               track: "music" as const,
-              label: file.split("/").at(-1) ?? file,
-              path: file,
-              from: startFrame,
-              duration: endFrame - startFrame,
+              label: bed.file.split("/").at(-1) ?? bed.file,
+              path: bed.file,
+              from: bed.startFrame,
+              duration: bed.endFrame - bed.startFrame,
+              ducking: musicDuckingRanges(bed, selected.narration ?? []),
             })),
           ],
           ...theme,

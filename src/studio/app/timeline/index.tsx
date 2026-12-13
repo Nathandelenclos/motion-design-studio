@@ -2,11 +2,15 @@ import { type CSSProperties, memo, useEffect, useRef, useState } from "react";
 import type { Comments, Preview } from "../client.js";
 import "./timeline.css";
 
-type Clip = Preview["audio"][number];
+type AudioTrackItem = Preview["audio"][number];
 type Waveforms = Readonly<Partial<Record<number, readonly number[] | null>>>;
 
 function framePosition(frame: number, duration: number) {
   return `${(frame / duration) * 100}%`;
+}
+
+function frameRange(start: number, duration: number) {
+  return `Frames ${start}–${start + duration - 1}`;
 }
 
 function placeInRow(ends: number[], start: number, end: number) {
@@ -23,52 +27,66 @@ const AudioTrack = memo(function AudioTrack({
   duration,
   musicDucking,
 }: {
-  track: Clip["track"];
+  track: AudioTrackItem["track"];
   audio: Preview["audio"];
   waveforms: Waveforms;
   duration: number;
   musicDucking: number;
 }) {
-  const narration = audio.filter((clip) => clip.track === "narration");
-  const clips = audio
-    .map((clip, index) => ({ ...clip, index }))
-    .filter((clip) => clip.track === track)
+  const items = audio
+    .map((item, index) => ({ ...item, index }))
+    .filter((item) => item.track === track)
     .sort((left, right) => left.from - right.from);
   const laneEnds: number[] = [];
   return (
     <div className="timeline-row">
       <span className="timeline-label">{track === "narration" ? "Narration" : "Music"}</span>
       <div className="timeline-axis">
-        {clips.length === 0 && <span className="timeline-empty muted">No clips</span>}
-        {clips.map((clip) => {
-          const end = clip.from + clip.duration;
-          const row = placeInRow(laneEnds, clip.from, end);
-          const peaks = waveforms[clip.index];
+        {items.length === 0 && (
+          <span className="timeline-empty muted">
+            {track === "narration" ? "No narration clips" : "No music beds"}
+          </span>
+        )}
+        {items.map((item) => {
+          const row = placeInRow(laneEnds, item.from, item.from + item.duration);
+          const peaks = waveforms[item.index];
+          const label = `${item.label}, ${frameRange(item.from, item.duration)}`;
           return (
-            <div
-              key={clip.index}
+            <figure
+              key={item.index}
               className="timeline-clip timeline-audio"
+              aria-label={label}
               style={{
-                insetInlineStart: framePosition(clip.from, duration),
-                inlineSize: framePosition(clip.duration, duration),
+                insetInlineStart: framePosition(item.from, duration),
+                inlineSize: framePosition(item.duration, duration),
                 gridRow: row,
               }}
             >
-              <span className="timeline-clip-label" title={clip.label}>
-                {clip.label}
-              </span>
+              <figcaption className="timeline-clip-label" title={label}>
+                <span className="timeline-clip-label">{item.label}</span>
+                <span className="timeline-clip-label">{frameRange(item.from, item.duration)}</span>
+              </figcaption>
               {peaks ? (
                 <svg
-                  viewBox={`0 0 ${peaks.length} 2`}
+                  viewBox={`0 0 ${Math.max(1, peaks.length - 1)} 2`}
                   preserveAspectRatio="none"
                   role="img"
-                  aria-label={`Waveform for ${clip.label}`}
+                  aria-label={`Waveform for ${item.label}`}
                 >
                   <path
                     fill="none"
                     stroke="currentColor"
                     vectorEffect="non-scaling-stroke"
-                    d={`M0 1H${peaks.length}${peaks.map((peak, index) => `M${index + 0.5} ${1 - peak}v${peak * 2}`).join("")}`}
+                    d={`M0 1H${Math.max(1, peaks.length - 1)}`}
+                  />
+                  <path
+                    fill="currentColor"
+                    d={`M${peaks.map((peak, index) => `${index} ${1 - peak}`).join(" L")} L${peaks
+                      .map((_, index) => {
+                        const reverse = peaks.length - 1 - index;
+                        return `${reverse} ${1 + peaks[reverse]}`;
+                      })
+                      .join(" L")} Z`}
                   />
                 </svg>
               ) : (
@@ -76,27 +94,21 @@ const AudioTrack = memo(function AudioTrack({
                   {peaks === null ? "Waveform unavailable" : "Loading waveform…"}
                 </span>
               )}
-              {track === "music" &&
+              {item.track === "music" &&
                 musicDucking > 0 &&
-                narration.map((voice) => {
-                  const start = Math.max(clip.from, voice.from);
-                  const stop = Math.min(end, voice.from + voice.duration);
-                  return (
-                    start < stop && (
-                      <span
-                        key={voice.from}
-                        className="timeline-ducking"
-                        role="img"
-                        aria-label={`Ducked from frame ${start} to ${stop - 1}`}
-                        style={{
-                          insetInlineStart: framePosition(start - clip.from, clip.duration),
-                          inlineSize: framePosition(stop - start, clip.duration),
-                        }}
-                      />
-                    )
-                  );
-                })}
-            </div>
+                item.ducking.map(({ start, end }) => (
+                  <span
+                    key={start}
+                    className="timeline-ducking"
+                    role="img"
+                    aria-label={`Ducked from frame ${start} to ${end - 1}`}
+                    style={{
+                      insetInlineStart: framePosition(start - item.from, item.duration),
+                      inlineSize: framePosition(end - start, item.duration),
+                    }}
+                  />
+                ))}
+            </figure>
           );
         })}
       </div>
@@ -111,6 +123,8 @@ export function Timeline({
   playing,
   seek,
   comments,
+  commentsError,
+  status,
   waveforms,
   musicDucking,
 }: {
@@ -120,6 +134,8 @@ export function Timeline({
   playing: boolean;
   seek(frame: number): void;
   comments?: Comments["comments"];
+  commentsError?: string;
+  status?: string;
   waveforms: Waveforms;
   musicDucking: number;
 }) {
@@ -128,32 +144,25 @@ export function Timeline({
   const cursor = useRef<HTMLDivElement>(null);
   const duration = preview.video.durationInFrames;
   const scenes = preview.scenes.filter(({ duration }) => duration > 0);
-  const smallestScene = scenes.reduce(
-    (smallest, scene) => Math.min(smallest, scene.duration),
-    duration,
-  );
-  const axisUnits = Math.max((duration / preview.video.fps) * 2, duration / smallestScene);
-  const pins = new Map<number, number>();
-  for (const { startFrame } of comments ?? []) {
+  const axisUnits = Math.max(1, (duration / preview.video.fps) * 2);
+  const sceneRows: number[] = [];
+  const pins = new Map<number, { open: number; resolved: number }>();
+  for (const { startFrame, status: state } of comments ?? []) {
     if (startFrame < duration) {
-      pins.set(startFrame, (pins.get(startFrame) ?? 0) + 1);
+      const pin = pins.get(startFrame) ?? { open: 0, resolved: 0 };
+      pin[state]++;
+      pins.set(startFrame, pin);
     }
   }
   const pinRows: number[] = [];
   const markerWidth = (2 * duration) / axisUnits;
   const end = duration - 1;
-  const markers = end
-    ? [
-        { label: "Start", frame: 0 },
-        { label: "End", frame: end },
-      ]
-    : [{ label: "Start", frame: 0 }];
-
   useEffect(() => {
     const viewport = scroll.current;
     const axis = cursor.current;
-    if (!follow || !viewport || !axis || (playing && viewport.contains(document.activeElement)))
-      return;
+    if (!follow || !viewport || !axis) return;
+    const focused = document.activeElement;
+    if (playing && viewport.contains(focused) && focused?.matches(":focus-visible")) return;
     const visibleWidth = viewport.clientWidth - axis.offsetLeft;
     const position = (axis.offsetWidth * frame) / duration;
     if (position < viewport.scrollLeft || position >= viewport.scrollLeft + visibleWidth) {
@@ -174,6 +183,11 @@ export function Timeline({
           Follow playhead
         </label>
       </div>
+      {status && (
+        <p className="muted" role="status">
+          {status}
+        </p>
+      )}
       <div ref={scroll} className="timeline-scroll">
         <div
           className="timeline-content"
@@ -189,24 +203,33 @@ export function Timeline({
           <div className="timeline-row">
             <span className="timeline-label">Scenes</span>
             <div className="timeline-axis">
-              {scenes.map(({ id, from, duration: length }) => (
-                <button
-                  key={id}
-                  type="button"
-                  className="timeline-clip timeline-scene"
-                  aria-current={frame >= from && frame < from + length ? "true" : undefined}
-                  aria-label={`${id}, frame ${from}`}
-                  title={`${id} · Frame ${from}`}
-                  disabled={!ready}
-                  style={{
-                    insetInlineStart: framePosition(from, duration),
-                    inlineSize: framePosition(length, duration),
-                  }}
-                  onClick={() => seek(from)}
-                >
-                  {id}
-                </button>
-              ))}
+              {scenes.map(({ id, from, duration: length }) => {
+                const label = `${id}, ${frameRange(from, length)}`;
+                const row = placeInRow(
+                  sceneRows,
+                  from,
+                  from + Math.max(length, duration / axisUnits),
+                );
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className="timeline-clip timeline-scene"
+                    aria-current={frame >= from && frame < from + length ? "true" : undefined}
+                    title={label}
+                    disabled={!ready}
+                    style={{
+                      insetInlineStart: framePosition(from, duration),
+                      inlineSize: framePosition(length, duration),
+                      gridRow: row,
+                    }}
+                    onClick={() => seek(from)}
+                  >
+                    <span className="timeline-clip-label">{id}</span>{" "}
+                    <span className="timeline-clip-label">{frameRange(from, length)}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
           <AudioTrack
@@ -229,35 +252,16 @@ export function Timeline({
               <span className="timeline-empty muted">No timed cues</span>
             </div>
           </div>
-          <div className="timeline-row">
-            <span className="timeline-label">Markers</span>
-            <div className="timeline-axis">
-              {markers.map((marker) => (
-                <button
-                  key={marker.label}
-                  type="button"
-                  className="timeline-marker"
-                  data-end={marker.frame === end && end > 0}
-                  style={{
-                    insetInlineStart: framePosition(marker.frame, duration),
-                  }}
-                  aria-label={`${marker.label}, frame ${marker.frame}`}
-                  disabled={!ready}
-                  onClick={() => seek(marker.frame)}
-                >
-                  {marker.label}
-                </button>
-              ))}
-            </div>
-          </div>
           {pins.size > 0 && (
             <div className="timeline-row">
               <span className="timeline-label">Comments</span>
               <div className="timeline-axis">
                 {[...pins]
                   .sort(([left], [right]) => left - right)
-                  .map(([at, count]) => {
-                    const label = `${count} ${count === 1 ? "comment" : "comments"} at frame ${at}`;
+                  .map(([at, { open, resolved }]) => {
+                    const count = open + resolved;
+                    const state = open && resolved ? "mixed" : resolved ? "resolved" : "open";
+                    const label = `${count} ${count === 1 ? "comment" : "comments"} at frame ${at} (${open} open, ${resolved} resolved)`;
                     const alignEnd = at > duration / 2 && at + markerWidth > duration;
                     const row = placeInRow(
                       pinRows,
@@ -268,7 +272,7 @@ export function Timeline({
                       <button
                         key={at}
                         type="button"
-                        className="timeline-marker timeline-comment-marker"
+                        className="timeline-marker"
                         data-end={alignEnd}
                         style={{
                           insetInlineStart: framePosition(at, duration),
@@ -279,6 +283,9 @@ export function Timeline({
                         disabled={!ready}
                         onClick={() => seek(at)}
                       >
+                        <span aria-hidden="true">
+                          {state === "mixed" ? "◐" : state === "resolved" ? "✓" : "●"}
+                        </span>
                         {count}
                       </button>
                     );
@@ -294,9 +301,13 @@ export function Timeline({
           </div>
         </div>
       </div>
+      {commentsError && (
+        <p className="muted" role="status">
+          Comment markers unavailable. {commentsError}
+        </p>
+      )}
       {musicDucking > 0 &&
-        preview.audio.some((clip) => clip.track === "narration") &&
-        preview.audio.some((clip) => clip.track === "music") && (
+        preview.audio.some((item) => item.track === "music" && item.ducking.length > 0) && (
           <p className="timeline-legend muted">
             <span className="timeline-ducking" /> Music ducked under narration
           </p>

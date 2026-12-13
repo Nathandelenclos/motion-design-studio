@@ -1,1 +1,1 @@
-export { type MusicBed, type NarrationInterval, placeMusicBed } from "./application/music-bed.js";
+export { type MusicBed, musicDuckingRanges, type NarrationInterval, placeMusicBed } from "./application/music-bed.js";

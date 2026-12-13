@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { musicBedVolume } from "./music-bed-volume.js";
+import { musicBedVolume, musicDuckingRanges } from "./music-bed-volume.js";
 
 const bed = {
   startFrame: 10,
@@ -12,6 +12,21 @@ const narration = [
   { startFrame: 12, durationInFrames: 7 },
   { startFrame: 16, durationInFrames: 6 },
 ];
+
+it("clips the ducking ranges to the frames shared by the music bed and narration", () => {
+  expect(
+    musicDuckingRanges(bed, [
+      { startFrame: 0, durationInFrames: 10 },
+      { startFrame: 8, durationInFrames: 5 },
+      { startFrame: 11, durationInFrames: 3 },
+      { startFrame: 30, durationInFrames: 7 },
+      { startFrame: 31, durationInFrames: 9 },
+    ]),
+  ).toEqual([
+    { start: 10, end: 14 },
+    { start: 30, end: 31 },
+  ]);
+});
 
 describe("music bed volume", () => {
   it.each([
