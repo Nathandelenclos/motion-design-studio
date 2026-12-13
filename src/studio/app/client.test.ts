@@ -54,6 +54,64 @@ describe("Studio connection", () => {
     );
   });
 
+  it("disconnects after three retries when each queue snapshot fails", async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const status = vi.fn();
+    const receive = vi.fn();
+    let snapshot = Promise.withResolvers<Response>();
+    const fetch = vi.fn<typeof globalThis.fetch>(async (url, options) => {
+      if (url === "/api/commands/render-queue") return snapshot.promise;
+      snapshot = Promise.withResolvers<Response>();
+      return new Response(new ReadableStream({
+        start(stream) {
+          stream.enqueue(new TextEncoder().encode("event: change\ndata: {}\n\n"));
+          options?.signal?.addEventListener("abort", () => stream.close(), { once: true });
+        },
+      }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    const refresh = () => snapshot.resolve(new Response(null, { status: 500 }));
+    const watching = studioClient("fixture").watch(controller.signal, refresh, status, receive);
+
+    try {
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(fetch.mock.calls.filter(([url]) => url === "/api/commands/render-queue")).toHaveLength(4);
+      expect(status.mock.calls.at(-1)).toEqual(["disconnected"]);
+      expect(receive).not.toHaveBeenCalled();
+    } finally {
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await watching;
+    }
+  });
+
+  it("keeps the connection open after a malformed render queue event", async () => {
+    const controller = new AbortController();
+    const initial = { schemaVersion: 1, revision: 0, available: true, queued: [], rendering: null, recent: [] };
+    const updated = { ...initial, revision: 1 };
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(
+        `event: render-queue\ndata: {invalid\n\nevent: render-queue\ndata: ${JSON.stringify(updated)}\n\n`,
+      ))
+      .mockResolvedValueOnce(Response.json(initial));
+    vi.stubGlobal("fetch", fetch);
+    const status = vi.fn();
+    const receive = vi.fn((snapshot: { revision: number }) => {
+      if (snapshot.revision === updated.revision) controller.abort();
+    });
+    const watching = studioClient("fixture").watch(controller.signal, vi.fn(), status, receive);
+
+    try {
+      await vi.waitFor(() => expect(receive).toHaveBeenLastCalledWith(updated));
+      expect(status).not.toHaveBeenCalledWith("reconnecting");
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      controller.abort();
+      await watching;
+    }
+  });
+
   it("refreshes the queue on reconnect and discards an older snapshot after a newer event", async () => {
     const snapshot = (revision: number) => ({
       schemaVersion: 1, revision, available: true, queued: [], rendering: null, recent: [],

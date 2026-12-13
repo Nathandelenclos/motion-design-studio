@@ -246,23 +246,51 @@ describe("Studio render start approval", () => {
     expect(renderer.render).not.toHaveBeenCalled();
   });
 
-  it("uses the saved GIF target and cancels only jobs from this launch", async () => {
-    const path = "videos/demo/video.json";
-    await write(path, (await readFile(join(project, path), "utf8")).replace("h264", "gif"));
+  async function startRender() {
     const start = await app.post();
     expect(start.status).toBe(200);
     const { id } = await start.json();
+    await vi.waitFor(() => expect(renderer.render).toHaveBeenCalledOnce(), { interval: 1 });
+    return id;
+  }
+
+  afterEach(async () => {
+    release();
+    await app.queue.shutdown();
+  });
+
+  it("uses the saved GIF target", async () => {
+    const path = "videos/demo/video.json";
+    await write(path, (await readFile(join(project, path), "utf8")).replace("h264", "gif"));
+    const id = await startRender();
+
+    const snapshot = await (await app.request("commands/render-queue", {})).json();
+    expect(snapshot.rendering).toMatchObject({ id, target: "videos/demo/out/demo.gif", state: "rendering" });
+  });
+
+  it("makes foreign and unknown jobs indistinguishable when refusing cancellation", async () => {
+    const id = await startRender();
     const fresh = launch();
+
     const foreign = await fresh.request("commands/render-cancel", { id });
     const unknown = await app.request("commands/render-cancel", { id: id.replace(/:1$/, ":2") });
     expect([foreign.status, await foreign.json()]).toEqual([404, await unknown.json()]);
     expect(unknown.status).toBe(404);
+    expect(app.queue.snapshot().rendering).toMatchObject({ id, state: "rendering" });
+  });
+
+  it("starts each launch with an empty render queue", async () => {
+    await startRender();
+    const fresh = launch();
+
     expect(await (await fresh.request("commands/render-queue", {})).json()).toEqual({
       schemaVersion: 1, revision: 0, available: true, queued: [], rendering: null, recent: [],
     });
-    await vi.waitFor(() => expect(renderer.render).toHaveBeenCalledOnce());
-    const snapshot = await (await app.request("commands/render-queue", {})).json();
-    expect(snapshot.rendering).toMatchObject({ id, target: "videos/demo/out/demo.gif", state: "rendering" });
+  });
+
+  it("cancels a job from the current launch and cleans up its files", async () => {
+    const id = await startRender();
+
     expect(await (await app.request("commands/render-cancel", { id })).json()).toEqual({ status: "cancel-requested" });
     release();
     await vi.waitFor(() => expect(app.queue.snapshot().recent[0]?.state).toBe("canceled"));
@@ -294,44 +322,85 @@ describe("Studio render start approval", () => {
     expect(await readdir(outside)).toEqual([]);
   });
 
-  it("coalesces authenticated progress and releases the subscription on disconnect", async () => {
+  async function readEvent(stream: ReadableStreamDefaultReader<Uint8Array>) {
+    return Buffer.from((await stream.read()).value ?? []).toString();
+  }
+
+  async function connectToEvents() {
+    const stream = (await app.request("events")).body?.getReader();
+    if (!stream) throw new Error("Expected event stream.");
+    expect(await readEvent(stream)).toContain("event: change");
+    return stream;
+  }
+
+  function reportProgressBurst() {
+    const { reportProgress } = vi.mocked(renderer.render).mock.calls[0][0];
+    reportProgress({ phase: "rendering", percentage: 20 });
+    reportProgress({ phase: "rendering", percentage: 80 });
+  }
+
+  it("refuses an unauthenticated render event subscription", async () => {
+    using subscribe = vi.spyOn(app.renderEvents, "subscribe");
+    expect((await app.request("events", undefined, { ...app.headers, Authorization: "" })).status).toBe(401);
+    expect(subscribe).not.toHaveBeenCalled();
+  });
+
+  it("coalesces a burst of progress into the latest render queue event", async () => {
+    const stream = await connectToEvents();
+    try {
+      await startRender();
+      reportProgressBurst();
+      expect(await readEvent(stream)).toContain('"percentage":80');
+    } finally {
+      await stream.cancel();
+    }
+  });
+
+  it("releases each render queue subscription when its connection closes", async () => {
     const subscribe = app.renderEvents.subscribe;
     const unsubscribe = vi.fn();
-    using subscription = vi.spyOn(app.renderEvents, "subscribe").mockImplementation((listener) => {
+    using _subscription = vi.spyOn(app.renderEvents, "subscribe").mockImplementation((listener) => {
       const stop = subscribe(listener);
       return () => { stop(); unsubscribe(); };
     });
-    expect((await app.request("events", undefined, { ...app.headers, Authorization: "" })).status).toBe(401);
-    expect(subscription).not.toHaveBeenCalled();
-    let stream = (await app.request("events")).body?.getReader();
-    if (!stream) throw new Error("Expected event stream.");
-    const next = async () => Buffer.from((await stream?.read())?.value ?? []).toString();
+
+    await (await connectToEvents()).cancel();
+    await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledOnce());
+    await (await connectToEvents()).cancel();
+    await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(2));
+  });
+
+  it("recovers the latest render progress after reconnecting", async () => {
+    const initial = await connectToEvents();
     try {
-      expect(await next()).toContain("event: change");
-      expect((await app.post()).status).toBe(200);
-      const fake = vi.mocked(renderer.render);
-      await vi.waitFor(() => expect(fake).toHaveBeenCalledOnce(), { interval: 1 });
-      const { reportProgress } = fake.mock.calls[0][0];
-      reportProgress({ phase: "rendering", percentage: 20 });
-      reportProgress({ phase: "rendering", percentage: 80 });
-      expect(await next()).toContain('"percentage":80');
-      await stream.cancel();
-      await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledOnce());
-      stream = (await app.request("events")).body?.getReader();
-      expect(await next()).toContain("event: change");
-      const reconnected = await app.request("commands/render-queue", {});
-      expect(await reconnected.json()).toMatchObject({ schemaVersion: 1, rendering: { progress: { percentage: 80 } } });
+      await startRender();
+      reportProgressBurst();
+    } finally {
+      await initial.cancel();
+    }
+
+    const reconnected = await connectToEvents();
+    try {
+      const response = await app.request("commands/render-queue", {});
+      expect(await response.json()).toMatchObject({ schemaVersion: 1, rendering: { progress: { percentage: 80 } } });
+    } finally {
+      await reconnected.cancel();
+    }
+  });
+
+  it("delivers completed renders with a project-relative path", async () => {
+    await startRender();
+    const stream = await connectToEvents();
+    try {
       await settled("complete");
-      const terminal = await next();
+      const terminal = await readEvent(stream);
       expect(terminal).toContain("event: render-queue");
       expect(terminal).toContain('"state":"complete"');
       expect(terminal).toContain(`"path":"${media}"`);
       expect(terminal).not.toContain(project);
     } finally {
-      release();
-      await stream?.cancel();
+      await stream.cancel();
     }
-    await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(2));
   });
 });
 

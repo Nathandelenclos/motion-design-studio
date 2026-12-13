@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { composeStudio } from "../../catalog/compose.js";
-import { studioRenderQueueSchema } from "../../render/interface/render-queue-wire.js";
+import { studioRenderQueueSchema } from "../../render/index.js";
 
 type Commands = ReturnType<typeof composeStudio>["commands"];
 type Input<Name extends keyof Commands> = z.input<Commands[Name]["inputSchema"]>;
@@ -150,15 +150,25 @@ export function studioClient(token: string) {
             return status("disconnected");
           }
           if (response.ok && receiveQueue) {
-            void this.readRenderQueue(connectionSignal).then(receiveSnapshot).catch(() => connection.abort());
+            void this.readRenderQueue(connectionSignal).then((snapshot) => {
+              if (connectionSignal.aborted) return;
+              failures = 0;
+              receiveSnapshot(snapshot);
+            }).catch(() => connection.abort());
           }
           await readEvents(response, (event, data) => {
             if (event === "render-queue" && receiveQueue) {
-              const snapshot = studioRenderQueueSchema.safeParse(JSON.parse(data));
+              let payload: unknown;
+              try {
+                payload = JSON.parse(data);
+              } catch {
+                return;
+              }
+              const snapshot = studioRenderQueueSchema.safeParse(payload);
               if (snapshot.success) receiveSnapshot(snapshot.data);
             }
             if (event !== "change" && event !== "comments") return;
-            failures = 0;
+            if (!receiveQueue) failures = 0;
             status("connected");
             refresh(event);
           });

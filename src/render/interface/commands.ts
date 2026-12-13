@@ -19,7 +19,7 @@ import type { CancelRenderJobUseCase } from "../application/use-cases/cancel-ren
 import type { ReadRenderQueueUseCase } from "../application/use-cases/read-render-queue.js";
 import { studioRenderJobId, studioRenderQueueSchema } from "./render-queue-wire.js";
 
-export { studioRenderQueueLimits } from "./render-queue-wire.js";
+export { studioRenderQueueLimits, studioRenderQueueSchema } from "./render-queue-wire.js";
 
 export function studioRenderQueueCommands(cancel: CancelRenderJobUseCase, read: ReadRenderQueueUseCase) {
   const empty = z.strictObject({});
