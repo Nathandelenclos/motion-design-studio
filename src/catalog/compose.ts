@@ -1,10 +1,31 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import process from "node:process";
 import { CreateProjectUseCase, initCommand } from "../project/index.js";
 import { NodeDependencyInstaller } from "../project/infrastructure/node-dependency-installer.js";
 import { NodeProjectDirectory } from "../project/infrastructure/node-project-directory.js";
-
 import { CheckScriptUseCase, scriptCommand } from "../script/index.js";
 import { NodeScriptReader } from "../script/infrastructure/node-script-reader.js";
+import {
+  costsCommand,
+  costsSettleCommand,
+  createSpending,
+  type PaidOutputLookup,
+  spendingGrantCommand,
+} from "../spending/index.js";
+import { FileSpendingStore } from "../spending/infrastructure/file-spending-store.js";
+
+export function composeSpending(
+  project: string,
+  configuration = join(homedir(), ".motion-design-studio"),
+  hasCompletedOutput: PaidOutputLookup = async () => false,
+) {
+  const store = new FileSpendingStore(project, configuration);
+  return createSpending(store, store, hasCompletedOutput);
+}
+
+const openSpending = (scope: { project: string; configuration?: string }) =>
+  composeSpending(scope.project, scope.configuration);
 
 export const commands = {
   script: scriptCommand(new CheckScriptUseCase(new NodeScriptReader())),
@@ -14,4 +35,9 @@ export const commands = {
       new NodeDependencyInstaller(process.env.npm_config_user_agent),
     ),
   ),
+  costs: costsCommand(openSpending),
+  "costs-settle": costsSettleCommand(openSpending),
+  "spending-grant": spendingGrantCommand(openSpending),
 };
+
+export { type Confirm, dollars, readPaidCall, SpendingError } from "../spending/index.js";

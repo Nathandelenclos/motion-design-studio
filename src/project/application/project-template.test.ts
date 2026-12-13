@@ -16,3 +16,13 @@ describe("project template dependencies", () => {
     expect(JSON.parse(files["package.json"]).dependencies).not.toHaveProperty(release.name);
   });
 });
+
+it("advertises an optional budget in integer millionths of a dollar", () => {
+  const { files } = projectTemplate(createProjectManifest("Example"));
+  const schema = JSON.parse(files[".schemas/motion.json"]);
+  expect(schema.required).not.toContain("budget");
+  expect(schema.properties.budget.properties.usdMicros).toMatchObject({
+    type: "integer",
+    minimum: 0,
+  });
+});

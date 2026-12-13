@@ -1,0 +1,16 @@
+export type { PaidOutputLookup } from "./application/ports/spending-store.js";
+export { createSpending, type Spending } from "./application/spending.js";
+export {
+	type PaidCall,
+	readPaidCall,
+	readUsage,
+	type Usage,
+} from "./domain/paid-call.js";
+export {
+	type Confirm,
+	costsCommand,
+	costsSettleCommand,
+	dollars,
+	SpendingError,
+	spendingGrantCommand,
+} from "./interface/commands.js";
