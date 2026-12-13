@@ -29,6 +29,7 @@ export class CommandError extends Error {
       | "provider-outcome-uncertain"
       | "cancelled"
       | "invalid-bake"
+      | "missing-bake"
       | "oversized-bake"
       | "stale-bake",
     message: string,

@@ -21,7 +21,8 @@ npm exec --offline -- motion-design-studio script "$video_slug" --json
 
 5. If the brief requires narration, follow [voice](../voice/SKILL.md) to obtain
    an estimate and ask the user before generating the clips.
-6. Follow [render](../render/SKILL.md) and return the output path and duration.
+6. If the scenes use a physics simulation, follow [bake](../bake/SKILL.md) to prepare its transforms.
+7. Follow [render](../render/SKILL.md) and return the output path and duration.
 
 Theme, script, storyboard and rendering are free of provider charges. For any
 paid asset, wait for the user to approve the provider, asset and cost ceiling.

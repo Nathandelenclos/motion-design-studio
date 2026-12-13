@@ -1,11 +1,14 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+import { chromium, expect, type Page, test } from "@playwright/test";
+import { ensureBrowser, renderFrames, selectComposition } from "@remotion/renderer";
+import { composeVideoRenderer, prepareVideoCompositions } from "../src/catalog/compose.js";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 const cli = fileURLToPath(new URL("../dist/main.mjs", import.meta.url));
@@ -46,7 +49,7 @@ async function fixture(page: Page, empty = false) {
     session = await startStudio(project, join(root, "config")) as Session;
     await page.goto(pathToFileURL(session.startFile).href, { waitUntil: "commit" });
     await expect(page.getByRole("heading", { name: "Videos", exact: true })).toBeVisible();
-    return { close, scene, tokens, directory: project };
+    return { close, project, scene, tokens, directory: project };
   } catch (error) {
     await close();
     throw error;
@@ -287,5 +290,123 @@ test("keeps scene requests inside the preview origin and ignores foreign message
     await expect(appearance).toBeEnabled();
   } finally {
     await project.close();
+  }
+});
+
+const pngHash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+
+// Browser screenshots and Remotion use different PNG encoders on some platforms.
+function pixelHash(page: Page, png: Buffer) {
+  return page.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const canvas = new OffscreenCanvas(image.width, image.height);
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Could not decode PNG pixels.");
+    context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(0, 0, image.width, image.height);
+    return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data))).join(",");
+  }, png.toString("base64"));
+}
+
+test("matches baked physics PNGs in the preview iframe and short renders", async () => {
+  const executable = await ensureBrowser({ logLevel: "error" });
+  if (!("path" in executable)) throw new Error("Remotion Chromium is unavailable.");
+  const browserExecutable = executable.path;
+  const browser = await chromium.launch({ executablePath: browserExecutable });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
+  try {
+    const fixtureProject = await fixture(page);
+    try {
+      const { project, scene } = fixtureProject;
+      const videoFile = join(project, "videos/example/video.json");
+      const scriptFile = join(project, "videos/example/script.json");
+      const video = JSON.parse(await readFile(videoFile, "utf8"));
+      const script = JSON.parse(await readFile(scriptFile, "utf8"));
+      const { width, height } = { width: 320, height: 180 };
+      await writeFile(videoFile, JSON.stringify({ ...video, format: { width, height }, fps: 30, musicBeds: [] }));
+      await writeFile(scriptFile, JSON.stringify({ ...script, scenes: [{
+        ...script.scenes[0], narration: "", targetDurationSeconds: 5,
+      }] }));
+      await writeFile(scene, `import { AbsoluteFill, useCurrentFrame } from "remotion";
+import { useBakedTransform, usePhysicsBake } from "motion-design-studio/runtime";
+export default function Scene() {
+  const frame = useCurrentFrame();
+  const { position } = useBakedTransform(usePhysicsBake(), 0);
+  return <AbsoluteFill data-testid="baked-physics" data-frame={frame} data-height={position[1]} style={{ backgroundColor: "#203040" }}>
+    <div style={{ position: "absolute", width: 24, height: 24, left: 80, top: Math.round(120 - position[1] * 24), backgroundColor: "#99cc22" }} />
+  </AbsoluteFill>;
+}
+`);
+      const physics = join(project, "videos/example/physics");
+      await mkdir(physics, { recursive: true });
+      const simulation = join(physics, "world.mjs");
+      const world = (height: number) => `export default () => ({ gravity: [0, -0.5, 0], bodies: [
+        { type: "dynamic", position: [0, ${height}, 0], collider: { type: "sphere", radius: 0.25 } }
+      ] });`;
+      await writeFile(simulation, world(4));
+      await writeFile(join(physics, "main.json"), JSON.stringify({
+        source: "world.mjs", seed: 1, fps: 30, stepsPerFrame: 2, frameCount: 150,
+      }));
+      const bake = (...options: string[]) => promisify(execFile)(
+        process.execPath, [cli, "bake", "example", "--json", ...options], { cwd: project },
+      );
+      const { revision } = JSON.parse((await bake()).stdout);
+      const { videos } = await prepareVideoCompositions({ projectDirectory: project });
+      expect(videos).toHaveLength(1);
+      const runtime = fileURLToPath(new URL("../dist/runtime.mjs", import.meta.url));
+      const work = join(project, ".physics-test");
+      await mkdir(work);
+      const serveUrl = await composeVideoRenderer(runtime).prepareBundle(project, videos[0], work);
+      const composition = await selectComposition({ serveUrl, id: "example", browserExecutable });
+      const frames = [0, 60, 120];
+      async function render(concurrency: number) {
+        const pngs = new Map<number, Buffer>();
+        await renderFrames({
+          composition, serveUrl, browserExecutable, frames, concurrency, imageFormat: "png", logLevel: "error",
+          outputDir: null, inputProps: {}, onStart() {}, onFrameUpdate() {},
+          onFrameBuffer(png, frame) { pngs.set(frame, png); },
+        });
+        return pngs;
+      }
+      const serial = await render(1);
+      const parallel = await render(2);
+      for (const frame of frames) {
+        expect(pngHash(parallel.get(frame)!)).toBe(pngHash(serial.get(frame)!));
+      }
+      console.log(`Physics render frame 120 SHA-256 ${pngHash(serial.get(120)!)}`);
+
+      await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+      const iframe = page.locator('iframe[title="Video preview"]');
+      await iframe.evaluate((element, dimensions) => {
+        // Align the fixture to physical pixels before comparing Chromium screenshots.
+        Object.assign(element.style, {
+          position: "fixed", top: "0", left: "0", margin: "0", border: "0",
+          width: `${dimensions.width}px`, height: `${dimensions.height}px`,
+        });
+      }, { width, height });
+      const preview = page.frameLocator('iframe[title="Video preview"]').getByTestId("baked-physics");
+      const transportFrame = page.getByRole("textbox", { name: "Frame" });
+      for (const frame of [120, 0, 60, 120]) {
+        await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
+        await transportFrame.fill(String(frame));
+        await transportFrame.press("Enter");
+        await expect(preview).toHaveAttribute("data-frame", String(frame));
+        expect(await preview.boundingBox()).toEqual({ x: 0, y: 0, width, height });
+        expect(await pixelHash(page, await preview.screenshot())).toBe(await pixelHash(page, serial.get(frame)!));
+      }
+
+      await writeFile(simulation, world(2));
+      await expect(page.getByText(/physics bake is stale/i)).toBeVisible();
+      await expect(promisify(execFile)(process.execPath, [cli, "render", "example", "--json"], { cwd: project }))
+        .rejects.toMatchObject({ stderr: expect.stringContaining('"code":"stale-bake"') });
+      await bake("--expected-revision", revision);
+      await expect(preview).toHaveAttribute("data-frame", "120");
+      await expect(preview).toHaveAttribute("data-height", /^-2\./);
+    } finally {
+      await fixtureProject.close();
+    }
+  } finally {
+    await browser.close();
   }
 });

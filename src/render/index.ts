@@ -5,3 +5,4 @@ export {
 export { RenderVideoUseCase } from "./application/use-cases/render-video.js";
 export { renderCommand } from "./interface/commands.js";
 export { studioVideoCommands } from "./interface/commands.js";
+export { RenderError, type StagePhysicsAssets } from "./application/ports/video-renderer.js";

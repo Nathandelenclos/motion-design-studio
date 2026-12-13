@@ -60,7 +60,9 @@ Run `motion-design-studio bake <video-slug> --json` from the project root and co
 confirmation before replacing an existing bake in an interactive terminal. For an unattended
 replacement, supply `--expected-revision` with the current bake file's SHA-256.
 
-`decodePhysicsBake(bytes, fingerprint)` validates and decodes the bake once. Pass the decoded
-object to `useBakedTransform(bake, bodyIndex)` in a Remotion scene. It reads the position and
-quaternion at the current integer frame. Frame zero contains the initial transforms, and body
-indices follow the returned `bodies` array.
+Studio and render validate the bakes declared by the video's manifests and copy the validated
+bytes into each bundle. A missing, invalid or stale bake prevents the scene from loading.
+In a Remotion scene, call `usePhysicsBake("main")` and pass the result to
+`useBakedTransform(bake, bodyIndex)`. It reads the position and quaternion at the current integer
+frame within the scene. Frame zero contains the initial transforms, and body indices follow the
+returned `bodies` array. The preview reloads after you replace the bake.

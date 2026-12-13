@@ -1,11 +1,13 @@
 import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
+import type { BakedPhysicsAsset } from "../../staging/index.js";
 import { RenderError } from "../application/ports/video-renderer.js";
 import type { VideoComposition } from "../application/use-cases/prepare-video-compositions.js";
 
 export async function createRemotionEntry(
 	project: string,
 	video: VideoComposition,
+	physicsBakes: readonly BakedPhysicsAsset[],
 ) {
 	const imports = [
 		'import { Sequence } from "remotion";',
@@ -35,7 +37,7 @@ export async function createRemotionEntry(
 function Video(props) {
   return <>${sequences.join("\n")}</>;
 }
-registerVideoCompositions([${JSON.stringify(video)}], Video, { tokens${sounds ? ", sounds" : ""} });
+registerVideoCompositions([${JSON.stringify(video)}], Video, { tokens${sounds ? ", sounds" : ""}, physicsBakes: ${JSON.stringify(physicsBakes)} });
 `;
 }
 

@@ -27,7 +27,9 @@ import { NodeProjectDirectory } from "../project/infrastructure/node-project-dir
 import {
   PrepareVideoCompositionsUseCase,
   renderCommand,
+  RenderError,
   RenderVideoUseCase,
+  type StagePhysicsAssets,
   studioVideoCommands,
 } from "../render/index.js";
 import { RspackPreviewBundler } from "../render/infrastructure/rspack-preview-bundler.js";
@@ -45,7 +47,7 @@ import {
   spendingGrantCommand,
 } from "../spending/index.js";
 import { FileSpendingStore } from "../spending/infrastructure/file-spending-store.js";
-import { bakeCommand, BakePhysicsUseCase } from "../staging/index.js";
+import { bakeCommand, BakePhysicsUseCase, PhysicsBakeError } from "../staging/index.js";
 import { NodePhysicsBakes } from "../staging/infrastructure/node-physics-bakes.js";
 import { RapierPhysicsSimulator } from "../staging/infrastructure/rapier-physics-simulator.js";
 import { themeCommand, themeWriteCommand } from "../theme/index.js";
@@ -130,11 +132,33 @@ export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"
   ).execute(input);
 };
 
+const physicsBakes = new NodePhysicsBakes();
+const stagePhysics: StagePhysicsAssets = async (...input) => {
+  try {
+    return await physicsBakes.stage(...input);
+  } catch (error) {
+    if (error instanceof PhysicsBakeError) {
+      switch (error.code) {
+        case "missing-bake":
+        case "invalid-bake":
+        case "stale-bake":
+        case "oversized-bake":
+          throw new RenderError(error.code, error.message);
+      }
+    }
+    throw new RenderError("check-failed", "Could not prepare physics bakes.");
+  }
+};
+
+export function composeVideoRenderer(runtime?: string) {
+  return new RemotionVideoRenderer(stagePhysics, runtime);
+}
+
 export const commands = {
   ...review,
-  bake: bakeCommand(new BakePhysicsUseCase(new NodePhysicsBakes(), new RapierPhysicsSimulator())),
+  bake: bakeCommand(new BakePhysicsUseCase(physicsBakes, new RapierPhysicsSimulator())),
   render: renderCommand(
-    new RenderVideoUseCase(prepareVideoCompositions, new RemotionVideoRenderer()),
+    new RenderVideoUseCase(prepareVideoCompositions, composeVideoRenderer()),
   ),
   script: scriptCommand(checkScript, documents),
   "script-write": scriptWriteCommand(writeDocument),
@@ -224,8 +248,8 @@ export function composeStudio(
   };
 }
 
-export function previewBundler(project: string, work: string, entry: string, runtime: string) {
-  return new RspackPreviewBundler(project, work, entry, runtime);
+export function previewBundler(project: string, entry: string, runtime: string) {
+  return new RspackPreviewBundler(project, entry, runtime, stagePhysics);
 }
 
 export const composeMcpCatalog = (project: string, allowedNames?: readonly string[]) =>

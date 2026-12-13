@@ -64,6 +64,7 @@ describe("user-facing skill sources", () => {
           "create-video",
           "voice",
           "apply-comments",
+          "bake",
         ]),
       );
       expect(
@@ -118,7 +119,7 @@ describe("user-facing skill sources", () => {
   it("references packaged skills from the create-video workflow", async () => {
     const source = await readSkill("create-video");
     const references = [...source.matchAll(/\]\(\.\.\/([^/]+)\/SKILL\.md\)/g)];
-    expect(references).toHaveLength(5);
+    expect(references).toHaveLength(6);
     for (const [, name] of references) expect(skills).toContain(name);
   });
 

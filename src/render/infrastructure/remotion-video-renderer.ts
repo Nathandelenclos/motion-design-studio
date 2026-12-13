@@ -17,11 +17,17 @@ import type { BundlerInternals } from "@remotion/bundler";
 import type { RenderMediaOptions } from "@remotion/renderer";
 import {
 	RenderError,
+	type StagePhysicsAssets,
 	type VideoRenderer,
 } from "../application/ports/video-renderer.js";
 import { createRemotionEntry } from "./remotion-entry.js";
 
 export class RemotionVideoRenderer implements VideoRenderer {
+	constructor(
+		private readonly stagePhysics: StagePhysicsAssets,
+		private readonly runtime = fileURLToPath(new URL("./runtime.mjs", import.meta.url)),
+	) {}
+
 	async render({
 		projectDirectory,
 		video,
@@ -38,20 +44,7 @@ export class RemotionVideoRenderer implements VideoRenderer {
 
 		const work = await mkdtemp(join(out, ".render-"));
 		try {
-			const publicDir = join(work, "public");
-			await mkdir(publicDir);
-			for (const asset of [
-				"assets",
-				"library",
-				`videos/${video.id}/audio`,
-				`videos/${video.id}/physics`,
-			]) {
-				await stageAssets(root, asset, publicDir);
-			}
-
-			const entryPoint = join(work, "entry.jsx");
-			await writeFile(entryPoint, await createRemotionEntry(root, video));
-			const { bundle } = await import("@remotion/bundler");
+			const serveUrl = await this.prepareBundle(root, video, work, reportProgress);
 			const { selectComposition, renderMedia } = await import(
 				"@remotion/renderer"
 			);
@@ -62,56 +55,6 @@ export class RemotionVideoRenderer implements VideoRenderer {
 					? gifTiming(video.durationInFrames, video.fps)
 					: undefined;
 
-			reportProgress?.("bundle", 0);
-			let compilationError: string | undefined;
-			const serveUrl = await bundle({
-				entryPoint,
-				outDir: join(work, "bundle"),
-				rootDir: root,
-				publicDir,
-				rspack: true,
-				// Each render generates a fresh entry point.
-				enableCaching: false,
-				ignoreRegisterRootWarning: true,
-				onProgress: (progress) => reportProgress?.("bundle", progress / 100),
-				rspackOverride: (config) => {
-					config.plugins ??= [];
-					config.plugins.push({
-						apply(
-							compiler: ReturnType<
-								typeof BundlerInternals.createRspackCompiler
-							>,
-						) {
-							compiler.hooks.done.tap(
-								"MotionDesignStudioDiagnostics",
-								(stats) => {
-									const error = stats.toJson({ all: false, errors: true })
-										.errors?.[0];
-									if (error)
-										compilationError = describeCompilationError(
-											root,
-											compiler.context,
-											error,
-										);
-								},
-							);
-						},
-					});
-					config.resolve ??= {};
-					config.resolve.alias = {
-						...config.resolve.alias,
-						"motion-design-studio/runtime$": fileURLToPath(
-							new URL("./runtime.mjs", import.meta.url),
-						),
-					};
-					return config;
-				},
-			}).catch(() => {
-				throw new RenderError(
-					"check-failed",
-					compilationError ?? "Could not bundle the video scenes.",
-				);
-			});
 
 			reportProgress?.("render", 0);
 			const browserOptions = {
@@ -156,6 +99,78 @@ export class RemotionVideoRenderer implements VideoRenderer {
 		} finally {
 			await rm(work, { recursive: true, force: true });
 		}
+	}
+
+	async prepareBundle(
+		projectDirectory: string,
+		video: Parameters<VideoRenderer["render"]>[0]["video"],
+		work: string,
+		reportProgress?: Parameters<VideoRenderer["render"]>[0]["reportProgress"],
+	) {
+		const root = await realpath(projectDirectory);
+		const publicDir = join(work, "public");
+		await mkdir(publicDir);
+		for (const asset of [
+			"assets",
+			"library",
+			`videos/${video.id}/audio`,
+		]) {
+			await stageAssets(root, asset, publicDir);
+		}
+
+		const entryPoint = join(work, "entry.jsx");
+		const physicsBakes = await this.stagePhysics(root, video.id, publicDir);
+		await writeFile(entryPoint, await createRemotionEntry(root, video, physicsBakes));
+		const { bundle } = await import("@remotion/bundler");
+		reportProgress?.("bundle", 0);
+		let compilationError: string | undefined;
+		return bundle({
+			entryPoint,
+			outDir: join(work, "bundle"),
+			rootDir: root,
+			publicDir,
+			rspack: true,
+			// Each render generates a fresh entry point.
+			enableCaching: false,
+			ignoreRegisterRootWarning: true,
+			onProgress: (progress) => reportProgress?.("bundle", progress / 100),
+			rspackOverride: (config) => {
+				config.plugins ??= [];
+				config.plugins.push({
+					apply(
+						compiler: ReturnType<
+							typeof BundlerInternals.createRspackCompiler
+						>,
+					) {
+						compiler.hooks.done.tap(
+							"MotionDesignStudioDiagnostics",
+							(stats) => {
+								const error = stats.toJson({ all: false, errors: true })
+									.errors?.[0];
+								if (error)
+									compilationError = describeCompilationError(
+										root,
+										compiler.context,
+										error,
+									);
+							},
+						);
+					},
+				});
+				config.resolve ??= {};
+				config.resolve.alias = {
+					...config.resolve.alias,
+					"motion-design-studio/runtime$": this.runtime,
+				};
+				return config;
+			},
+		}).catch(() => {
+			throw new RenderError(
+				"check-failed",
+				compilationError ?? "Could not bundle the video scenes.",
+			);
+		});
+
 	}
 }
 

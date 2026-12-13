@@ -1,10 +1,27 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { link, lstat, mkdtemp, open, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { z } from "zod";
+import type { BakedPhysicsAsset } from "../application/physics-replay.js";
 import type { BakeTarget, PhysicsBakes, PreparedBake } from "../application/ports/physics-bakes.js";
-import { bakeSize, MAX_BAKE_BYTES, PhysicsBakeError } from "../domain/physics-bake.js";
+import {
+  bakeSize,
+  decodePhysicsBake,
+  MAX_BAKE_BYTES,
+  PhysicsBakeError,
+} from "../domain/physics-bake.js";
 
 const MAX_SOURCE_BYTES = 1024 * 1024;
 const modulePath = z
@@ -67,9 +84,9 @@ async function directoryUnder(root: string, segments: readonly string[]) {
   return path;
 }
 
-async function revisionOf(path: string) {
+async function readBake(path: string) {
   try {
-    return digest(await readFileUpTo(path, MAX_BAKE_BYTES, "bake"));
+    return await readFileUpTo(path, MAX_BAKE_BYTES, "bake");
   } catch (error) {
     if (hasCode(error, "ENOENT")) return null;
     throw error;
@@ -78,6 +95,61 @@ async function revisionOf(path: string) {
 
 export class NodePhysicsBakes implements PhysicsBakes {
   async prepare(target: BakeTarget): Promise<PreparedBake> {
+    const { path, source, bytes } = await this.read(target);
+    return { path, source, revision: bytes === null ? null : digest(bytes) };
+  }
+
+  async stage(
+    projectRoot: string,
+    videoSlug: string,
+    destination: string,
+  ): Promise<readonly BakedPhysicsAsset[]> {
+    const segments = ["videos", videoSlug, "physics"];
+    const files = await directoryUnder(await realpath(projectRoot), segments)
+      .then((directory) => readdir(directory))
+      .catch((error: unknown) => {
+        if (hasCode(error, "ENOENT")) return [];
+        throw new PhysicsBakeError("invalid-bake", `Cannot read ${segments.join("/")}.`);
+      });
+    const assets: BakedPhysicsAsset[] = [];
+    for (const file of files.filter((name) => name.endsWith(".json")).sort()) {
+      const simulation = file.slice(0, -5);
+      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(simulation) || simulation.length > 64) {
+        throw new PhysicsBakeError(
+          "invalid-bake",
+          `Invalid simulation name in ${segments.join("/")}.`,
+        );
+      }
+      try {
+        const { path, source, bytes } = await this.read({ projectRoot, videoSlug, simulation });
+        if (bytes === null)
+          throw new PhysicsBakeError("missing-bake", `Missing ${path}. Run bake first.`);
+        const replay = decodePhysicsBake(bytes, source.fingerprint);
+        if (replay.frameCount !== source.frameCount) {
+          throw new PhysicsBakeError(
+            "invalid-bake",
+            "The physics bake frame count does not match the simulation.",
+          );
+        }
+        const output = join(destination, path);
+        await mkdir(dirname(output), { recursive: true });
+        await writeFile(output, bytes, { flag: "wx" });
+        assets.push({ simulation, path, fingerprint: source.fingerprint });
+      } catch (error) {
+        if (error instanceof PhysicsBakeError) {
+          const code = error.code === "invalid-input" ? "invalid-bake" : error.code;
+          throw new PhysicsBakeError(code, `${segments.join("/")}/${file}: ${error.message}`);
+        }
+        throw new PhysicsBakeError(
+          "invalid-bake",
+          `Could not stage physics for ${segments.join("/")}/${file}.`,
+        );
+      }
+    }
+    return assets;
+  }
+
+  private async read(target: BakeTarget) {
     const root = await realpath(target.projectRoot);
     const segments = ["videos", target.videoSlug, "physics"];
     const directory = await directoryUnder(root, segments);
@@ -132,7 +204,7 @@ export class NodePhysicsBakes implements PhysicsBakes {
     );
     return {
       path: [...segments, file].join("/"),
-      revision: await revisionOf(join(directory, file)),
+      bytes: await readBake(join(directory, file)),
       source: { ...settings, entry, modules, fingerprint },
     };
   }

@@ -13,6 +13,7 @@ export class PhysicsBakeError extends Error {
       | "conflict"
       | "confirmation-required"
       | "invalid-bake"
+      | "missing-bake"
       | "oversized-bake"
       | "stale-bake"
       | "check-failed",

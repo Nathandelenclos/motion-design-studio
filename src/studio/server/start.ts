@@ -71,7 +71,7 @@ export async function startStudio(
   try {
     studio = await listenOnLoopback();
     preview = await listenOnLoopback();
-    const bundler = previewBundler(root, work, beside("./preview.mjs"), beside("./runtime.mjs"));
+    const bundler = previewBundler(root, beside("./preview.mjs"), beside("./runtime.mjs"));
     bundles = new PreviewBundles(
       work,
       `${preview.origin}/${capability}`,
