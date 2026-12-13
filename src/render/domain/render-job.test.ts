@@ -1,16 +1,96 @@
 import { describe, expect, it } from "vitest";
-import { RenderQueue } from "./render-job.js";
+import { type RenderJobProgress, RenderQueue } from "./render-job.js";
 
 describe("render queue state", () => {
   it("keeps a terminal result when a late outcome arrives", () => {
     const queue = new RenderQueue("launch", { queued: 1, recent: 1 });
     const target = "videos/intro/out/video.mp4";
     queue.enqueue(target);
-    queue.startNext();
+    expect(queue.beginPublication("launch:1")).toBe(true);
     queue.finish("launch:1", { state: "complete", path: target });
 
     queue.finish("launch:1", { state: "canceled" });
 
     expect(queue.snapshot().recent).toEqual([{ id: "launch:1", target, state: "complete", path: target }]);
+  });
+
+  it("does not accept completion when cancellation has blocked publication", () => {
+    const queue = new RenderQueue("launch", { queued: 0, recent: 1 });
+    queue.enqueue("intro");
+    queue.cancel("launch:1");
+    expect(queue.beginPublication("launch:1")).toBe(false);
+    queue.finish("launch:1", { state: "complete", path: "intro" });
+    expect(queue.snapshot().recent[0]).toMatchObject({ state: "failed", code: "render-failed" });
+  });
+
+  it("grants publication again to the job already publishing", () => {
+    const queue = new RenderQueue("launch", { queued: 0, recent: 1 });
+    queue.enqueue("intro");
+    expect(queue.beginPublication("launch:1")).toBe(true);
+
+    expect(queue.beginPublication("launch:1")).toBe(true);
+  });
+
+  it("ignores progress once publication has begun", () => {
+    const queue = new RenderQueue("launch", { queued: 0, recent: 1 });
+    queue.enqueue("intro");
+    queue.reportProgress("launch:1", { phase: "rendering", renderedFrames: 20, totalFrames: 20 });
+    queue.beginPublication("launch:1");
+
+    queue.reportProgress("launch:1", { phase: "encoding", percentage: 80 });
+
+    expect(queue.snapshot().rendering?.progress).toStrictEqual({
+      phase: "publication", renderedFrames: 20, totalFrames: 20,
+    });
+  });
+
+  it.each<[string, Partial<RenderJobProgress>, Partial<RenderJobProgress>]>([
+    ["NaN rendered count", { renderedFrames: NaN }, { totalFrames: 20, percentage: 25.5 }],
+    ["negative rendered count", { renderedFrames: -1 }, { totalFrames: 20, percentage: 25.5 }],
+    ["fractional rendered count", { renderedFrames: 0.5 }, { totalFrames: 20, percentage: 25.5 }],
+    ["rendered count above total", { renderedFrames: 21 }, { totalFrames: 20, percentage: 25.5 }],
+    ["NaN total", { totalFrames: NaN }, { renderedFrames: 0, percentage: 25.5 }],
+    ["negative total", { totalFrames: -1 }, { renderedFrames: 0, percentage: 25.5 }],
+    ["fractional total", { totalFrames: 0.5 }, { renderedFrames: 0, percentage: 25.5 }],
+    ["NaN percentage", { percentage: NaN }, { renderedFrames: 0, totalFrames: 20 }],
+    ["percentage below zero", { percentage: -1 }, { renderedFrames: 0, totalFrames: 20 }],
+    ["percentage above 100", { percentage: 101 }, { renderedFrames: 0, totalFrames: 20 }],
+  ])("omits a %s from progress", (_name, invalid, expected) => {
+    const queue = new RenderQueue("launch", { queued: 0, recent: 1 });
+    queue.enqueue("intro");
+
+    queue.reportProgress("launch:1", { phase: "rendering", renderedFrames: 0, totalFrames: 20, percentage: 25.5, ...invalid });
+
+    expect(queue.snapshot().rendering?.progress).toStrictEqual({ phase: "rendering", ...expected });
+  });
+
+  it("reserves immediately when the waiting limit is zero", () => {
+    const queue = new RenderQueue("launch", { queued: 0, recent: 1 });
+    expect(queue.enqueue("intro")).toMatchObject({ ok: true, reserved: { target: "intro" } });
+    expect(queue.snapshot().queued).toEqual([]);
+    expect(queue.enqueue("demo")).toEqual({ ok: false, reason: "queue-full" });
+    queue.finish("launch:1", { state: "canceled" });
+    expect(queue.enqueue("demo")).toMatchObject({ ok: true, reserved: { target: "demo" } });
+  });
+
+  it("reuses waiting capacity after cancellation", () => {
+    const queue = new RenderQueue("launch", { queued: 1, recent: 1 });
+    queue.enqueue("intro");
+    queue.enqueue("demo");
+    expect(queue.enqueue("credits")).toEqual({ ok: false, reason: "queue-full" });
+    expect(queue.cancel("launch:2")).toBe("canceled");
+    expect(queue.enqueue("demo")).toEqual({ ok: true, id: "launch:3" });
+  });
+
+  it("reserves the next waiting job when the active job settles", () => {
+    const queue = new RenderQueue("launch", { queued: 1, recent: 1 });
+    queue.enqueue("intro");
+    queue.enqueue("demo");
+    queue.cancel("launch:2");
+    queue.enqueue("demo");
+
+    expect(queue.finish("launch:1", { state: "canceled" })).toEqual({ id: "launch:3", target: "demo" });
+    expect(queue.snapshot().rendering?.id).toBe("launch:3");
+    expect(queue.snapshot().queued).toEqual([]);
   });
 });
