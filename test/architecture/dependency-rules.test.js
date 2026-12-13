@@ -46,6 +46,7 @@ const cases = [
   ['reports a studio app file that imports a bare core module', 'studio-app-imports-core', 'error browser-no-node-core'],
   ['reports a runtime file that imports infrastructure', 'runtime-imports-infrastructure', 'error browser-no-infrastructure'],
   ['reports runtime value imports from the render application', 'runtime-imports-render', 'error runtime-no-node-entry-points'],
+  ['reports runtime value imports from the script application', 'runtime-imports-script', 'error runtime-no-node-entry-points'],
   ['reports an entry point that imports a context without the catalog', 'cli-imports-context', 'error entry-point-through-catalog'],
   ['reports a circular dependency', 'circular', 'error no-circular'],
   ['warns about an interface file that imports its domain', 'interface-imports-domain', 'warn interface-through-application'],

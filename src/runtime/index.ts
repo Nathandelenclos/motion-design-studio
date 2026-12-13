@@ -1,7 +1,16 @@
 import { type ComponentType, createElement } from "react";
 import { type AnyZodObject, Composition, registerRoot } from "remotion";
 import type { VideoComposition } from "../render/index.js";
+import { readTheme, type Theme, ThemeProvider } from "../theme/interface/remotion/theme-provider.js";
 
+export {
+  readTheme,
+  type Theme,
+  ThemeProvider,
+  ThemeSound,
+  type ThemeTokens,
+  useTheme,
+} from "../theme/interface/remotion/theme-provider.js";
 export type { VideoComposition };
 export type VideoCompositionProps = { video: VideoComposition };
 
@@ -13,8 +22,18 @@ type VideoCompositionsProps = {
 export function registerVideoCompositions(
   videos: readonly VideoComposition[],
   component: ComponentType<VideoCompositionProps>,
+  { tokens, sounds }: { tokens: unknown; sounds?: unknown },
 ): void {
-  registerRoot(VideoCompositions.bind(null, { videos, component }));
+  const theme = readTheme(tokens, sounds);
+  const themedScene = ThemedScene.bind(null, { component, theme });
+  registerRoot(VideoCompositions.bind(null, { videos, component: themedScene }));
+}
+
+function ThemedScene(
+  { component, theme }: { component: ComponentType<VideoCompositionProps>; theme: Theme },
+  props: VideoCompositionProps,
+) {
+  return createElement(ThemeProvider, { theme }, createElement(component, props));
 }
 
 function VideoCompositions({ videos, component }: VideoCompositionsProps) {
@@ -24,13 +43,13 @@ function VideoCompositions({ videos, component }: VideoCompositionsProps) {
       id: video.id,
       component,
       defaultProps: { video },
-      calculateMetadata: () => ({
+      calculateMetadata: ({ props }) => ({
         width: video.format.width,
         height: video.format.height,
         fps: video.fps,
         durationInFrames: video.durationInFrames,
         defaultCodec: video.codec,
-        props: { video },
+        props: { ...props, video },
       }),
     }),
   );

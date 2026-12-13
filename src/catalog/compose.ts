@@ -17,9 +17,6 @@ import {
 } from "../spending/index.js";
 import { FileSpendingStore } from "../spending/infrastructure/file-spending-store.js";
 
-export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"] = (input) =>
-  new PrepareVideoCompositionsUseCase(new NodeVideoFiles()).execute(input);
-
 export function composeSpending(
   project: string,
   configuration = join(homedir(), ".motion-design-studio"),
@@ -32,8 +29,13 @@ export function composeSpending(
 const openSpending = (scope: { project: string; configuration?: string }) =>
   composeSpending(scope.project, scope.configuration);
 
+const checkScript = new CheckScriptUseCase(new NodeScriptReader());
+
+export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"] = (input) =>
+  new PrepareVideoCompositionsUseCase(new NodeVideoFiles(), checkScript).execute(input);
+
 export const commands = {
-  script: scriptCommand(new CheckScriptUseCase(new NodeScriptReader())),
+  script: scriptCommand(checkScript),
   init: initCommand(
     new CreateProjectUseCase(
       new NodeProjectDirectory(),

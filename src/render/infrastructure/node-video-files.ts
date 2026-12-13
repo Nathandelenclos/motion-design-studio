@@ -15,7 +15,7 @@ export class NodeVideoFiles implements VideoFiles {
     for (const slug of slugs) {
       videos.push({
         slug,
-        contents: await readVideoFile(join(directory, slug, "video.json")),
+        contents: await readVideoFile(join(directory, slug)),
       });
     }
     return videos;
@@ -27,7 +27,7 @@ async function videoDirectories(directory: string): Promise<string[] | null> {
     if (!(await lstat(directory)).isDirectory()) return null;
     const entries = await readdir(directory, { withFileTypes: true });
     return entries
-      .filter((entry) => entry.isDirectory())
+      .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
       .map((entry) => entry.name)
       .sort();
   } catch {
@@ -35,8 +35,10 @@ async function videoDirectories(directory: string): Promise<string[] | null> {
   }
 }
 
-async function readVideoFile(path: string): Promise<string | null> {
+async function readVideoFile(directory: string): Promise<string | null> {
   try {
+    if (!(await lstat(directory)).isDirectory()) return null;
+    const path = join(directory, "video.json");
     if (!(await lstat(path)).isFile()) return null;
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
@@ -49,7 +51,7 @@ async function readVideoFile(path: string): Promise<string | null> {
         }),
       );
       if (contents.length > maxVideoFileBytes) return null;
-      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(contents);
+      return new TextDecoder("utf-8", { fatal: true }).decode(contents);
     } finally {
       await file.close();
     }

@@ -1,4 +1,10 @@
 import { videoFileSchema } from "../../../project/index.js";
+import {
+  type CheckScriptUseCase,
+  type Script,
+  ScriptError,
+  sceneDurationSeconds,
+} from "../../../script/index.js";
 import type { VideoFiles } from "../ports/video-files.js";
 
 export type VideoComposition = Readonly<{
@@ -16,7 +22,8 @@ type VideoCompositionError = Readonly<
         | "unreadable-videos-directory"
         | "unreadable-video-file"
         | "invalid-video-slug"
-        | "invalid-video-json";
+        | "invalid-video-json"
+        | "invalid-video-script";
       path: string;
     }
   | {
@@ -33,7 +40,10 @@ type PrepareVideoCompositionsResult = Readonly<{
 }>;
 
 export class PrepareVideoCompositionsUseCase {
-  constructor(private readonly videoFiles: VideoFiles) {}
+  constructor(
+    private readonly videoFiles: VideoFiles,
+    private readonly checkScript: Pick<CheckScriptUseCase, "execute">,
+  ) {}
 
   async execute({
     projectDirectory,
@@ -81,14 +91,36 @@ export class PrepareVideoCompositionsUseCase {
       }
 
       const { title, format, fps, render } = parsed.data;
-      // TODO(MDS-19): Sum the script context's sceneDurationSeconds values, then convert to frames.
+      const scriptPath = `videos/${slug}/script.json`;
+      let script: Script;
+      try {
+        script = await this.checkScript.execute({
+          projectRoot: projectDirectory,
+          videoSlug: slug,
+        });
+      } catch (error) {
+        if (!(error instanceof ScriptError)) throw error;
+        errors.push({ code: "invalid-video-script", path: scriptPath });
+        continue;
+      }
+
+      const durationInSeconds = script.scenes.reduce(
+        (total, scene) => total + sceneDurationSeconds(scene),
+        0,
+      );
+      const durationInFrames = Math.ceil(durationInSeconds * fps);
+      if (!Number.isSafeInteger(durationInFrames)) {
+        errors.push({ code: "invalid-video-script", path: scriptPath });
+        continue;
+      }
+
       videos.push({
         id: slug,
         title,
         format,
         fps,
         codec: render.codec,
-        durationInFrames: fps * 3,
+        durationInFrames,
       });
     }
     return { videos, errors };
