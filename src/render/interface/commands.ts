@@ -7,7 +7,8 @@ import { pipelineStates } from "../../project/index.js";
 import { RenderError, type ReportRenderProgress } from "../application/ports/video-renderer.js";
 import type { PreviewVideo } from "../application/ports/preview-bundler.js";
 import type { CheckVideoUseCase } from "../application/use-cases/check-video.js";
-import { type ReadVideoStatusUseCase, studioPipelineSteps } from "../application/use-cases/read-video-status.js";
+import type { ReadVideoStatusUseCase } from "../application/use-cases/read-video-status.js";
+import { type ReadVideoStatusSummaryUseCase, studioPipelineSteps } from "../application/use-cases/read-video-status-summary.js";
 import {
   compositionIdPattern,
   type PrepareVideoCompositionsUseCase,
@@ -62,7 +63,7 @@ export function statusCommand(status: ReadVideoStatusUseCase) {
   };
 }
 
-export function studioVideoStatusCommand(status: ReadVideoStatusUseCase, projectDirectory: string) {
+export function studioVideoStatusCommand(status: ReadVideoStatusSummaryUseCase, projectDirectory: string) {
   const state = z.enum(pipelineStates);
   return studioCommand(
     "Read the selected video's pipeline status",
@@ -79,7 +80,7 @@ export function studioVideoStatusCommand(status: ReadVideoStatusUseCase, project
     }),
     async ({ videoSlug }) => {
       try {
-        return await status.readSummary({ projectDirectory, videoSlug });
+        return await status.execute({ projectDirectory, videoSlug });
       } catch (error) {
         if (error instanceof RenderError && error.code === "not-found") {
           throw new CommandError("not-found", "Video not found.");

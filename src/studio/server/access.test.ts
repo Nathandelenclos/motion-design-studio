@@ -5,9 +5,10 @@ import { dirname, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStudioApp, createPreviewApp } from "./apps.js";
-import { commands as cliCommands, composeInit, composeStudio, composeVoice } from "../../catalog/compose.js";
+import { commands as cliCommands, composeInit, composeStudio, composeVoice, previewBundler } from "../../catalog/compose.js";
 import { FakeSpeechSynthesizer } from "../../../test/fixtures/fake-speech-synthesizer.js";
 import { writeRenderReceiptFixture } from "../../../test/fixtures/render-receipt.js";
+import { PreviewBundles } from "./preview-bundles.js";
 import { listenOnLoopback, startStudio } from "./start.js";
 import { createStartFile } from "./start-file.js";
 import { z } from "zod";
@@ -51,8 +52,8 @@ describe("Studio video status access", () => {
   const videoSlug = "example";
   const authorization = `Bearer ${token}`;
   const headers = { Host: "127.0.0.1:3100", Authorization: authorization };
-  const prepareBundle = vi.fn();
   let project: string;
+  let bundler: ReturnType<typeof previewBundler>;
   let app: ReturnType<typeof createStudioApp>;
 
   beforeEach(async () => {
@@ -60,8 +61,9 @@ describe("Studio video status access", () => {
     directories.push(temporary);
     project = join(temporary, "project");
     await composeInit({ load: async () => [] }).run({ directory: project, install: false });
-    prepareBundle.mockClear();
-    const { commands } = composeStudio(project, temporary, prepareBundle);
+    bundler = previewBundler(project, join(temporary, "preview.mjs"), join(temporary, "runtime.mjs"));
+    const bundles = new PreviewBundles(temporary, preview, (video, directory) => bundler.build(video, directory));
+    const { commands } = composeStudio(project, temporary, bundles.prepare.bind(bundles));
     app = createStudioApp({
       origin: studio, previewOrigin: preview, token, appDirectory: project,
       changes: new EventTarget(), commands, authenticated: async () => {}, trace: async () => {},
@@ -123,6 +125,7 @@ describe("Studio video status access", () => {
   });
 
   it("verifies the selected video's render receipt without changing inputs or outputs", async () => {
+    using build = vi.spyOn(bundler, "build").mockResolvedValue(undefined);
     const renderFiles = await writeRenderReceiptFixture(project, videoSlug);
     const paths = [...renderFiles, "videos/example/script.json", "videos/example/video.json"];
     const readInputsAndOutputs = () => Promise.all(paths.map((path) => readFile(join(project, path))));
@@ -136,7 +139,7 @@ describe("Studio video status access", () => {
     expect(details.steps).toContainEqual(expect.objectContaining({ step: "render", state: "fresh" }));
     expect(await readInputsAndOutputs()).toEqual(before);
     expect((await readdir(project, { recursive: true })).sort()).toEqual(entries);
-    expect(prepareBundle).not.toHaveBeenCalled();
+    expect(build).not.toHaveBeenCalled();
   });
 
   it("refuses a session without the launch token", async () => {

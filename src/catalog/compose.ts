@@ -48,6 +48,7 @@ import {
   compositionIdPattern,
   PrepareVideoCompositionsUseCase,
   type PreviewVideo,
+  ReadVideoStatusSummaryUseCase,
   ReadVideoStatusUseCase,
   renderCommand,
   RenderError,
@@ -449,7 +450,7 @@ export function composeStudio(
     ...agentCommands(agent),
     "comments-add": bindStudioCommand(studioReview["comments-add"], projectDirectory, undo),
     "comments-resolve": bindStudioCommand(studioReview["comments-resolve"], projectDirectory, undo),
-    "studio-video-status": studioVideoStatusCommand(videoStatus, projectDirectory),
+    "studio-video-status": studioVideoStatusCommand(new ReadVideoStatusSummaryUseCase(videoStatus), projectDirectory),
     ...studioVideoCommands({
       prepare: (videoSlug) => prepareVideoCompositions({ projectDirectory, videoSlug, analyzeMusic: videoSlug !== undefined }),
       readManifest: () => files.read("motion.json"),

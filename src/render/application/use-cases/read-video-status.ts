@@ -5,15 +5,13 @@ import { type CheckScriptUseCase, ScriptError } from "../../../script/index.js";
 import { isProjectSlug } from "../../../shared/index.js";
 import type { BakeVideoTiming, PhysicsBakeStatus } from "../../../staging/index.js";
 import { renderFreshness } from "../../domain/render-fingerprint.js";
-import { duckingFreshness, musicFreshness, reviewFreshness, summarizeVideoStatus } from "../../domain/video-status.js";
+import { duckingFreshness, musicFreshness, reviewFreshness } from "../../domain/video-status.js";
 import type { RenderArtifacts } from "../ports/render-artifacts.js";
 import { RenderError } from "../ports/video-renderer.js";
 import type { VideoFiles } from "../ports/video-files.js";
 import type { PrepareVideoCompositionsUseCase } from "./prepare-video-compositions.js";
 
-export { studioPipelineSteps } from "../../domain/video-status.js";
-
-type VideoStatusInput = { projectDirectory: string; videoSlug: string };
+export type VideoStatusInput = { projectDirectory: string; videoSlug: string };
 type PipelineStep = ReturnType<typeof pipelineStep> & { simulation?: string };
 
 export class ReadVideoStatusUseCase {
@@ -28,11 +26,6 @@ export class ReadVideoStatusUseCase {
     private readonly inspectPhysics: (project: string, video: BakeVideoTiming) => Promise<PhysicsBakeStatus[]>,
     private readonly checkTheme: (project: string) => Promise<boolean>,
   ) {}
-
-  async readSummary(input: VideoStatusInput) {
-    const { videoSlug, steps } = await this.execute(input);
-    return summarizeVideoStatus(videoSlug, steps);
-  }
 
   async execute({ projectDirectory, videoSlug }: VideoStatusInput) {
     const [file] = await this.files.list(projectDirectory, videoSlug) ?? [];
