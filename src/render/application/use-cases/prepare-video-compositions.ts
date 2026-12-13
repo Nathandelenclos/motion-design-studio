@@ -1,5 +1,12 @@
 import { type MusicBed, type NarrationInterval, placeMusicBed } from "../../../mix/index.js";
 import { musicLibraryPath, musicLibrarySchema } from "../../../music/index.js";
+import {
+  type Caption,
+  captionsForScene,
+  estimateWordTimings,
+  type NarrationClip,
+  type WordTiming,
+} from "../../../narration/index.js";
 import { videoFileSchema } from "../../../project/index.js";
 import {
   type CheckScriptUseCase,
@@ -7,6 +14,7 @@ import {
   ScriptError,
   sceneDurationSeconds,
 } from "../../../script/index.js";
+import { endScene } from "../../domain/scene-timing.js";
 import type { VideoFiles } from "../ports/video-files.js";
 
 export const compositionIdPattern = /^[a-zA-Z0-9\u4e00-\u9fff-]+$/;
@@ -18,7 +26,15 @@ export type VideoComposition = Readonly<{
   fps: number;
   codec: "h264" | "gif";
   durationInFrames: number;
-  scenes: readonly Readonly<{ id: string; from: number; durationInFrames: number }>[];
+  scenes: readonly Readonly<{
+    id: string;
+    from: number;
+    durationInFrames: number;
+    wordTimings?: readonly WordTiming[];
+  }>[];
+  captions?: readonly Caption[];
+  burnSubtitles?: boolean;
+  warnings?: readonly string[];
   musicBeds?: readonly MusicBed[];
   narration?: readonly (NarrationInterval & Readonly<{ sceneId?: string; path?: string }>)[];
 }>;
@@ -54,7 +70,7 @@ export class PrepareVideoCompositionsUseCase {
       videoSlug: string,
       sceneId: string,
       narration: string,
-    ) => Readonly<{ path: string; durationSeconds: number }> | undefined,
+    ) => Pick<NarrationClip, "path" | "durationSeconds" | "wordTimings"> | undefined,
   ) {}
 
   async execute({
@@ -117,20 +133,34 @@ export class PrepareVideoCompositionsUseCase {
         continue;
       }
 
-      let durationInSeconds = 0;
-      let durationInFrames = 0;
+      let end = { seconds: 0, frame: 0 };
       const narration: NonNullable<VideoComposition["narration"]>[number][] = [];
+      const captions: Caption[] = [];
+      const warnings: string[] = [];
       const scenes = script.scenes.map((scene) => {
-        const from = durationInFrames;
-        const clip = scene.narration.trim() ? this.readNarration(slug, scene.id, scene.narration) : undefined;
-        durationInSeconds += sceneDurationSeconds(scene, clip?.durationSeconds);
-        durationInFrames = Math.max(1, Math.ceil(Number((durationInSeconds * fps).toFixed(6))));
-        const length = durationInFrames - from;
+        const from = end.frame;
+        const hasNarration = scene.narration.trim().length > 0;
+        const clip = hasNarration ? this.readNarration(slug, scene.id, scene.narration) : undefined;
+        // The clip reader guarantees that every word ends within the audio duration.
+        const seconds = sceneDurationSeconds(scene, clip?.durationSeconds);
+        end = endScene(end, { seconds, narration: clip ? "clip" : hasNarration ? "script" : "silent" }, fps);
+        const length = end.frame - from;
         if (clip && length > 0) {
           narration.push({ sceneId: scene.id, path: clip.path, startFrame: from, durationInFrames: length });
         }
-        return { id: scene.id, from, durationInFrames: length };
+        if (!hasNarration) return { id: scene.id, from, durationInFrames: length };
+        let wordTimings = clip?.wordTimings ?? [];
+        if (wordTimings.length === 0) {
+          wordTimings = estimateWordTimings(scene.narration, Math.min(seconds, length / fps));
+          warnings.push(`Scene "${scene.id}" has no narration word timestamps. Evenly spaced timings use ${clip ? "the clip duration" : "the script target"}.`);
+        }
+        captions.push(...captionsForScene(scene.narration, wordTimings, {
+          startSeconds: from / fps,
+          endSeconds: end.frame / fps,
+        }));
+        return { id: scene.id, from, durationInFrames: length, wordTimings };
       });
+      const durationInFrames = end.frame;
       if (!Number.isSafeInteger(durationInFrames)) {
         errors.push({ code: "invalid-video-script", path: scriptPath });
         continue;
@@ -207,6 +237,8 @@ export class PrepareVideoCompositionsUseCase {
         codec: render.codec,
         durationInFrames,
         scenes,
+        ...(captions.length > 0 && { captions }),
+        ...(warnings.length > 0 && { warnings }),
         ...(beds.length > 0 && { musicBeds: beds }),
         ...(narration.length > 0 && { narration }),
       });

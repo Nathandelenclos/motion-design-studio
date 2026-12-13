@@ -39,6 +39,7 @@ type HandlerInput = {
     sceneId?: string;
     simulation?: string;
     expectedRevision?: string;
+    subtitles?: string;
   };
   invocation: Invocation;
   json: boolean;
@@ -166,12 +167,12 @@ const handlers = {
   render: {
     invalidInputExitCode: 2,
     invalidArgumentsMessage: "Invalid render command arguments. See render --help.",
-    async run({ input, extra, options, invocation, output, json }: HandlerInput) {
+    async run({ input, extra, options, invocation, output, json, values }: HandlerInput) {
       if (extra.length > 0 || new Set(options).size !== options.length) {
         throw new CommandError("invalid-input", this.invalidArgumentsMessage);
       }
       const percentages = { bundle: -1, "browser-download": -1, render: -1 };
-      const result = await commands.render.run(input, {
+      const result = await commands.render.run({ ...input, subtitles: values.subtitles }, {
         projectDirectory: invocation.project ?? process.cwd(),
         reportProgress(phase, fraction) {
           const percentage = Math.min(100, Math.floor(fraction * 10) * 10);
@@ -184,7 +185,9 @@ const handlers = {
           );
         },
       });
-      return json ? JSON.stringify(result) : `${result.path} (${result.durationSeconds} s)`;
+      for (const warning of result.warnings ?? []) output.error(warning);
+      const sidecar = result.subtitlesPath ? `\n${result.subtitlesPath}` : "";
+      return json ? JSON.stringify(result) : `${result.path} (${result.durationSeconds} s)${sidecar}`;
     },
   },
   script: {
@@ -433,6 +436,7 @@ export async function runCli(
         estimateOnly: values["estimate-only"] === true,
         maxCost: typeof values["max-cost"] === "string" ? values["max-cost"] : undefined,
         elevenlabsVoice: typeof values["elevenlabs-voice"] === "string" ? values["elevenlabs-voice"] : undefined,
+        subtitles: typeof values.subtitles === "string" ? values.subtitles : undefined,
         sceneId: typeof values.scene === "string" ? values.scene : undefined,
         simulation: typeof values.simulation === "string" ? values.simulation : undefined,
         expectedRevision: typeof values["expected-revision"] === "string" ? values["expected-revision"] : undefined,

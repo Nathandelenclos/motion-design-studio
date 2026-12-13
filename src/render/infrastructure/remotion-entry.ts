@@ -29,7 +29,7 @@ export async function createRemotionEntry(
 		);
 		imports.push(`import Scene${index} from ${JSON.stringify(scene)};`);
 		sequences.push(
-			`<Sequence from={${from}} durationInFrames={${durationInFrames}}><Scene${index} {...props} /></Sequence>`,
+			`<Sequence from={${from}} durationInFrames={${durationInFrames}}><Scene${index} {...props} wordTimings={props.video.scenes[${index}].wordTimings ?? []} /></Sequence>`,
 		);
 	}
 

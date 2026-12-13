@@ -10,8 +10,11 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { type BundlerInternals, bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
+import { jsx, jsxs, Fragment } from "react/jsx-runtime";
+import { JsxEmit, ModuleKind, transpileModule } from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands } from "../catalog/compose.js";
 import { runCli } from "./run.js";
@@ -122,6 +125,92 @@ describe("render command", () => {
 				composition: expect.objectContaining({ durationInFrames: 90, fps: 30 }),
 			}),
 		);
+	});
+
+	it("passes scene-local word timings to the scene when rendering", async () => {
+		const scriptPath = join(directory, "script.json");
+		const script = JSON.parse(await readFile(scriptPath, "utf8"));
+		script.scenes[0].narration = "Follow me.";
+		await writeFile(scriptPath, JSON.stringify(script));
+
+		const scene = vi.fn(() => null);
+		const registerVideoCompositions = vi.fn(([video], renderVideo) => {
+			const root = renderVideo({ video });
+			const sequence = root.props.children;
+			sequence.props.children.type(sequence.props.children.props);
+		});
+		vi.mocked(bundle).mockImplementation(async (...[options]) => {
+			const entry = await readFile(typeof options === "string" ? options : options.entryPoint, "utf8");
+			const { outputText } = transpileModule(entry, {
+				fileName: "entry.jsx",
+				compilerOptions: { jsx: JsxEmit.ReactJSX, module: ModuleKind.CommonJS, esModuleInterop: true },
+			});
+			runInNewContext(outputText, {
+				exports: {},
+				require(name: string) {
+					if (name === "react/jsx-runtime") return { jsx, jsxs, Fragment };
+					if (name === "remotion") return { Sequence: () => null };
+					if (name === "motion-design-studio/runtime") return { registerVideoCompositions };
+					if (name.endsWith(".tsx")) return scene;
+					if (name.endsWith(".json")) return {};
+					throw new Error(`Unexpected fixture import: ${name}`);
+				},
+			});
+			return "bundle";
+		});
+
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+		expect(scene).toHaveBeenCalledWith(expect.objectContaining({
+			wordTimings: [
+				{ word: "Follow", startSeconds: 0, endSeconds: 1.5 },
+				{ word: "me", startSeconds: 1.5, endSeconds: 3 },
+			],
+		}));
+	});
+
+	it.each(["burn", "srt", "both"] as const)("renders with --subtitles %s", async (mode) => {
+		const scriptPath = join(directory, "script.json");
+		const script = JSON.parse(await readFile(scriptPath, "utf8"));
+		script.scenes[0].narration = "50% to $3M, -2.5";
+		await writeFile(scriptPath, JSON.stringify(script));
+		let entry = "";
+		vi.mocked(bundle).mockImplementation(async (...[options]) => {
+			entry = await readFile(typeof options === "string" ? options : options.entryPoint, "utf8");
+			return "bundle";
+		});
+
+		expect(await runCli(["render", "example", "--subtitles", mode, "--json"], output, project)).toBe(0);
+		const result = JSON.parse(output.log.mock.lastCall?.[0]);
+		expect(result.warnings).toEqual([expect.stringContaining("Evenly spaced")]);
+		expect(output.error).toHaveBeenCalledWith(expect.stringContaining("Evenly spaced"));
+		expect(entry.includes('"burnSubtitles":true')).toBe(mode !== "srt");
+		if (mode === "burn") {
+			expect(result.subtitlesPath).toBeUndefined();
+			return;
+		}
+		expect(result.subtitlesPath).toBe("videos/example/out/example.srt");
+		expect(await readFile(join(project, result.subtitlesPath), "utf8")).toContain(
+			"1\n00:00:00,000 --> 00:00:03,000\n50% to $3M, -2.5\n",
+		);
+	});
+
+	it("rejects an unsupported subtitle mode before bundling", async () => {
+		expect(await runCli(["render", "example", "--subtitles", "vtt"], output, project)).toBe(2);
+		expect(bundle).not.toHaveBeenCalled();
+	});
+
+	it("chooses a common free name when a previous SRT occupies the first name", async () => {
+		const previous = join(directory, "out", "example.srt");
+		await writeFile(previous, "previous subtitles");
+		expect(await runCli(["render", "example", "--subtitles=srt", "--json"], output, project)).toBe(0);
+		expect(JSON.parse(output.log.mock.lastCall?.[0])).toMatchObject({
+			path: "videos/example/out/example-2.mp4",
+			subtitlesPath: "videos/example/out/example-2.srt",
+		});
+		expect(await readFile(previous, "utf8")).toBe("previous subtitles");
+		expect((await readdir(join(directory, "out"))).sort()).toEqual([
+			"example-2.mp4", "example-2.srt", "example.srt",
+		]);
 	});
 
 	it("uses the GIF codec saved in the video and preserves earlier exports", async () => {

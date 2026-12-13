@@ -1,6 +1,7 @@
 import {
 	RenderError,
 	type ReportRenderProgress,
+	type SubtitleMode,
 	type VideoRenderer,
 } from "../ports/video-renderer.js";
 import type { PrepareVideoCompositionsUseCase } from "./prepare-video-compositions.js";
@@ -14,9 +15,10 @@ export class RenderVideoUseCase {
 	async execute(input: {
 		projectDirectory: string;
 		videoSlug: string;
+		subtitles?: SubtitleMode;
 		reportProgress?: ReportRenderProgress;
 	}) {
-		const { projectDirectory, videoSlug, reportProgress } = input;
+		const { projectDirectory, videoSlug, subtitles, reportProgress } = input;
 		const { videos, errors } = await this.prepareVideoCompositions({
 			projectDirectory,
 		});
@@ -35,6 +37,14 @@ export class RenderVideoUseCase {
 			throw new RenderError("not-found", "Video not found.");
 		}
 
-		return this.renderer.render({ projectDirectory, video, reportProgress });
+		const result = await this.renderer.render({
+			projectDirectory,
+			video: subtitles === "burn" || subtitles === "both"
+				? { ...video, burnSubtitles: true }
+				: video,
+			writeSubtitles: subtitles === "srt" || subtitles === "both",
+			reportProgress,
+		});
+		return { ...result, ...(video.warnings && { warnings: [...video.warnings] }) };
 	}
 }

@@ -12,10 +12,13 @@ import type { RenderVideoUseCase } from "../application/use-cases/render-video.j
 
 const inputSchema = z.strictObject({
   videoSlug: z.string().max(255).regex(compositionIdPattern),
+  subtitles: z.enum(["burn", "srt", "both"]).optional(),
 });
 const outputSchema = z.strictObject({
   path: z.string(),
   durationSeconds: z.number().positive(),
+  subtitlesPath: z.string().optional(),
+  warnings: z.array(z.string()).optional(),
 });
 
 export function renderCommand(renderVideo: RenderVideoUseCase) {
@@ -27,8 +30,8 @@ export function renderCommand(renderVideo: RenderVideoUseCase) {
     effects: ["runs-code", "write-project-files"] as const,
     cli: {
       positional: "videoSlug",
-      usage: "render <video> [--json]",
-      flags: {},
+      usage: "render <video> [--subtitles burn|srt|both] [--json]",
+      flags: { subtitles: { type: "string" as const } },
       json: true,
     },
     async run(
@@ -42,7 +45,9 @@ export function renderCommand(renderVideo: RenderVideoUseCase) {
       if (!parsed.success) {
         throw new CommandError(
           "invalid-input",
-          "Provide a video slug such as example or launch-demo.",
+          parsed.error.issues[0]?.path[0] === "subtitles"
+            ? "Choose burn, srt or both for --subtitles."
+            : "Provide a video slug such as example or launch-demo.",
         );
       }
       try {
@@ -87,6 +92,11 @@ const scene = z.strictObject({
   id: z.string(),
   from: z.int().nonnegative(),
   duration: z.int().nonnegative(),
+  wordTimings: z.array(z.strictObject({
+    word: z.string(),
+    startSeconds: z.number().nonnegative(),
+    endSeconds: z.number().positive(),
+  })).optional(),
 });
 const audioPlacement = {
   label: z.string(),
@@ -164,10 +174,11 @@ export function studioVideoCommands({
         return {
           video: videoMetadata(selected),
           url,
-          scenes: selected.scenes.map(({ id, from, durationInFrames }) => ({
+          scenes: selected.scenes.map(({ id, from, durationInFrames, wordTimings }) => ({
             id,
             from,
             duration: durationInFrames,
+            wordTimings: wordTimings ? [...wordTimings] : undefined,
           })),
           audio: [
             ...(selected.narration ?? []).flatMap(({ sceneId, path, startFrame, durationInFrames }) =>

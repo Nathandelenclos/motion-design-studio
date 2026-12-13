@@ -15,12 +15,30 @@ export const studioMessage = z.discriminatedUnion("type", [
     height: z.int().positive(),
     fps: z.int().positive(),
     durationInFrames: z.int().positive(),
-    scenes: z.array(z.strictObject({ id: z.string(), from: frame, duration: frame })),
+    scenes: z.array(z.strictObject({
+      id: z.string(),
+      from: frame,
+      duration: frame,
+      wordTimings: z.array(z.strictObject({
+        word: z.string().min(1),
+        startSeconds: z.number().nonnegative(),
+        endSeconds: z.number().positive(),
+      })).optional(),
+    })),
     audio: z.array(z.strictObject({ path: audioPath, duration: z.int().positive() })),
     tokens: z.unknown(),
     sounds: z.unknown(),
     frame,
-  }),
+  }).refine(({ scenes, fps }) =>
+    scenes.every(({ duration, wordTimings = [] }) =>
+      wordTimings.every(({ startSeconds, endSeconds }, index) =>
+        startSeconds >= (wordTimings[index - 1]?.endSeconds ?? 0) &&
+        startSeconds < endSeconds &&
+        endSeconds <= duration / fps,
+      ),
+    ),
+    "Word timings must be ordered and fit their scene.",
+  ),
   z.strictObject({ type: z.literal("seek"), frame }),
   z.strictObject({ type: z.literal("play") }),
   z.strictObject({ type: z.literal("pause") }),

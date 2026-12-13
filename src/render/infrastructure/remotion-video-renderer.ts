@@ -21,6 +21,7 @@ import {
 	type VideoRenderer,
 } from "../application/ports/video-renderer.js";
 import { createRemotionEntry } from "./remotion-entry.js";
+import { toSubRip } from "./subrip.js";
 
 export class RemotionVideoRenderer implements VideoRenderer {
 	constructor(
@@ -31,6 +32,7 @@ export class RemotionVideoRenderer implements VideoRenderer {
 	async render({
 		projectDirectory,
 		video,
+		writeSubtitles,
 		reportProgress,
 	}: Parameters<VideoRenderer["render"]>[0]) {
 		const root = await realpath(projectDirectory);
@@ -84,15 +86,13 @@ export class RemotionVideoRenderer implements VideoRenderer {
 				throw new RenderError("check-failed", "Could not encode the video.");
 			}
 			await assertLocalDirectory(out);
-			const file = await publishRender(
-				outputLocation,
-				out,
-				video.id,
-				extension,
-			);
+			const subtitleSource = writeSubtitles ? join(work, "video.srt") : undefined;
+			if (subtitleSource) await writeFile(subtitleSource, toSubRip(video.captions ?? []));
+			const { file, subtitles } = await publishRender(outputLocation, out, video.id, extension, subtitleSource);
 			reportProgress?.("render", 1);
 			return {
 				path: `videos/${video.id}/out/${file}`,
+				...(subtitles && { subtitlesPath: `videos/${video.id}/out/${subtitles}` }),
 				durationSeconds:
 					gif?.durationSeconds ?? video.durationInFrames / video.fps,
 			};
@@ -274,24 +274,36 @@ async function publishRender(
 	directory: string,
 	slug: string,
 	extension: string,
+	subtitleSource?: string,
 ) {
 	for (let index = 1; ; index++) {
-		const file = `${slug}${index === 1 ? "" : `-${index}`}.${extension}`;
+		const stem = index === 1 ? slug : `${slug}-${index}`;
+		const file = `${stem}.${extension}`;
 		const destination = join(directory, file);
 		try {
-			await link(source, destination).catch((error: NodeJS.ErrnoException) => {
-				if (
-					["EXDEV", "EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(
-						error.code ?? "",
-					)
-				) {
-					return copyFile(source, destination, constants.COPYFILE_EXCL);
-				}
-				throw error;
-			});
-			return file;
+			await publishFile(source, destination);
 		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+			throw error;
+		}
+		if (!subtitleSource) return { file };
+
+		const subtitles = `${stem}.srt`;
+		try {
+			await publishFile(subtitleSource, join(directory, subtitles));
+			return { file, subtitles };
+		} catch (error) {
+			await rm(destination);
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 		}
 	}
+}
+
+async function publishFile(source: string, destination: string) {
+	await link(source, destination).catch((error: NodeJS.ErrnoException) => {
+		if (["EXDEV", "EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(error.code ?? "")) {
+			return copyFile(source, destination, constants.COPYFILE_EXCL);
+		}
+		throw error;
+	});
 }

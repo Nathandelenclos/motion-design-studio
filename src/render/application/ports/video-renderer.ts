@@ -12,12 +12,15 @@ export type ReportRenderProgress = (
 	fraction: number,
 ) => void;
 
+export type SubtitleMode = "burn" | "srt" | "both";
+
 export interface VideoRenderer {
 	render(input: {
 		projectDirectory: string;
 		video: VideoComposition;
+		writeSubtitles?: boolean;
 		reportProgress?: ReportRenderProgress;
-	}): Promise<{ path: string; durationSeconds: number }>;
+	}): Promise<{ path: string; durationSeconds: number; subtitlesPath?: string }>;
 }
 
 export class RenderError extends Error {

@@ -239,6 +239,30 @@ describe("video compositions", () => {
     });
   });
 
+  it("burns captions with the theme only during their cue", async () => {
+    await writeVideo("landscape", video(1920, 1080, 30));
+    const { videos } = await prepareVideoCompositions({ projectDirectory: project });
+    registerVideoCompositions([{
+      ...videos[0],
+      burnSubtitles: true,
+      captions: [{ text: "Spoken words", startSeconds: 3 / 30 + 0.2, endSeconds: 1 }],
+    }], () => null, { tokens });
+    const [[root]] = vi.mocked(registerRoot).mock.calls;
+    const elements = root({});
+    const composition: unknown = Array.isArray(elements) ? elements[0] : undefined;
+    if (!isValidElement<CompositionProps<AnyZodObject, VideoCompositionProps>>(composition) ||
+        !("component" in composition.props)) throw new Error("Expected a Remotion composition");
+    const { component, defaultProps } = composition.props;
+    const renderFrame = (frame: number) => {
+      vi.mocked(useCurrentFrame).mockReturnValue(frame);
+      return renderToStaticMarkup(createElement(component, defaultProps));
+    };
+    expect(renderFrame(8)).not.toContain("Spoken words");
+    expect(renderFrame(9)).toContain("Spoken words");
+    expect(renderFrame(29)).toContain("background-color:#000000");
+    expect(renderFrame(30)).not.toContain("Spoken words");
+  });
+
   it("plays the bed in the composition and ducks it under its declared narration", async () => {
     await writeMusicLibrary();
     await writeVideo("landscape", videoWithMusic());

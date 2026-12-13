@@ -32,6 +32,30 @@ describe("Preview message boundary", () => {
     ).toBeUndefined();
   });
 
+  const timings = [
+    { word: "One", startSeconds: 0, endSeconds: 0.5 },
+    { word: "two", startSeconds: 0.5, endSeconds: 1 },
+  ];
+  const load = (wordTimings: typeof timings) => ({
+    type: "load", width: 1920, height: 1080, fps: 30, durationInFrames: 30,
+    scenes: [{ id: "intro", from: 0, duration: 30, wordTimings }],
+    audio: [], tokens: {}, sounds: {}, frame: 0,
+  });
+
+  it("delivers ordered, bounded word timings to a preview scene", () => {
+    const data = load(timings);
+    expect(receiveMessage({ ...event, data }, frame, origin, studioMessage)).toEqual(data);
+  });
+
+  it.each([
+    { startSeconds: 0.8, endSeconds: 0.7 },
+    { startSeconds: 0.4, endSeconds: 1 },
+    { startSeconds: 0.5, endSeconds: 1.1 },
+  ])("rejects a word interval outside its allowable range ($startSeconds–$endSeconds)", (interval) => {
+    const data = load([timings[0], { word: "two", ...interval }]);
+    expect(receiveMessage({ ...event, data }, frame, origin, studioMessage)).toBeUndefined();
+  });
+
   it("validates playback messages before touching the player", () => {
     expect(studioMessage.safeParse({ type: "seek", frame: 8 }).success).toBe(true);
     expect(studioMessage.safeParse({ type: "seek", frame: 8, approval: "ignored" }).success).toBe(
