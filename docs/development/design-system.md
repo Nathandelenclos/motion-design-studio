@@ -132,6 +132,8 @@ Request `studio-video-status` for the open video on demand. Receipt verification
 
 Home shows video metadata immediately and fills in pipeline chips and next steps as status reads complete. Ready uses the success token, stale uses warning and missing uses muted text on a raised surface. Every chip also names the stage and its state. Keep Open video available during loading and errors, and offer Retry beside a failed read. The top bar owns the primary action for a populated Home. The New video card uses a secondary Copy prompt with adjacent feedback. In a valid empty project, Copy prompt becomes the only primary action.
 
+Home shares two read slots between pipeline status and frame comments. Successful project refreshes and comment revisions replace queued work. Pending reads fill the page progressively and failed reads offer an explicit retry. The Waiting for you summary counts only open comments, labels partial counts, and points to the Video Agent panel for permission requests. The summary has no permission count or agent activity data.
+
 ### Confirm exact effects
 
 Use a labeled modal dialog when the catalog returns `confirmation-required`. For paid branches request `estimateOnly` through the catalog. Show the command's safe effect summary in plain language. For overwrites, identify the project or video and each project-relative target and its observed revision. For paid calls, show the provider, operation, affected content, estimate and accepted ceiling in the same currency, with remaining budget when supplied. If both effects apply, show them together.

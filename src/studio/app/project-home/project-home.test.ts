@@ -50,6 +50,33 @@ describe("Project Home", () => {
     expect(html).toContain("All five reported stages are ready.");
   });
 
+  it.each([
+    [[], "Loading open comments…"],
+    [[["landscape", null]], "Open comments unavailable."],
+    [[["landscape", 0]], "No open comments."],
+    [[["landscape", 2]], "2 open comments"],
+  ] as const)("shows the comment summary state for %j", (entries, message) => {
+    const html = renderToStaticMarkup(createElement(ProjectHome, {
+      project: { name: "Kitchen demo", videos: [video], errors: [] },
+      comments: new Map<string, number | null>(entries),
+    }));
+    expect(html).toContain("Waiting for you");
+    expect(html).toContain(message);
+    if (message === "No open comments.") expect(html).toContain('href="#video">Choose a video to review</a>');
+    expect(html).toContain("Permission requests appear in the video’s Agent panel.");
+  });
+
+  it.each([undefined, null])("marks the comment count partial while another read is %s", (unavailable) => {
+    const html = renderToStaticMarkup(createElement(ProjectHome, {
+      project: { name: "Kitchen demo", videos: [video, { ...video, id: "portrait" }], errors: [] },
+      comments: new Map(unavailable === null ? [["landscape", 1], ["portrait", null]] : [["landscape", 1]]),
+      retryComments: () => undefined,
+    }));
+    expect(html).toContain("1 open comment (partial count)");
+    expect(html).toContain('href="#video/landscape">Landscape · 1 open comment</a>');
+    if (unavailable === null) expect(html).toContain("Retry comments");
+  });
+
   it("keeps a valid video available beside a file-specific error", () => {
     const html = renderToStaticMarkup(
       createElement(ProjectHome, {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Project, StudioClient, VideoStatus } from "../client.js";
+import { countOpenComments } from "./open-comments.js";
 
 export function homeReads<Value>(
   read: (key: string, signal: AbortSignal) => Promise<Value>,
@@ -57,13 +58,20 @@ export function homeReads<Value>(
   };
 }
 
+type HomeValue = VideoStatus | number;
+
 export function useHomeReads(client: StudioClient, project: Project, commentsRevision: number) {
-  const [status, setStatus] = useState<ReadonlyMap<string, VideoStatus | Error>>();
-  const queue = useRef<ReturnType<typeof homeReads<VideoStatus>>>(null);
+  const [values, setValues] = useState<ReadonlyMap<string, HomeValue | Error>>();
+  const queue = useRef<ReturnType<typeof homeReads<HomeValue>>>(null);
 
   useEffect(() => {
-    const reads = homeReads(client.readVideoStatus.bind(client), (id, value) => {
-      setStatus((previous) => new Map(previous).set(id, value));
+    const reads = homeReads(async (key, signal) => {
+      const videoSlug = key.slice(key.indexOf(":") + 1);
+      if (key.startsWith("status:")) return client.readVideoStatus(videoSlug, signal);
+      const { comments } = await client.command("comments", { videoSlug }, signal);
+      return countOpenComments(comments);
+    }, (key, value) => {
+      setValues((previous) => new Map(previous).set(key, value));
     });
     queue.current = reads;
     return () => reads.close();
@@ -71,17 +79,37 @@ export function useHomeReads(client: StudioClient, project: Project, commentsRev
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Client changes replace the queue, and comments affect the review stage.
   useEffect(() => {
-    queue.current?.refresh(project.videos.map(({ id }) => id));
+    queue.current?.refresh(project.videos.flatMap(({ id }) => [`status:${id}`, `comments:${id}`]));
   }, [client, project, commentsRevision]);
 
-  function retry(id: string) {
-    if (!queue.current?.retry(id)) return;
-    setStatus((previous) => {
+  const status = new Map<string, VideoStatus | Error>();
+  const comments = new Map<string, number | null>();
+  const failedComments: string[] = [];
+  for (const { id } of project.videos) {
+    const pipeline = values?.get(`status:${id}`);
+    const count = values?.get(`comments:${id}`);
+    if (typeof pipeline === "object") status.set(id, pipeline);
+    if (typeof count === "number") comments.set(id, count);
+    if (count instanceof Error) {
+      comments.set(id, null);
+      failedComments.push(`comments:${id}`);
+    }
+  }
+
+  function retryKeys(keys: readonly string[]) {
+    const retried = keys.filter((key) => queue.current?.retry(key));
+    if (retried.length === 0) return;
+    setValues((previous) => {
       const next = new Map(previous);
-      next.delete(id);
+      for (const key of retried) next.delete(key);
       return next;
     });
   }
 
-  return { status, retry };
+  return {
+    status,
+    comments,
+    retry: (id: string) => retryKeys([`status:${id}`]),
+    retryComments: () => retryKeys(failedComments),
+  };
 }

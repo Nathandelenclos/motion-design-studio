@@ -379,9 +379,17 @@ test("keeps all 100 Home cards reachable at 320 CSS pixels", async ({ page }) =>
   await page.route("**/api/commands/studio-video-status", (route) =>
     route.fulfill({ json: { ...route.request().postDataJSON(), script: "fresh", voice: "stale",
       music: "fresh", review: "fresh", render: "missing", nextStep: "voice" } }));
+  await page.route("**/api/commands/comments", (route) => {
+    const { videoSlug } = route.request().postDataJSON();
+    return route.fulfill({ json: { videoSlug, revision: null, comments: videoSlug === "example" ?
+      [{ status: "open" }, { status: "resolved" }] : [] } });
+  });
   const project = await fixture(page);
   try {
     await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    const waiting = page.getByRole("region", { name: "Waiting for you" });
+    await expect(waiting.getByRole("status")).toHaveText("1 open comment", { timeout: 15_000 });
+    await expect(waiting.getByRole("link", { name: `${title} · 1 open comment` })).toHaveAttribute("href", "#video/example");
     await expect(page.getByRole("link", { name: "Open video Video 99", exact: true })).toBeVisible();
     const last = page.getByRole("link", { name: "Open video Video 99", exact: true });
     await last.scrollIntoViewIfNeeded();
