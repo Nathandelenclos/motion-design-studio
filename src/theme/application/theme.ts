@@ -111,7 +111,7 @@ export function readTheme(tokens: unknown, sounds: unknown = { sounds: {} }): Th
   return {
     tokens: read(themeTokensSchema, tokens, "theme/tokens.json"),
     sounds: read(themeSoundsSchema, sounds, "theme/sounds.json").sounds,
-  };
+  } as unknown as Theme;
 }
 
 export function resolveThemeSound(theme: Theme, name: string): string {

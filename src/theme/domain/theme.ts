@@ -40,7 +40,10 @@ export type ThemeTokens = Readonly<{
   motion: Group<Duration | CubicBezier> & Readonly<{ entrance: Duration; linear: CubicBezier }>;
 }>;
 
+declare const validated: unique symbol;
+
 export type Theme = Readonly<{
+  [validated]: true;
   tokens: ThemeTokens;
   sounds: Readonly<Record<string, Readonly<{ file?: string; prompt?: string }>>>;
 }>;
