@@ -35,6 +35,7 @@ const outcomes = [
 
 declare const paidCallBrand: unique symbol;
 declare const ownerBrand: unique symbol;
+declare const usageBrand: unique symbol;
 
 type PaidCallFields = Readonly<{
 	generationKey: string;
@@ -61,17 +62,18 @@ export type Usage = Readonly<{
 	seconds?: number;
 	inputTokens?: number;
 	outputTokens?: number;
+	[usageBrand]: true;
 }>;
 type RecordedCall = Omit<PaidCallFields, "deferred"> & {
 	callId: string;
 	time: string;
+	grantId?: string;
 };
 export type Claim = Readonly<
 	RecordedCall & {
 		owner: Owner;
 		deferred: boolean;
 		status: "reserved" | "started" | "uncertain";
-		grantId?: string;
 	}
 >;
 export type LedgerEntry = Readonly<
@@ -179,7 +181,12 @@ function readRecordedCall(value: Record<string, unknown>): RecordedCall {
 		throw new Error("Invalid spending time.");
 	}
 	const { deferred: _, ...call } = readPaidCall(value);
-	return { ...call, callId: callId(value.callId), time: value.time };
+	return {
+		...call,
+		callId: callId(value.callId),
+		time: value.time,
+		...(value.grantId !== undefined && { grantId: callId(value.grantId) }),
+	};
 }
 
 export function readClaim(input: unknown): Claim {
@@ -189,38 +196,34 @@ export function readClaim(input: unknown): Claim {
 		owner: readOwner(value.owner),
 		deferred: value.deferred === true,
 		status: member(value.status, ["reserved", "started", "uncertain"]),
-		...(value.grantId !== undefined && { grantId: callId(value.grantId) }),
 	};
+}
+
+export function readUsage(input: unknown): Usage {
+	const units = record(input);
+	const usage: Record<string, number> = {};
+	for (const unit of ["characters", "seconds", "inputTokens", "outputTokens"]) {
+		const amount = units[unit];
+		if (amount === undefined) continue;
+		if (
+			typeof amount !== "number" ||
+			!Number.isFinite(amount) ||
+			amount < 0 ||
+			(unit !== "seconds" && !Number.isSafeInteger(amount))
+		) {
+			throw new Error("Invalid usage.");
+		}
+		usage[unit] = amount;
+	}
+	return Object.freeze(usage) as Usage;
 }
 
 export function readLedgerEntry(input: unknown): LedgerEntry {
 	const value = record(input);
-	const usage: Record<string, number> = {};
-	if (value.usage !== undefined) {
-		const units = record(value.usage);
-		for (const unit of [
-			"characters",
-			"seconds",
-			"inputTokens",
-			"outputTokens",
-		]) {
-			const amount = units[unit];
-			if (amount === undefined) continue;
-			if (
-				typeof amount !== "number" ||
-				!Number.isFinite(amount) ||
-				amount < 0 ||
-				(unit !== "seconds" && !Number.isSafeInteger(amount))
-			) {
-				throw new Error("Invalid usage.");
-			}
-			usage[unit] = amount;
-		}
-	}
 	return {
 		...readRecordedCall(value),
 		outcome: member(value.outcome, outcomes),
-		...(value.usage !== undefined && { usage }),
+		...(value.usage !== undefined && { usage: readUsage(value.usage) }),
 	};
 }
 

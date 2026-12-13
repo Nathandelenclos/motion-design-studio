@@ -70,6 +70,14 @@ export function markUncertain(claim: Claim): Claim {
 	return { ...claim, status: "uncertain" };
 }
 
+export function rejectedBeforeGeneration(outcome: Outcome): boolean {
+	return (
+		outcome === "missing-key" ||
+		outcome === "key-rejected" ||
+		outcome === "rate-limited"
+	);
+}
+
 export function paidCallSettlement(claim: Claim, outcome: Outcome) {
 	if (claim.status !== "started") {
 		throw new SpendingError(

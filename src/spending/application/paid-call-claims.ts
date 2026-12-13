@@ -1,4 +1,8 @@
-import { requireOwnedClaim, startClaim } from "../domain/claim.js";
+import {
+	rejectedBeforeGeneration,
+	requireOwnedClaim,
+	startClaim,
+} from "../domain/claim.js";
 import {
 	type Claim,
 	callId,
@@ -31,35 +35,52 @@ export class PaidCallClaims {
 	}
 
 	releaseRecorded(ledger: readonly LedgerEntry[]): Claim[] {
-		const recorded = new Set(ledger.map(({ callId }) => callId));
+		const recorded = new Map(ledger.map((entry) => [entry.callId, entry]));
 		const open: Claim[] = [];
 		for (const claim of this.store.claims()) {
-			if (recorded.has(claim.callId)) {
-				this.store.release(claim);
-				this.deferred.delete(claim.callId);
-			} else {
-				open.push(claim);
-			}
+			const entry = recorded.get(claim.callId);
+			if (entry) this.releaseRecordedClaim(claim, entry);
+			else open.push(claim);
 		}
 		return open;
 	}
 
 	recordOutcome(claim: Claim, outcome: Outcome, usage?: Usage) {
-		if (!this.store.ledger().some(({ callId }) => callId === claim.callId)) {
-			this.store.append(
-				readLedgerEntry({ ...claim, outcome, usage, time: this.process.now() }),
-			);
+		let entry = this.store
+			.ledger()
+			.find(({ callId }) => callId === claim.callId);
+		if (!entry) {
+			entry = readLedgerEntry({
+				...claim,
+				estimate: rejectedBeforeGeneration(outcome) ? 0 : claim.estimate,
+				outcome,
+				usage,
+				time: this.process.now(),
+			});
+			this.store.append(entry);
 		}
+		this.releaseRecordedClaim(claim, entry);
+	}
+
+	releaseRecordedClaim(claim: Claim, entry: LedgerEntry) {
+		this.#finishGrant(
+			claim,
+			entry.estimate === 0 && rejectedBeforeGeneration(entry.outcome),
+		);
 		this.store.release(claim);
+		this.deferred.delete(claim.callId);
 	}
 
 	releaseUnsent(claim: Claim) {
+		this.#finishGrant(claim, claim.status !== "started");
 		this.store.release(claim);
-		if (claim.grantId) {
-			const grant = finishGrantReservation(this.store.grant(), claim, true);
-			if (grant) this.store.saveGrant(grant);
-		}
 		this.deferred.delete(claim.callId);
+	}
+
+	#finishGrant(claim: Claim, refund: boolean) {
+		if (!claim.grantId) return;
+		const grant = finishGrantReservation(this.store.grant(), claim, refund);
+		if (grant) this.store.saveGrant(grant);
 	}
 
 	permit(claim: Claim, signal: AbortSignal) {
@@ -73,18 +94,16 @@ export class PaidCallClaims {
 					const current = this.owned(claim.callId);
 					const started = startClaim(current, claim, signal.aborted);
 					if (claim.grantId) {
-						const grant = finishGrantReservation(
-							this.store.grant(),
-							claim,
-							false,
-						);
-						if (!grant) {
+						const grant = this.store.grant();
+						if (
+							grant?.id !== claim.grantId ||
+							grant.pending[claim.callId] === undefined
+						) {
 							throw new SpendingError(
 								"confirmation-required",
 								"The spending grant changed.",
 							);
 						}
-						this.store.saveGrant(grant);
 					}
 					this.store.replaceClaim(current, started);
 				}),

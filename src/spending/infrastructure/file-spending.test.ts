@@ -16,7 +16,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cost } from "../../shared/index.js";
 import { createSpending } from "../application/spending.js";
-import { readPaidCall } from "../domain/paid-call.js";
+import { readPaidCall, readUsage, type Usage } from "../domain/paid-call.js";
 import { FileSpendingStore } from "./file-spending-store.js";
 
 const key = (symbol: string) => symbol.repeat(64);
@@ -53,11 +53,12 @@ function spending(hasCompletedOutput = async () => false) {
 }
 
 const confirmed = { kind: "confirmed", maxCost: cost(900_000) } as const;
+const unattended = { ...confirmed, kind: "unattended" } as const;
 
 describe("the project spending guard", () => {
 	it("reports the remaining budget without calling the fake provider after a refusal", async () => {
 		const guard = spending();
-		const send = vi.fn(async () => ({ characters: 12 }));
+		const send = vi.fn(async () => readUsage({ characters: 12 }));
 		const dispatch = async (call: ReturnType<typeof request>) => {
 			const [permit] = await guard.reserve.execute([call], confirmed);
 			await permit.consume();
@@ -101,17 +102,87 @@ describe("the project spending guard", () => {
 	});
 
 	it("refuses unattended requests without a project grant", async () => {
+		const guard = spending();
+		const before = await guard.costs.execute();
 		await expect(
-			spending().reserve.execute([request()], {
-				...confirmed,
-				kind: "unattended",
-			}),
+			guard.reserve.execute([request()], unattended),
 		).rejects.toMatchObject({ code: "confirmation-required" });
+		expect(await guard.costs.execute()).toEqual(before);
+		await expect(readdir(configuration)).rejects.toMatchObject({
+			code: "ENOENT",
+		});
+	});
+
+	it("refuses a generation key that already has an open claim", async () => {
+		await writeFile(
+			join(project, "motion.json"),
+			'{"budget":{"usdMicros":2000000}}',
+		);
+		const guard = spending();
+		await guard.reserve.execute([request()], confirmed);
+		const before = await guard.costs.execute();
+		await expect(
+			guard.reserve.execute([request()], confirmed),
+		).rejects.toMatchObject({ code: "conflict" });
+		expect(await guard.costs.execute()).toEqual(before);
+	});
+
+	it("rejects invalid provider usage before settling the claim", async () => {
+		const guard = spending();
+		const [permit] = await guard.reserve.execute([request()], confirmed);
+		await permit.consume();
+		const before = await guard.costs.execute();
+		await expect(
+			guard.settle.execute(permit.callId, "succeeded", {
+				characters: -1,
+			} as Usage),
+		).rejects.toMatchObject({ code: "internal" });
+		expect(await guard.costs.execute()).toEqual(before);
+	});
+
+	it.each(["missing-key", "key-rejected", "rate-limited"] as const)(
+		"settles %s at zero and releases project and grant funds",
+		async (outcome) => {
+			const guard = spending();
+			await guard.grant.execute(cost(900_000));
+			const [permit] = await guard.reserve.execute([request()], unattended);
+			await permit.consume();
+			await guard.settle.execute(permit.callId, outcome);
+
+			const store = new FileSpendingStore(project, configuration);
+			expect(store.ledger()).toEqual([
+				expect.objectContaining({
+					callId: permit.callId,
+					estimate: 0,
+					outcome,
+				}),
+			]);
+			expect(await guard.costs.execute()).toMatchObject({
+				reserved: 0,
+				total: 0,
+			});
+			await expect(
+				guard.reserve.execute([request()], unattended),
+			).resolves.toHaveLength(1);
+		},
+	);
+
+	it("records the grant id of an unattended call in the ledger", async () => {
+		const guard = spending();
+		await guard.grant.execute(cost(900_000));
+		const store = new FileSpendingStore(project, configuration);
+		const grantId = store.grant()?.id;
+		expect(grantId).toBeDefined();
+		const [permit] = await guard.reserve.execute([request()], unattended);
+		await permit.consume();
+		await guard.settle.execute(permit.callId, "succeeded");
+		expect(store.ledger()).toEqual([
+			expect.objectContaining({ callId: permit.callId, grantId }),
+		]);
 	});
 
 	it("refuses unattended spending above the remaining grant allowance", async () => {
 		const guard = spending();
-		const unattended = { ...confirmed, kind: "unattended" } as const;
 		await guard.grant.execute(cost(900_000));
 		const [permit] = await guard.reserve.execute([request()], unattended);
 		await permit.consume();
@@ -169,9 +240,13 @@ describe("the project spending guard", () => {
 			const guard = spending();
 			const [permit] = await guard.reserve.execute([request()], confirmed);
 			await permit.consume();
-			await guard.settle.execute(permit.callId, "succeeded", {
-				characters: 12,
-			});
+			await guard.settle.execute(
+				permit.callId,
+				"succeeded",
+				readUsage({
+					characters: 12,
+				}),
+			);
 			const ledger = await readFile(
 				join(project, ".mds", "costs.jsonl"),
 				"utf8",
@@ -191,12 +266,15 @@ describe("the project spending guard", () => {
 	});
 
 	it("refuses manual settlement of a live owner's call", async () => {
-		const [permit] = await spending().reserve.execute([request()], confirmed);
+		const guard = spending();
+		const [permit] = await guard.reserve.execute([request()], confirmed);
+		const before = await guard.costs.execute();
 		await expect(
 			spending().settleUncertain.execute(permit.callId),
 		).rejects.toMatchObject({
 			code: "conflict",
 		});
+		expect(await guard.costs.execute()).toEqual(before);
 	});
 });
 
@@ -215,6 +293,38 @@ async function work(action: string, value: string) {
 }
 
 describe("different processes sharing a project", () => {
+	it("refunds a grant debit left by a process that died before publishing its batch", async () => {
+		const guard = spending();
+		await guard.grant.execute(cost(900_000));
+		await expect(work("crash-before-publish", "a")).rejects.toMatchObject({
+			code: 92,
+		});
+		const store = new FileSpendingStore(project, configuration);
+		expect(store.grant()?.remaining).toBe(100_000);
+		expect((await guard.costs.execute()).openCalls).toEqual([]);
+
+		await expect(
+			guard.reserve.execute([request()], unattended),
+		).resolves.toHaveLength(1);
+		expect(store.grant()).toMatchObject({ remaining: 100_000 });
+		expect(Object.values(store.grant()?.pending ?? {})).toEqual([800_000]);
+	});
+
+	it("refunds a zero-cost settlement once after a crash following its ledger write", async () => {
+		const guard = spending();
+		await guard.grant.execute(cost(900_000));
+		await expect(work("crash-after-record", "a")).rejects.toMatchObject({
+			code: 93,
+		});
+		const store = new FileSpendingStore(project, configuration);
+		const [entry] = store.ledger();
+		expect(entry).toMatchObject({ estimate: 0, outcome: "rate-limited" });
+		await guard.settle.execute(entry.callId, "rate-limited");
+		await guard.settle.execute(entry.callId, "rate-limited");
+		expect(store.grant()).toMatchObject({ remaining: 900_000, pending: {} });
+		expect(store.ledger()).toEqual([entry]);
+	});
+
 	it("can reserve just one of two batches whose combined estimates exceed the budget", async () => {
 		const outcomes = await Promise.all([
 			work("reserve", "a"),
@@ -350,7 +460,11 @@ describe("claim boundaries", () => {
 		);
 		expect(permit.generationKey).toBe(key("b"));
 		await permit.consume();
-		await guard.settle.execute(permit.callId, "succeeded", { seconds: 0.5 });
+		await guard.settle.execute(
+			permit.callId,
+			"succeeded",
+			readUsage({ seconds: 0.5 }),
+		);
 		expect((await guard.costs.execute()).reserved).toBe(0);
 	});
 
@@ -364,7 +478,6 @@ describe("claim boundaries", () => {
 	it("returns the unattended allowance when releasing an unused claim", async () => {
 		const guard = spending();
 		await guard.grant.execute(cost(900_000));
-		const unattended = { ...confirmed, kind: "unattended" } as const;
 		const [cached] = await guard.reserve.execute([request()], unattended);
 		await guard.release.execute(cached.callId);
 		await expect(
@@ -375,7 +488,6 @@ describe("claim boundaries", () => {
 	it("keeps the unattended debit when cancelling after consumption", async () => {
 		const guard = spending();
 		await guard.grant.execute(cost(900_000));
-		const unattended = { ...confirmed, kind: "unattended" } as const;
 		const [permit] = await guard.reserve.execute([request()], unattended);
 		await permit.consume();
 		await guard.settle.execute(permit.callId, "cancelled");
@@ -394,7 +506,6 @@ describe("claim boundaries", () => {
 	it("uses the external grant amount when returning an unused reservation", async () => {
 		const guard = spending();
 		await guard.grant.execute(cost(900_000));
-		const unattended = { ...confirmed, kind: "unattended" } as const;
 		const [permit] = await guard.reserve.execute([request()], unattended);
 		const folder = join(project, ".mds", "paid-calls");
 		const [batch] = await readdir(folder);
@@ -425,11 +536,16 @@ describe("claim boundaries", () => {
 		await writeFile(join(project, "motion.json"), "{}");
 		const permit = guard.localAlignment.execute(key("a"));
 		await permit.consume();
-		await expect(permit.consume()).rejects.toMatchObject({ code: "conflict" });
 		expect(await guard.costs.execute()).toMatchObject({
 			total: 0,
 			reserved: 0,
 		});
+	});
+
+	it("refuses to consume a local alignment permit twice", async () => {
+		const permit = spending().localAlignment.execute(key("a"));
+		await permit.consume();
+		await expect(permit.consume()).rejects.toMatchObject({ code: "conflict" });
 	});
 
 	it("refuses a corrupt ledger without admitting more spending", async () => {

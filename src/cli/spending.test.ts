@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { composeSpending, readPaidCall } from "../catalog/compose.js";
 import { runCli } from "./run.js";
 
 let directory: string;
@@ -27,6 +28,22 @@ beforeEach(async () => {
 	);
 });
 afterEach(() => rm(directory, { recursive: true, force: true }));
+
+function reserveUnattended() {
+	const spending = composeSpending(project, configuration);
+	const request = readPaidCall({
+		provider: "openai",
+		port: "speech-synthesizer",
+		command: "voice",
+		entryPoint: "cli",
+		generationKey: "a".repeat(64),
+		estimate: 200_000,
+	});
+	return spending.reserve.execute([request], {
+		kind: "unattended",
+		maxCost: request.estimate,
+	});
+}
 
 describe("spending commands", () => {
 	it("reports zero recorded and reserved costs for a project with no calls", async () => {
@@ -100,6 +117,7 @@ describe("spending commands", () => {
 			}),
 		).toBe(0);
 		expect(confirm).toHaveBeenCalledWith(expect.stringContaining("$0.200000"));
+		await expect(reserveUnattended()).resolves.toHaveLength(1);
 	});
 	it("declines the grant when the person answers no", async () => {
 		const output = { log: vi.fn(), error: vi.fn() };
@@ -162,6 +180,9 @@ describe("spending commands", () => {
 				expect.stringContaining("Revoke"),
 			);
 			expect(await readdir(join(configuration, "spending-grants"))).toEqual([]);
+			await expect(reserveUnattended()).rejects.toMatchObject({
+				code: "confirmation-required",
+			});
 		},
 	);
 	it.each([

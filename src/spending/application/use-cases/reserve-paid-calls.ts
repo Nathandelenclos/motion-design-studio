@@ -7,7 +7,11 @@ import {
 	readClaim,
 	readPaidCall,
 } from "../../domain/paid-call.js";
-import { authorizeGrant, debitGrant } from "../../domain/spending-grant.js";
+import {
+	authorizeGrant,
+	debitGrant,
+	refundOrphans,
+} from "../../domain/spending-grant.js";
 import type { PaidCallClaims } from "../paid-call-claims.js";
 
 export class ReservePaidCallsUseCase {
@@ -38,7 +42,14 @@ export class ReservePaidCallsUseCase {
 			);
 			const grant =
 				approval.kind === "unattended"
-					? authorizeGrant(store.grant(), estimate, remaining)
+					? authorizeGrant(
+							refundOrphans(
+								store.grant(),
+								new Set([...open, ...ledger].map(({ callId }) => callId)),
+							),
+							estimate,
+							remaining,
+						)
 					: undefined;
 			const claims = requests.map((request) =>
 				readClaim({

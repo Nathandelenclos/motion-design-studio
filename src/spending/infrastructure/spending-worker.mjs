@@ -19,6 +19,17 @@ const [project, configuration, action, value] = process.argv.slice(2);
 const store = new FileSpendingStore(project, configuration);
 const spending = createSpending(store, store, async () => false);
 
+if (action === "crash-before-publish") {
+	store.reserve = () => process.exit(92);
+}
+if (action === "crash-after-record") {
+	const append = store.append.bind(store);
+	store.append = (entry) => {
+		append(entry);
+		process.exit(93);
+	};
+}
+
 try {
 	if (action === "crash") {
 		await store.withProjectLock(() => process.exit(91));
@@ -38,9 +49,15 @@ try {
 					estimate: 800_000,
 				}),
 			],
-			{ kind: "confirmed", maxCost: 900_000 },
+			{
+				kind: action.startsWith("crash-") ? "unattended" : "confirmed",
+				maxCost: 900_000,
+			},
 		);
 		await permit.consume();
+		if (action === "crash-after-record") {
+			await spending.settle.execute(permit.callId, "rate-limited");
+		}
 		console.log(JSON.stringify({ callId: permit.callId }));
 	}
 } catch (error) {

@@ -49,6 +49,20 @@ export function createSpendingGrant(
 	);
 }
 
+export function refundOrphans(
+	grant: SpendingGrant | undefined,
+	knownIds: ReadonlySet<string>,
+): SpendingGrant | undefined {
+	if (!grant) return;
+	const pending: Record<string, Cost> = {};
+	let remaining = grant.remaining;
+	for (const [id, amount] of Object.entries(grant.pending)) {
+		if (knownIds.has(id)) pending[id] = amount;
+		else remaining = cost(remaining + amount);
+	}
+	return { ...grant, pending, remaining };
+}
+
 export function authorizeGrant(
 	grant: SpendingGrant | undefined,
 	estimate: Cost,

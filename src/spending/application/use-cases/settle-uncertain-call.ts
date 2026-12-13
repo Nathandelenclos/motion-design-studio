@@ -13,8 +13,9 @@ export class SettleUncertainCallUseCase {
 		const { store, process } = this.#claims;
 		return store.withProjectLock(() => {
 			const claim = this.#claims.find(id);
-			if (store.ledger().some((entry) => entry.callId === id)) {
-				if (claim) store.release(claim);
+			const entry = store.ledger().find((entry) => entry.callId === id);
+			if (entry) {
+				if (claim) this.#claims.releaseRecordedClaim(claim, entry);
 				return;
 			}
 			if (!claim) throw new SpendingError("not-found", "Unknown call id.");
