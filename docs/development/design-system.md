@@ -152,6 +152,10 @@ Put initial focus on **Cancel**. Enter activates only the focused button. Confir
 
 Make the named preview transport region focusable for playback shortcuts. Let focused fields, range inputs and buttons retain native key behavior. Give every shortcut a control or command palette action as a pointer and keyboard alternative. List shortcuts together in a help sheet. Provide a visible path from the timeline and iframe to the surrounding controls. Keep the iframe titled and test Tab entry and exit. Set the document language, use landmarks and ordered headings, and associate field labels and error text with their inputs. Give informative images equivalent alt text and decorative images empty alt text. Use modal dialog semantics to make the background inert, and contain focus only while the dialog is open. Make status announcements polite except for errors that require immediate attention.
 
+The preview bar groups Shuttle backward, Previous frame, Play/Pause, Next frame and Shuttle forward, followed by the timecode disclosure and editable Frame field. Wrap in that order. Each icon has a named native button with a hint on hover or keyboard focus. Escape hides the hint and keeps focus on the button. Buttons are disabled while the preview loads, reloads or fails. Keep the native Scrub slider below the bar and announce playback or availability changes in the status.
+
+Show current and total time as `MM:SS.FF / MM:SS.FF` in Geist Mono with tabular figures. Use the active frame rate to count whole seconds and remaining frames, with at least two frame digits. The total uses the full duration, and seeking stops at the last playable frame. Open the timecode disclosure to enter seconds. The Frame field uses the same monospace figures.
+
 ## Checks for studio tickets
 
 Run these checks in CI as each screen is delivered. Use isolated fixtures and fake providers. Find controls by role and accessible name, assert on observable results and use conditions instead of fixed waits.

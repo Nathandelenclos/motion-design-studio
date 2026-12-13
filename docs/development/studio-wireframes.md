@@ -36,7 +36,8 @@ Project Home cards (MDS-73) use the per-video `studio-video-status` response for
 | [Launch Teaser] | +----------------------------+ | [Agent] [Script] [Comments] [Details] |
 | [Portrait Cut]  | |        Video frame         | | Agent request                     |
 |                 | +----------------------------+ | [Review launch]                   |
-|                 | [Prev] [Play] [Next] [Scrub]   |                                   |
+|                 | [⏪] [⏮] [▶] [⏭] [⏩]  00:03.12 / 00:12.00  Frame [87]             |
+|                 | ──────────●──────────────     |                                   |
 +-----------------+--------------------------------+-----------------------------------+
 | Timeline                                                                Follow [x]  |
 | Frames      0               30                  60                 90                |
@@ -53,6 +54,8 @@ Below 72rem, the order is Videos, Preview and transport, Timeline, then Inspecto
 The shell's `nextStep` from `studio-video-status` determines the primary action. **Review script** selects Script and focuses its heading. Voice and music select Agent and focus the request field or the Agent heading. **Review comments** selects Comments and focuses its heading. A failed inspector panel receives focus on its container. **Open Render** navigates to Render. **Review video** focuses the Preview heading while status is loading or unavailable, or when all reported steps are ready.
 
 Comments and timeline pins seek with the same playhead. A preview error replaces the frame area with its status and recovery action. The transport shows when the preview is reloading or unavailable.
+
+The preview bar wraps in reading order. Its icons shuttle backward, step back, play or pause, step forward and shuttle forward. Hover or tab to a button to see its action and shortcut, and press Escape to dismiss the hint. Space, J/K/L and the arrow keys act in the focused Preview transport region. Buttons, fields and the scrubber keep their native keys. The monospace readout shows the current and full duration as minutes, seconds and remaining frames. Open it to enter seconds, or edit Frame directly.
 
 ## Script review
 

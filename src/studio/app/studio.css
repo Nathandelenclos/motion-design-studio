@@ -252,7 +252,8 @@ a.primary:where(:hover) {
 .appearance,
 .section-heading,
 .transport-row,
-.shuttle {
+.transport-bar,
+.transport-icons {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -469,6 +470,63 @@ a.primary:where(:hover) {
 .transport-row {
   align-items: start;
 }
+.transport-icons {
+  position: relative;
+  gap: var(--space-1);
+}
+.transport-action button {
+  display: grid;
+  place-items: center;
+  min-width: max(var(--space-6), var(--target));
+  padding: var(--space-1);
+}
+.transport-action .transport-toggle {
+  border-radius: 50%;
+}
+.transport-toggle:not(:disabled) {
+  background: var(--color-text);
+  color: var(--color-canvas);
+}
+.transport-toggle:hover:not(:disabled) {
+  background: var(--color-muted);
+}
+.transport-action svg {
+  width: 1em;
+  height: 1em;
+}
+.transport-hint {
+  display: none;
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  bottom: calc(100% + var(--focus-offset) + var(--focus-width));
+  padding: var(--space-1) var(--space-2);
+  color: var(--color-text);
+  background: var(--color-raised);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-label);
+}
+.transport-hint::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 100%;
+  height: calc(var(--focus-offset) + var(--focus-width) + 1px);
+}
+.transport-action:hover > .transport-hint:not([hidden]),
+.transport-icons:not(:has(.transport-action:hover)) button:focus-visible + .transport-hint:not([hidden]) {
+  display: block;
+}
+.transport-time summary {
+  cursor: pointer;
+  min-height: var(--target);
+  font-family: var(--font-time);
+  font-variant-numeric: tabular-nums;
+}
+.transport-duration {
+  color: var(--color-muted);
+}
 .seek-field {
   display: grid;
   grid-template-columns: auto minmax(0, 5rem);
@@ -495,9 +553,6 @@ a.primary:where(:hover) {
   min-width: 0;
   min-height: var(--target);
   accent-color: var(--color-selection);
-}
-.shuttle button {
-  font-size: var(--text-label);
 }
 .preview-status {
   min-height: var(--space-5);
