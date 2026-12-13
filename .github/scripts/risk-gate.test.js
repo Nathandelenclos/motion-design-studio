@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
   approvalName,
@@ -8,6 +11,7 @@ import {
   makeApproval,
   runForPr,
   snapshot,
+  verifyApproval,
   verifyReadCounts,
 } from "./risk-gate.js";
 
@@ -84,9 +88,14 @@ for (const [file, rule] of [
     ".dependency-cruiser.cjs", "scripts/lint-architecture.js", "lefthook.yml",
     "commitlint.config.js", ".gitleaks.toml", "osv-scanner.toml",
   ].map(name => [name, "test-lint-config"]),
-  ...["cliff.toml", ".npmrc", "pnpm-workspace.yaml", ".node-version", "pnpm-lock.yaml"].map(name => [
-    name, "release-install",
-  ]),
+  ...[
+    ".lefthook/pre-commit/check.sh", ".claude/skills/example.md", ".codex/config.toml",
+    ".agents/skills/example.md", ".grace/config.json", ".mcp.json", "AGENTS.md", "CLAUDE.md", "mise.toml",
+  ].map(name => [name, "agent-tooling"]),
+  ...[
+    "cliff.toml", ".npmrc", "pnpm-workspace.yaml", ".node-version", "pnpm-lock.yaml",
+    "tsdown.config.ts", ".pnpmfile.cjs",
+  ].map(name => [name, "release-install"]),
 ]) {
   test(file + " matches " + rule, () => {
     assert.deepEqual(classify(inputs([changed(file)])), [[rule, file]]);
@@ -118,15 +127,31 @@ test("reviews both names in a rename and catches deleted tests", () => {
   assert.deepEqual(classify(inputs([changed("docs/adr/0042-example.md")])), []);
 });
 
-test("reads every patch hunk in src and detects missing or incomplete input", () => {
-  for (const file of [
-    changed("src/ui/test.ts", "", { patch: undefined }),
-    changed("src/ui/test.ts", "", { patch: "@@ -1,2 +1,2 @@\n-previous\n+next" }),
-    changed("src/ui/test.ts", "", { additions: 2 }),
-    changed("docs/test.md", "", { status: "renamed" }),
-  ]) {
-    assert.throws(() => classify(inputs([file])), /change data/);
-  }
+test("a pure source rename can be classified from its paths", () => {
+  const file = changed("src/ui/widget.ts", "", {
+    status: "renamed", previous_filename: "src/ui/old.ts", additions: 0, deletions: 0, patch: undefined,
+  });
+  assert.deepEqual(classify(inputs([file])), []);
+});
+
+for (const [description, file] of [
+  ["an empty source file", changed("src/ui/empty.ts", "", { status: "added", additions: 0, deletions: 0, patch: undefined })],
+  ["a binary source file", changed("src/ui/asset.bin", "", { additions: 0, deletions: 0, patch: undefined })],
+  ["a missing source patch", changed("src/ui/widget.ts", "", { patch: undefined })],
+  ["an incomplete patch hunk", changed("src/ui/widget.ts", "", { patch: "@@ -1,2 +1,2 @@\n-previous\n+next" })],
+  ["a patch with missing additions", changed("src/ui/widget.ts", "", { additions: 2 })],
+]) {
+  test(description + " requires owner approval", () => {
+    assert.deepEqual(classify(inputs([file])), [["unreadable-input", file.filename]]);
+  });
+}
+
+test("rejects a rename without its previous path", () => {
+  const file = changed("docs/test.md", "", { status: "renamed" });
+  assert.throws(() => classify(inputs([file])), /change data/);
+});
+
+test("rejects missing PR metadata", () => {
   assert.throws(() => snapshot({ ...pr, body: undefined }, repository, base, merge), /metadata/);
 });
 
@@ -142,52 +167,80 @@ test("gates package scripts, release fields, dependency changes and other toolin
   }
 });
 
-test("only signed, same-repository Dependabot npm minor and patch changes confined to dependency data are exempt", () => {
-  const files = [changed("package.json"), changed("pnpm-lock.yaml")];
-  const before = "lockfileVersion: '9.0'\n\npackages:\n\n  pkg@1.2.3:\n    resolution: {}\n";
-  const after = before.replace("1.2.3", "1.2.4");
-  const manifests = [{ dependencies: { pkg: "1.2.3" } }, { dependencies: { pkg: "1.2.4" } }];
-  for (const type of ["minor", "patch"]) {
-    assert.deepEqual(classify(inputs(files, { ...signed(type), manifests, lockfiles: [before, after] })), []);
-  }
-  for (const proof of [
-    signed("major"),
-    signed("patch", "github_actions"),
-    { ...signed(), commits: [commit()] },
-    { ...signed(), commits: [...signed().commits, commit()] },
-    { ...signed(), pr: { ...signed().pr, head: { ...signed().pr.head, repo: { id: 55 } } } },
-  ]) {
-    assert.deepEqual(classify(inputs(files, { ...proof, manifests, lockfiles: [before, after] })), [
+const dependencyFiles = [changed("package.json"), changed("pnpm-lock.yaml")];
+const beforeLockfile = "lockfileVersion: '9.0'\n\npackages:\n\n  pkg@1.2.3:\n    resolution: {}\n";
+const afterLockfile = beforeLockfile.replace("1.2.3", "1.2.4");
+const dependencyData = {
+  manifests: [{ dependencies: { pkg: "1.2.3" } }, { dependencies: { pkg: "1.2.4" } }],
+  lockfiles: [beforeLockfile, afterLockfile],
+};
+
+for (const type of ["minor", "patch"]) {
+  test("exempts verified Dependabot npm " + type + " updates", () => {
+    assert.deepEqual(classify(inputs(dependencyFiles, { ...signed(type), ...dependencyData })), []);
+  });
+}
+
+for (const [description, proof] of [
+  ["a major update", signed("major")],
+  ["a non-npm update", signed("patch", "github_actions")],
+  ["an unsigned commit", { ...signed(), commits: [commit()] }],
+  ["duplicate commits", { ...signed(), commits: [...signed().commits, commit()] }],
+  ["a fork", { ...signed(), pr: { ...signed().pr, head: { ...signed().pr.head, repo: { id: 55 } } } }],
+]) {
+  test("does not exempt a Dependabot update with " + description, () => {
+    assert.deepEqual(classify(inputs(dependencyFiles, { ...proof, ...dependencyData })), [
       ["dependencies", "package.json:dependencies"], ["release-install", "pnpm-lock.yaml"],
     ]);
-  }
-  assert.ok(classify(inputs(files, {
-    ...signed(), manifests: [manifests[0], { ...manifests[1], scripts: { test: "other" } }],
-    lockfiles: [before, after],
+  });
+}
+
+test("a verified Dependabot bump still gates package script changes", () => {
+  const [before, after] = dependencyData.manifests;
+  assert.ok(classify(inputs(dependencyFiles, {
+    ...signed(), ...dependencyData, manifests: [before, { ...after, scripts: { test: "other" } }],
   })).some(([rule]) => rule === "test-lint-config"));
+});
+
+test("a verified Dependabot bump still gates lockfile settings changes", () => {
   assert.deepEqual(classify(inputs([changed("pnpm-lock.yaml")], {
-    ...signed(), lockfiles: [before, after.replace("9.0", "10.0")],
+    ...signed(), lockfiles: [beforeLockfile, afterLockfile.replace("9.0", "10.0")],
   })), [["release-install", "pnpm-lock.yaml"]]);
+});
+
+test("a signed Dependabot commit still gates workflow changes", () => {
   assert.deepEqual(classify(inputs([changed(".github/actions/action.yml")], signed())), [
     ["workflows", ".github/actions/action.yml"],
   ]);
 });
 
-test("checks PR metadata, each commit, and effective auto-merge overrides", () => {
+test("checks PR metadata for breaking changes", () => {
   for (const change of [{ title: "feat(api)!: break" }, { body: "Notes\n\nBREAKING-CHANGE: break" }]) {
     const revised = { ...pr, ...change };
     assert.deepEqual(classify(inputs([], { pr: revised, squash: effectiveSquash(repository, revised) })), [
       ["breaking-change", "pull request"], ["breaking-change", "squash commit"],
     ]);
   }
+});
+
+test("checks each commit for breaking changes", () => {
   for (const message of ["fix!: break", "fix: routine\r\n\r\nBREAKING CHANGE: break"]) {
     assert.deepEqual(classify(inputs([], { commits: [commit(message)] })), [["breaking-change", head]]);
   }
+});
+
+test("checks effective auto-merge overrides for breaking changes", () => {
   const override = { ...pr, auto_merge: { merge_method: "squash", commit_title: "fix!: break", commit_message: "" } };
   assert.deepEqual(classify(inputs([], { pr: override, squash: effectiveSquash(repository, override) })), [
     ["breaking-change", "squash commit"],
   ]);
-  assert.throws(() => effectiveSquash(repository, { ...override, auto_merge: { merge_method: "squash" } }), /squash/);
+});
+
+test("rejects missing squash overrides", () => {
+  assert.throws(() => effectiveSquash(repository, { ...pr, auto_merge: { merge_method: "squash" } }), /squash/);
+});
+
+test("rejects unknown squash defaults", () => {
   assert.throws(() => effectiveSquash({ ...repository, squash_merge_commit_title: "COMMIT_OR_PR_TITLE" }, pr), /squash/);
 });
 
@@ -213,42 +266,69 @@ test("only a current label event by the owner can issue an approval", () => {
   assert.equal(makeApproval(event, current, labeled, matches, "4".repeat(40)), null);
 });
 
-test("approval is valid only for the exact snapshot and label generation, from the trusted workflow run", async () => {
-  const read = async (path) => path.startsWith("/actions/artifacts?")
-    ? { artifacts: [{ name, expired: false, workflow_run: { id: 55 } }] }
-    : run;
-  assert.equal(await hasRecordedApproval(read, current, labeled, matches), true);
+const artifact = { name, expired: false, workflow_run: { id: 55 } };
+const approvalApi = { read: async () => run, pages: async () => [artifact] };
+
+test("accepts a record for the reviewed revision", async () => {
+  assert.equal(await hasRecordedApproval(approvalApi, current, labeled, matches), true);
+});
+
+test("ignores a PR update timestamp when creating and reading an approval", async () => {
+  const updated = snapshot({ ...pr, updated_at: "2026-12-12T12:03:00Z" }, repository, base, merge);
+  assert.equal(makeApproval(event, updated, labeled, matches, base), name);
+  assert.equal(await hasRecordedApproval(approvalApi, updated, labeled, matches), true);
+});
+
+test("rejects changed approval metadata", async () => {
   for (const change of [
     { number: 13 }, { repositoryId: 7 }, { headSha: "4".repeat(40) }, { baseSha: "4".repeat(40) },
     { baseRef: "other" }, { title: "fix: changed" }, { body: "Changed" }, { squash: ["fix!: changed", ""] },
-    { updatedAt: "2026-12-12T12:03:00Z" }, { hasLabel: false },
+    { hasLabel: false },
   ]) {
-    assert.equal(await hasRecordedApproval(read, { ...current, ...change }, labeled, matches), false);
-  }
-  assert.equal(await hasRecordedApproval(read, current, { ...labeled, id: 124 }, matches), false);
-  assert.equal(await hasRecordedApproval(read, current, { ...labeled, event: "unlabeled" }, matches), false);
-  assert.equal(await hasRecordedApproval(read, current, labeled, [["provider-keys", "src/example.ts"]]), false);
-  for (const change of [
-    { path: ".github/workflows/untrusted.yml" }, { event: "pull_request" }, { head_sha: base },
-  ]) {
-    const untrusted = async (path) => path.startsWith("/actions/artifacts?") ? read(path) : { ...run, ...change };
-    assert.equal(await hasRecordedApproval(untrusted, current, labeled, matches), false);
+    assert.equal(await hasRecordedApproval(approvalApi, { ...current, ...change }, labeled, matches), false);
   }
 });
 
-test("rejects pagination gaps, duplicate data, and the 250-commit or 3000-file caps", () => {
+test("rejects a replaced label generation", async () => {
+  assert.equal(await hasRecordedApproval(approvalApi, current, { ...labeled, id: 124 }, matches), false);
+});
+
+test("rejects a revoked approval", async () => {
+  assert.equal(await hasRecordedApproval(approvalApi, current, { ...labeled, event: "unlabeled" }, matches), false);
+});
+
+test("rejects changed risk matches", async () => {
+  assert.equal(await hasRecordedApproval(approvalApi, current, labeled, [["provider-keys", "src/example.ts"]]), false);
+});
+
+for (const [description, change] of [
+  ["workflow path", { path: ".github/workflows/untrusted.yml" }],
+  ["workflow event", { event: "pull_request" }],
+  ["workflow head", { head_sha: base }],
+]) {
+  test("rejects a record with an unexpected " + description, async () => {
+    const untrusted = { ...approvalApi, read: async () => ({ ...run, ...change }) };
+    assert.equal(await hasRecordedApproval(untrusted, current, labeled, matches), false);
+  });
+}
+
+test("rejects duplicate file or commit data and a missing head in a complete list", () => {
   const full = { ...pr, changed_files: 1, commits: 1 };
   const file = changed("docs/readme.md");
   assert.doesNotThrow(() => verifyReadCounts(full, [file], [commit()]));
-  assert.throws(() => verifyReadCounts({ ...full, changed_files: 3_001 }, [file], [commit()]), /file list/);
-  assert.throws(() => verifyReadCounts(full, [], [commit()]), /file list/);
   assert.throws(() => verifyReadCounts({ ...full, changed_files: 2 }, [file, file], [commit()]), /file list/);
-  assert.throws(() => verifyReadCounts({ ...full, commits: 251 }, [file], [commit()]), /commit list/);
   assert.throws(() => verifyReadCounts({ ...full, commits: 2 }, [file], [commit(), commit()]), /commit list/);
   assert.throws(() => verifyReadCounts(full, [file], [{ ...commit(), sha: base }]), /commit list/);
 });
 
-function gateFixture(file, { recorded = false, changeAfterRead = {}, subject = pr, events = [labeled] } = {}) {
+function gateFixture(file, {
+  recorded = false,
+  changeAfterRead = {},
+  subject = pr,
+  events = [labeled],
+  approvalArtifact = artifact,
+  approvalRun = run,
+} = {}) {
   const writes = [];
   let checked = false;
   const api = {
@@ -256,9 +336,9 @@ function gateFixture(file, { recorded = false, changeAfterRead = {}, subject = p
       switch (path) {
         case "/pulls/12":
           return {
-            ...subject,
             changed_files: 1,
             commits: 1,
+            ...subject,
             mergeable: true,
             merge_commit_sha: merge,
             ...(checked ? changeAfterRead : {}),
@@ -269,10 +349,8 @@ function gateFixture(file, { recorded = false, changeAfterRead = {}, subject = p
           return { sha: merge, parents: [{ sha: base }, { sha: head }] };
         case "":
           return repository;
-        case "/actions/artifacts?per_page=100&name=" + name:
-          return { artifacts: recorded ? [{ name, expired: false, workflow_run: { id: 55 } }] : [] };
         case "/actions/runs/55":
-          return run;
+          return approvalRun;
         default:
           throw new Error("Missing GitHub API fixture: " + path);
       }
@@ -284,6 +362,9 @@ function gateFixture(file, { recorded = false, changeAfterRead = {}, subject = p
       }
       if (path === "/pulls/12/commits") return [commit()];
       if (path === "/issues/12/events") return events;
+      if (path.startsWith("/actions/artifacts?name=")) {
+        return recorded && path.endsWith(approvalArtifact.name) ? [approvalArtifact] : [];
+      }
       throw new Error("Missing GitHub API fixture: " + path);
     },
     request: async (path, method, data) => writes.push([path, method, data]),
@@ -293,9 +374,9 @@ function gateFixture(file, { recorded = false, changeAfterRead = {}, subject = p
 
 const env = { GITHUB_SHA: base, GITHUB_RUN_ID: "55", GITHUB_REPOSITORY: "owner/repo" };
 
-test("publishes on the verified merge SHA and cleans up a mismatched label after blocking", async () => {
-  const file = changed(".github/workflows/ci.yml");
-  for (const recorded of [true, false]) {
+for (const recorded of [true, false]) {
+  test(recorded ? "publishes approved status on the verified merge SHA" : "blocks and removes a stale label", async () => {
+    const file = changed(".github/workflows/ci.yml");
     const { api, writes } = gateFixture(file, { recorded });
     assert.equal(await runForPr(api, 12, {}, env, "evaluate", false), recorded);
     assert.deepEqual(writes.slice(0, 2).map(([path, method, data]) => [path, method, data.state]), [
@@ -303,24 +384,107 @@ test("publishes on the verified merge SHA and cleans up a mismatched label after
       ["/statuses/" + merge, "POST", recorded ? "success" : "failure"],
     ]);
     assert.deepEqual(writes[2], recorded ? undefined : ["/issues/12/labels/human-approved", "DELETE", undefined]);
-  }
-});
+  });
+}
 
-test("rechecks before publication, and fails closed on unreadable input", async () => {
+test("rechecks PR metadata before publication", async () => {
   const routine = changed("docs/readme.md");
   const stale = gateFixture(routine, { changeAfterRead: { title: "fix!: break" }, subject: { ...pr, labels: [] } });
   assert.equal(await runForPr(stale.api, 12, {}, env, "evaluate", false), false);
   assert.deepEqual(stale.writes.map(([, , data]) => data.state), ["pending"]);
-
-  const incomplete = gateFixture(changed("src/missing.ts", "", { patch: null }));
-  await assert.rejects(runForPr(incomplete.api, 12, {}, env, "evaluate", false), /patch change data/);
-  assert.deepEqual(incomplete.writes.map(([, , data]) => data.state), ["pending", "failure"]);
 });
+
+test("marks the event test merge pending before reading the live revision", async () => {
+  const { api, writes } = gateFixture(changed("docs/readme.md"));
+  api.read = async () => {
+    assert.deepEqual(writes.map(([path, , data]) => [path, data.state]), [["/statuses/" + merge, "pending"]]);
+    throw new Error("PR API unavailable");
+  };
+  const eventWithMerge = { ...event, pull_request: { ...pr, merge_commit_sha: merge } };
+  await assert.rejects(runForPr(api, 12, eventWithMerge, env, "evaluate", false), /PR API unavailable/);
+});
+
+async function approvalFiles(t) {
+  const directory = await mkdtemp(join(tmpdir(), "risk-gate-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const output = join(directory, "output");
+  await writeFile(output, "");
+  return { RUNNER_TEMP: directory, GITHUB_OUTPUT: output, GITHUB_RUN_ATTEMPT: "1" };
+}
+
+for (const [description, file, subject, evidence] of [
+  ["a missing patch", changed("src/missing.ts", "", { patch: null }), pr, "src/missing.ts"],
+  ["more than 250 commits", changed("docs/readme.md"), { ...pr, commits: 251 }, "commit list"],
+  ["a truncated file list", changed("docs/readme.md"), { ...pr, changed_files: 2 }, "file list"],
+  ["more than 3000 files", changed("docs/readme.md"), { ...pr, changed_files: 3_001 }, "file list"],
+]) {
+  test(description + " blocks until the owner records approval", async (t) => {
+    const files = await approvalFiles(t);
+    const unapproved = gateFixture(file, { subject });
+    assert.equal(await runForPr(unapproved.api, 12, {}, env, "evaluate", false), false);
+    assert.deepEqual(unapproved.writes.slice(0, 2).map(([, , data]) => data.state), ["pending", "failure"]);
+
+    const approved = gateFixture(file, { subject });
+    const ownerEvent = { ...event, pull_request: subject };
+    assert.equal(await runForPr(approved.api, 12, ownerEvent, { ...env, ...files }, "evaluate", false), true);
+    const approval = approvalName(current, labeled, [["unreadable-input", evidence]]);
+    assert.equal(await readFile(files.GITHUB_OUTPUT, "utf8"), "approval_name=" + approval + "\n");
+    assert.equal(await readFile(join(files.RUNNER_TEMP, "risk-approval.txt"), "utf8"), approval + "\n");
+
+    const published = gateFixture(file, { subject, recorded: true, approvalArtifact: { ...artifact, name: approval } });
+    assert.equal(await runForPr(published.api, 12, {}, env, "publish", false), true);
+    assert.equal(published.writes[0][2].state, "success");
+  });
+}
+
+const reader = { VERIFY_BASE_SHA: base, VERIFY_HEAD_SHA: head, VERIFY_MERGE_SHA: merge };
+
+for (const [description, options, eventChange, envChange, mode] of [
+  ["non-owner label actor", { events: [{ ...labeled, actor: { id: 7 } }], recorded: true }, {}, {}, "evaluate"],
+  ["expired artifact", { approvalArtifact: { ...artifact, expired: true }, recorded: true }, {}, {}, "verify-approval"],
+  ["wrong artifact head repository", { approvalRun: { ...run, head_repository: { id: 7 } }, recorded: true }, {}, {}, "verify-approval"],
+  ["wrong artifact repository", { approvalRun: { ...run, repository: { id: 7 } }, recorded: true }, {}, {}, "verify-approval"],
+  ["non-user label sender", {}, { sender: { ...event.sender, type: "Bot" } }, {}, "evaluate"],
+  ["workflow rerun", {}, {}, { GITHUB_RUN_ATTEMPT: "2" }, "evaluate"],
+  ["stale workflow base", {}, {}, { GITHUB_SHA: head }, "evaluate"],
+]) {
+  test("denies approval for " + description + " without producing approval files", async (t) => {
+    const files = await approvalFiles(t);
+    const { api, writes } = gateFixture(changed(".github/workflows/ci.yml"), options);
+    assert.equal(await runForPr(api, 12, { ...event, ...eventChange }, { ...env, ...reader, ...files, ...envChange }, mode, false), false);
+    assert.equal(await readFile(files.GITHUB_OUTPUT, "utf8"), "");
+    await assert.rejects(access(join(files.RUNNER_TEMP, "risk-approval.txt")), { code: "ENOENT" });
+    assert.ok(writes.every(([, , data]) => data?.state !== "success"));
+  });
+}
 
 test("the test-guard reader requires the exact base, head and test merge and makes no writes", async () => {
   const { api, writes } = gateFixture(changed(".github/workflows/ci.yml"), { recorded: true });
-  const reader = { VERIFY_BASE_SHA: base, VERIFY_HEAD_SHA: head, VERIFY_MERGE_SHA: merge };
   assert.equal(await runForPr(api, 12, {}, reader, "verify-approval", false), true);
   assert.equal(await runForPr(api, 12, {}, { ...reader, VERIFY_MERGE_SHA: base }, "verify-approval", false), false);
+  assert.deepEqual(writes, []);
+});
+
+
+test("finds a valid approval on a later artifact page", async (t) => {
+  const { api, writes } = gateFixture(changed(".github/workflows/ci.yml"));
+  const pages = [];
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const url = new URL(input);
+    const path = url.pathname.slice("/repos/owner/repo".length);
+    if (path === "/actions/artifacts") {
+      assert.equal(url.searchParams.get("name"), name);
+      pages.push(url.searchParams.get("page"));
+      if (pages.length === 1) {
+        return Response.json({ artifacts: [{ ...artifact, expired: true }] }, {
+          headers: { link: '<https://api.github.com/repos/owner/repo/actions/artifacts?page=2>; rel="next"' },
+        });
+      }
+      return Response.json({ artifacts: [artifact] });
+    }
+    return Response.json(await (url.searchParams.has("page") ? api.pages(path) : api.read(path)));
+  });
+  assert.equal(await verifyApproval({ ...env, ...reader, PR_NUMBER: "12", GH_TOKEN: "test-token" }), true);
+  assert.deepEqual(pages, ["1", "2"]);
   assert.deepEqual(writes, []);
 });

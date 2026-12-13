@@ -12,16 +12,15 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: risk-gate-${{ github.event.pull_request.number || 'main' }}
-  cancel-in-progress: false
-
 jobs:
   evaluate:
     # The published risk-gate status belongs to the test merge commit, not this job's base commit.
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event.label.name == null || github.event.label.name == 'human-approved')
+    concurrency:
+      group: risk-gate-${{ github.event.pull_request.number || 'main' }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:

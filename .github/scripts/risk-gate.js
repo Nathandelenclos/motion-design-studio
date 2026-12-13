@@ -12,12 +12,15 @@ const ID = (value) => COUNT(value) && value > 0;
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const paths = [
   ["workflows", /^\.github\//],
+  ["agent-tooling", /^(?:\.lefthook\/|\.claude\/|\.codex\/|\.agents\/|\.grace\/|\.mcp\.json$|AGENTS\.md$|CLAUDE\.md$|mise\.toml$)/],
   ["runs-code", /^src\/(?:agent-bridge\/|render\/(?:infrastructure|interface)\/)/],
   ["provider-keys", /^src\/(?:(?:narration|music|sound-effects|assistant)\/infrastructure\/|catalog\/compose\.ts$|.*(?:key|secret|credential))/i],
   ["project-format", /^src\/project\/(?:domain|infrastructure)\//],
   ["test-lint-config", /^(?:biome\.json[^/]*|tsconfig[^/]*\.json|(?:vitest|playwright)\.config\.[^/]+|\.dependency-cruiser\.cjs|scripts\/lint-architecture\.js|lefthook\.yml|commitlint\.config\.[^/]+|\.gitleaks[^/]*|osv-scanner\.toml)$/],
-  ["release-install", /^(?:cliff\.toml|\.npmrc|pnpm-workspace\.yaml|\.node-version)$/],
+  ["release-install", /^(?:cliff\.toml|\.npmrc|pnpm-workspace\.yaml|\.node-version|tsdown\.config\.[^/]+|\.pnpmfile\.cjs)$/],
 ];
+const MAX_FILES = 3_000;
+const MAX_COMMITS = 250;
 const TEST_FILE = /^(?!test\/architecture\/fixtures\/).*\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const DEPENDENCIES = new Set(["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]);
 const DESCRIPTIVE_FIELDS = new Set(["description", "keywords", "homepage", "bugs", "author", "contributors", "repository", "funding"]);
@@ -57,7 +60,6 @@ export function snapshot(pr, repository, baseSha, mergeSha) {
       SHA.test(pr.head?.sha) && ID(pr.head?.repo?.id) &&
       SHA.test(baseSha) && SHA.test(mergeSha) &&
       typeof pr.title === "string" && (pr.body === null || typeof pr.body === "string") &&
-      typeof pr.updated_at === "string" && Number.isFinite(Date.parse(pr.updated_at)) &&
       Array.isArray(pr.labels) && pr.labels.every((label) => typeof label?.name === "string" && ID(label.id)),
     "Could not verify pull request metadata.",
   );
@@ -74,7 +76,6 @@ export function snapshot(pr, repository, baseSha, mergeSha) {
     body: pr.body,
     squash: effectiveSquash(repository, pr),
     autoMerge: pr.auto_merge !== null,
-    updatedAt: pr.updated_at,
     hasLabel: pr.labels.some((label) => label.name === APPROVAL_LABEL),
   };
 }
@@ -110,8 +111,8 @@ function patchAdditions(file) {
 }
 
 function npmUpdate(input) {
-  const { pr, repository, commits, files } = input;
-  return pr.user?.login === "dependabot[bot]" && pr.head.repo?.id === repository.id &&
+  const { pr, repository, commits, files, unreadable = [] } = input;
+  return unreadable.length === 0 && pr.user?.login === "dependabot[bot]" && pr.head.repo?.id === repository.id &&
     pr.head.ref?.startsWith("dependabot/npm_and_yarn/") &&
     files.every(({ filename, status }) => ["package.json", "pnpm-lock.yaml"].includes(filename) && status === "modified") &&
     commits.length > 0 && commits.some(({ sha }) => sha === pr.head.sha) &&
@@ -141,10 +142,11 @@ function lockfileSettings(lockfile) {
 const breaking = (title, body) => /^[^:\r\n]+!:/u.test(title) || /^BREAKING(?: |-)CHANGE:/m.test(body);
 
 export function classify(input) {
-  const { pr, squash, commits, files, manifests, lockfiles } = input;
+  const { pr, squash, commits, files, manifests, lockfiles, unreadable = [] } = input;
   const exception = npmUpdate(input);
   const matches = new Map();
   const add = (rule, evidence) => matches.set(JSON.stringify([rule, evidence]), [rule, evidence]);
+  for (const list of unreadable) add("unreadable-input", list);
   for (const file of files) {
     const { filename, previous_filename: previous, status, additions, deletions } = file;
     requireInput(
@@ -163,10 +165,10 @@ export function classify(input) {
     }
 
     const lines = patchAdditions(file);
-    requireInput(
-      lines !== null || (additions === 0 && deletions === 0 && !affected.some((path) => path.startsWith("src/"))),
-      "Incomplete patch change data.",
-    );
+    const unchanged = additions === 0 && deletions === 0;
+    if (lines === null && !(unchanged && (status === "renamed" || !affected.some((path) => path.startsWith("src/"))))) {
+      add("unreadable-input", filename);
+    }
     if (lines?.some((line) => /\b(?:child_process|execa|worker_threads)\b/.test(line))) add("runs-code", filename);
     if (lines?.some((line) => /@napi-rs\/keyring|\bprocess\.env[^\n]*(?:KEY|TOKEN|SECRET)/.test(line))) {
       add("provider-keys", filename);
@@ -224,7 +226,7 @@ export function makeApproval(event, current, latest, matches, workflowSha) {
   const pr = event.pull_request;
   if (pr?.number !== current.number || pr.head?.sha !== current.headSha ||
       pr.base?.ref !== current.baseRef || pr.base?.sha !== current.baseSha ||
-      pr.title !== current.title || pr.body !== current.body || pr.updated_at !== current.updatedAt) return null;
+      pr.title !== current.title || pr.body !== current.body) return null;
   const request = pr.auto_merge;
   if (request === null && !current.autoMerge) return approvalName(current, latest, matches);
   if (!current.autoMerge || request?.merge_method !== "squash" ||
@@ -234,14 +236,13 @@ export function makeApproval(event, current, latest, matches, workflowSha) {
   return approvalName(current, latest, matches);
 }
 
-export async function hasRecordedApproval(read, current, latest, matches) {
+export async function hasRecordedApproval(api, current, latest, matches) {
   if (!ownerLabel(current, latest) || !matches.length) return false;
   const name = approvalName(current, latest, matches);
-  const result = await read("/actions/artifacts?per_page=100&name=" + name);
-  requireInput(Array.isArray(result.artifacts), "Could not read approval records.");
-  for (const artifact of result.artifacts) {
+  const artifacts = await api.pages("/actions/artifacts?name=" + name, 20, { key: "artifacts" });
+  for (const artifact of artifacts) {
     if (artifact.name !== name || artifact.expired !== false || !ID(artifact.workflow_run?.id)) continue;
-    const run = await read("/actions/runs/" + artifact.workflow_run.id);
+    const run = await api.read("/actions/runs/" + artifact.workflow_run.id);
     // The run API exposes the contributor's head for pull_request_target. GitHub loads the
     // workflow from the default branch and the script binds its checked-out SHA when recording.
     if (run.path === WORKFLOW_PATH && run.event === "pull_request_target" &&
@@ -274,16 +275,18 @@ function github(repository, token) {
   return {
     read: async (path) => (await request(path)).json(),
     request,
-    pages: async (path, limit) => {
+    pages: async (path, limit, { key, truncate = false } = {}) => {
       const results = [];
       for (let page = 1; page <= limit; page += 1) {
         const joiner = path.includes("?") ? "&" : "?";
         const response = await request(path + joiner + "per_page=100&page=" + page);
-        const items = await response.json();
+        const payload = await response.json();
+        const items = key ? payload?.[key] : payload;
         requireInput(Array.isArray(items), "Could not read GitHub API list.");
         results.push(...items);
         if (!/rel="next"/.test(response.headers.get("link") ?? "")) return results;
       }
+      if (truncate) return null;
       throw new UnverifiedInput("GitHub API list exceeds the readable limit.");
     },
   };
@@ -327,32 +330,36 @@ async function readManifest(api, revisionSha, file) {
 }
 
 export function verifyReadCounts(pr, files, commits) {
-  requireInput(ID(pr.changed_files) && pr.changed_files <= 3_000 && files.length === pr.changed_files &&
-    new Set(files.map((file) => file?.filename)).size === files.length,
-    "Could not read the complete PR file list.");
-  requireInput(ID(pr.commits) && pr.commits <= 250 && commits.length === pr.commits &&
+  requireInput(ID(pr.changed_files) && (!files || (
+    files.length <= pr.changed_files && new Set(files.map((file) => file?.filename)).size === files.length
+  )), "Could not verify the PR file list.");
+  requireInput(ID(pr.commits) && (!commits || (
+    commits.length <= pr.commits &&
     new Set(commits.map((commit) => commit?.sha)).size === commits.length &&
-    commits.some((commit) => commit?.sha === pr.head.sha) &&
-    commits.every((commit) => SHA.test(commit?.sha) && typeof commit.commit?.message === "string"),
-    "Could not read the complete PR commit list.");
+    commits.every((commit) => SHA.test(commit?.sha) && typeof commit.commit?.message === "string") &&
+    (commits.length < pr.commits || commits.some((commit) => commit.sha === pr.head.sha))
+  )), "Could not verify the PR commit list.");
+  const unreadable = [];
+  if (pr.changed_files > MAX_FILES || files?.length !== pr.changed_files) unreadable.push("file list");
+  if (pr.commits > MAX_COMMITS || commits?.length !== pr.commits) unreadable.push("commit list");
+  return unreadable;
 }
 
 async function evaluate(api, { pr, baseSha, mergeSha }, repository) {
   const current = snapshot(pr, repository, baseSha, mergeSha);
-  requireInput(pr.changed_files <= 3_000 && pr.commits <= 250, "PR input exceeds GitHub's readable limits.");
   const endpoint = "/pulls/" + pr.number;
-  const files = await api.pages(endpoint + "/files", 30);
-  const commits = await api.pages(endpoint + "/commits", 3);
-  verifyReadCounts(pr, files, commits);
-  const input = { pr, repository, squash: current.squash, commits, files };
-  const manifestChanged = files.some(({ filename, status }) => filename === "package.json" && status === "modified");
+  const files = pr.changed_files > MAX_FILES ? null : await api.pages(endpoint + "/files", 30, { truncate: true });
+  const commits = pr.commits > MAX_COMMITS ? null : await api.pages(endpoint + "/commits", 3, { truncate: true });
+  const unreadable = verifyReadCounts(pr, files, commits);
+  const input = { pr, repository, squash: current.squash, commits: commits ?? [], files: files ?? [], unreadable };
+  const manifestChanged = input.files.some(({ filename, status }) => filename === "package.json" && status === "modified");
   if (manifestChanged) {
     input.manifests = [
       JSON.parse(await readManifest(api, baseSha, "package.json")),
       JSON.parse(await readManifest(api, mergeSha, "package.json")),
     ];
   }
-  if (npmUpdate(input) && files.some(({ filename }) => filename === "pnpm-lock.yaml")) {
+  if (npmUpdate(input) && input.files.some(({ filename }) => filename === "pnpm-lock.yaml")) {
     input.lockfiles = [
       await readManifest(api, baseSha, "pnpm-lock.yaml"),
       await readManifest(api, mergeSha, "pnpm-lock.yaml"),
@@ -388,13 +395,23 @@ async function status(api, mergeSha, state, description, env, sweep) {
 }
 
 export async function runForPr(api, number, event, env, mode, sweep) {
+  const publishPending = !sweep && mode === "evaluate";
+  const pendingDescription = "Evaluating the current pull request";
+  const eventPr = event.pull_request;
+  let pendingSha;
+  // The trusted event can invalidate a result even when the live PR API is unavailable.
+  if (publishPending && eventPr?.number === number && eventPr.base?.ref === BASE_REF &&
+      eventPr.base.sha === env.GITHUB_SHA && SHA.test(eventPr.merge_commit_sha)) {
+    pendingSha = eventPr.merge_commit_sha;
+    await status(api, pendingSha, "pending", pendingDescription, env, false);
+  }
   const target = await revision(api, number);
   if (!target) return mode !== "verify-approval";
   if (target.baseSha !== (mode === "verify-approval" ? env.VERIFY_BASE_SHA : env.GITHUB_SHA)) return false;
   if (mode === "verify-approval" &&
       (target.pr.head.sha !== env.VERIFY_HEAD_SHA || target.mergeSha !== env.VERIFY_MERGE_SHA)) return false;
-  if (!sweep && mode === "evaluate") {
-    await status(api, target.mergeSha, "pending", "Evaluating the current pull request", env, false);
+  if (publishPending && target.mergeSha !== pendingSha) {
+    await status(api, target.mergeSha, "pending", pendingDescription, env, false);
   }
   let evaluation;
   let approved;
@@ -409,7 +426,7 @@ export async function runForPr(api, number, event, env, mode, sweep) {
       await appendFile(env.GITHUB_OUTPUT, "approval_name=" + name + "\n");
       return true;
     }
-    approved = await hasRecordedApproval(api.read, current, latest, matches);
+    approved = await hasRecordedApproval(api, current, latest, matches);
   } catch (error) {
     if (mode !== "verify-approval" && await stillCurrent(api, target)) {
       await status(api, target.mergeSha, "failure", "Could not verify all risk gate inputs", env, sweep);
