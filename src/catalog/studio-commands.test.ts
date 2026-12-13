@@ -62,6 +62,7 @@ describe("Studio project commands", () => {
       code: "not-found",
     });
     expect(prepareBundle).toHaveBeenCalledOnce();
+    expect(prepareBundle).toHaveBeenCalledWith(expect.objectContaining({ id: "good", fps: 30, durationInFrames: 61 }));
   });
 
   it("defaults to Dark and persists appearance across launches without writing project files", async () => {

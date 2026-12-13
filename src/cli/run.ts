@@ -37,6 +37,8 @@ type HandlerInput = {
     maxCost?: string;
     elevenlabsVoice?: string;
     sceneId?: string;
+    simulation?: string;
+    expectedRevision?: string;
   };
   invocation: Invocation;
   json: boolean;
@@ -126,6 +128,24 @@ const invalidSpendingArguments = (name: string) =>
   `Invalid arguments. Run motion-design-studio ${name} --help.`;
 
 const handlers = {
+  bake: {
+    invalidInputExitCode: 2,
+    invalidArgumentsMessage: "Invalid bake arguments. See bake --help.",
+    async run({ input, extra, options, invocation, json, values }: HandlerInput) {
+      if (extra.length > 0 || new Set(options).size !== options.length) {
+        throw new CommandError("invalid-input", this.invalidArgumentsMessage);
+      }
+      const confirm = confirmInTerminal(invocation, (message) => prompt(message, process.stderr));
+      const result = await commands.bake.run(
+        { ...input, simulation: values.simulation, expectedRevision: values.expectedRevision },
+        {
+          projectRoot: invocation.project ?? process.cwd(),
+          confirm: confirm && ((path, revision) => confirm(`Replace ${path} at revision ${revision}?`)),
+        },
+      );
+      return json ? JSON.stringify(result) : `Baked physics to ${result.path}.`;
+    },
+  },
   comments: projectJsonHandler(commands.comments, (result) => JSON.stringify(result, null, 2)),
   "comments-add": projectJsonHandler(commands["comments-add"]),
   "comments-resolve": projectJsonHandler(commands["comments-resolve"]),
@@ -400,6 +420,8 @@ export async function runCli(
         maxCost: typeof values["max-cost"] === "string" ? values["max-cost"] : undefined,
         elevenlabsVoice: typeof values["elevenlabs-voice"] === "string" ? values["elevenlabs-voice"] : undefined,
         sceneId: typeof values.scene === "string" ? values.scene : undefined,
+        simulation: typeof values.simulation === "string" ? values.simulation : undefined,
+        expectedRevision: typeof values["expected-revision"] === "string" ? values["expected-revision"] : undefined,
       },
       invocation: scope,
       json,

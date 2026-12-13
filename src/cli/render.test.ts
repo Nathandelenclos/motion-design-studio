@@ -83,6 +83,18 @@ afterEach(async () => {
 	await rm(temporary, { recursive: true, force: true });
 });
 
+async function bakeFixture() {
+	const physics = "videos/example/physics";
+	await writeFile(join(project, physics, "main.json"), JSON.stringify({
+		source: "scene.mjs", seed: 1, fps: 30, stepsPerFrame: 1, frameCount: 90,
+	}));
+	await writeFile(join(project, physics, "scene.mjs"), `export default () => ({
+		gravity: [0, -9.81, 0], bodies: [{ type: "dynamic", position: [0, 0, 0], collider: { type: "sphere", radius: 1 } }]
+	});`);
+	expect(await runCli(["bake", "example"], output, project)).toBe(0);
+	return physics;
+}
+
 describe("render command", () => {
 	it("disables the persistent bundle cache for the temporary render entry", async () => {
 		expect(await runCli(["render", "example"], output, project)).toBe(0);
@@ -242,9 +254,11 @@ describe("render command", () => {
 			"assets/images/icon.svg",
 			"library/sfx/pop.wav",
 			"videos/example/audio/voice.wav",
-			"videos/example/physics/body.bin",
 		];
 		for (const path of paths) await writeFile(join(project, path), path);
+		const physics = await bakeFixture();
+		const artifact = `${physics}/main.mdsb`;
+		const bytes = await readFile(join(project, artifact));
 		vi.mocked(bundle).mockImplementationOnce(async (...[options]) => {
 			if (typeof options === "string" || !options.publicDir)
 				throw new Error("Missing public directory");
@@ -252,10 +266,20 @@ describe("render command", () => {
 				expect(await readFile(join(options.publicDir, path), "utf8")).toBe(
 					path,
 				);
+			expect(await readFile(join(options.publicDir, artifact))).toEqual(bytes);
+			await expect(readFile(join(options.publicDir, physics, "scene.mjs"))).rejects.toMatchObject({ code: "ENOENT" });
 			return "bundle";
 		});
 
 		expect(await runCli(["render", "example"], output, project)).toBe(0);
+	});
+
+	it("refuses a stale physics bake before bundling the render", async () => {
+		const physics = await bakeFixture();
+		await writeFile(join(project, physics, "scene.mjs"), "throw new Error('must not execute');");
+		expect(await runCli(["render", "example", "--json"], output, project)).toBe(1);
+		expect(JSON.parse(output.error.mock.lastCall?.[0])).toMatchObject({ code: "stale-bake" });
+		expect(bundle).not.toHaveBeenCalled();
 	});
 
 	it("announces the first browser download on stderr and emits a single JSON result", async () => {

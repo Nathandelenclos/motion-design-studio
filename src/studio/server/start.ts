@@ -71,12 +71,12 @@ export async function startStudio(
   try {
     studio = await listenOnLoopback();
     preview = await listenOnLoopback();
-    const bundler = previewBundler(root, work, beside("./preview.mjs"), beside("./runtime.mjs"));
+    const bundler = previewBundler(root, beside("./preview.mjs"), beside("./runtime.mjs"));
     bundles = new PreviewBundles(
       work,
       `${preview.origin}/${capability}`,
-      async (video, scenes, directory) => {
-        await bundler.build(video, scenes, directory);
+      async (video, directory) => {
+        await bundler.build(video, directory);
         await copyFile(beside("./preview.css"), join(directory, "public", "preview.css"));
       },
     );

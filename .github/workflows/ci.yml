@@ -64,9 +64,10 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm build
-      - name: Test the packed CLI and render a two-second fixture
+      - name: Test the packed CLI, physics baking and a two-second render
         run: |
           fixture_test="$PWD/.github/scripts/render-fixture.sh"
+          physics_test="$PWD/test/packed-physics.sh"
           package_dir=$(mktemp -d)
           trap 'rm -rf "$package_dir"' EXIT
           archive=$(npm pack --offline --ignore-scripts --pack-destination "$package_dir")
@@ -76,6 +77,7 @@ jobs:
           npm install --ignore-scripts "./$archive"
           usage=$(npx --offline --no -- motion-design-studio --help)
           grep -Fx 'Usage: motion-design-studio [--help]' <<< "$usage"
+          bash "$physics_test" --installed
           bash "$fixture_test"
 
   e2e:

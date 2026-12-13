@@ -11,6 +11,7 @@ import {
 import { createRoot } from "react-dom/client";
 import { Sequence } from "remotion";
 import type * as Runtime from "../../runtime/index.js";
+import type { BakedPhysicsAsset } from "../../staging/index.js";
 import {
   type LoadPreview,
   type PlaybackRate,
@@ -157,7 +158,11 @@ function PreviewPlayer({
   );
 }
 
-export function mountPreview(runtime: ThemeRuntime, components: Map<string, ComponentType>) {
+export function mountPreview(
+  runtime: ThemeRuntime & Pick<typeof Runtime, "loadPhysicsBakes" | "PhysicsBakesProvider">,
+  components: Map<string, ComponentType>,
+  physicsBakes: readonly BakedPhysicsAsset[],
+) {
   const origin = document.querySelector<HTMLMetaElement>('meta[name="studio-origin"]')?.content;
   const container = document.getElementById("root");
   if (!origin || !container || window.parent === window) return;
@@ -165,9 +170,14 @@ export function mountPreview(runtime: ThemeRuntime, components: Map<string, Comp
     remotion_staticBase: location.pathname.split("/bundle/")[0],
   });
   const reply = (message: PreviewMessage) => window.parent.postMessage(message, origin);
-  createRoot(container).render(
-    <context.Provider value={{ runtime, components }}>
-      <PreviewPlayer origin={origin} runtime={runtime} reply={reply} />
-    </context.Provider>,
+  void runtime.loadPhysicsBakes(physicsBakes, (path) => new URL(`./public/${path}`, location.href).href).then(
+    (bakes) => createRoot(container).render(
+      <runtime.PhysicsBakesProvider bakes={bakes}>
+        <context.Provider value={{ runtime, components }}>
+          <PreviewPlayer origin={origin} runtime={runtime} reply={reply} />
+        </context.Provider>
+      </runtime.PhysicsBakesProvider>,
+    ),
+    () => reply({ type: "error" }),
   );
 }

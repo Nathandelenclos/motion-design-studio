@@ -27,7 +27,11 @@ export class CommandError extends Error {
       | "conflict"
       | "provider-failed"
       | "provider-outcome-uncertain"
-      | "cancelled",
+      | "cancelled"
+      | "invalid-bake"
+      | "missing-bake"
+      | "oversized-bake"
+      | "stale-bake",
     message: string,
     readonly details?: { currentRevision: string | null },
   ) {

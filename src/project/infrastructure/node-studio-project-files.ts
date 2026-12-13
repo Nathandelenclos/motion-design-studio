@@ -64,7 +64,11 @@ export class NodeStudioProjectFiles implements StudioProjectFiles {
       ) {
         return onChange("data");
       }
-      if (/^videos\/[^/]+\/(out|physics)(\/|$)/.test(path)) return;
+      if (/^videos\/[^/]+\/out(\/|$)/.test(path)) return;
+      if (/^videos\/[^/]+\/physics(\/|$)/.test(path)) {
+        if (!path.endsWith(".lock")) onChange("scene");
+        return;
+      }
       if (/^(assets|library|videos\/[^/]+\/audio)(\/|$)/.test(path)) return onChange("data");
       onChange("scene");
     });

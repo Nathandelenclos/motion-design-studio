@@ -37,6 +37,7 @@
     "@biomejs/biome": "2.6.10",
     "@commitlint/cli": "21.3.0",
     "@commitlint/config-conventional": "21.3.0",
+    "@dimforge/rapier3d-deterministic-compat": "0.21.0",
     "@hono/node-server": "2.1.11",
     "@playwright/test": "1.66.0",
     "@react-three/fiber": "9.8.2",
