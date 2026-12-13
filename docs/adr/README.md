@@ -19,6 +19,7 @@ One file per durable decision that is costly to undo: `docs/adr/NNNN-title-in-ke
 | [0013](0013-publish-ai-fixes-through-a-dedicated-github-app.md) | Publish AI fixes through a dedicated GitHub App | Accepted |
 | [0014](0014-print-the-protected-studio-start-file-link.md) | Print the protected Studio start-file link | Accepted |
 | [0015](0015-restrict-browser-network-access-during-renders.md) | Restrict browser network access during renders | Accepted |
+| [0016](0016-launch-one-configured-agent-from-studio.md) | Launch one configured agent from Studio | Accepted |
 
 ## Lifecycle
 
