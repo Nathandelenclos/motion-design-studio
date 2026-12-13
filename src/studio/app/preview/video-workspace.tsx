@@ -13,6 +13,7 @@ import {
   type StudioMessage,
   loadPreviewMessage,
 } from "../../protocol.js";
+import { AgentPanel } from "../agent/index.js";
 import type { Preview, Project, StudioClient, Video } from "../client.js";
 import { CommentsPanel, useCommentHistory } from "../comments/index.js";
 import { StudioErrorBoundary } from "../error-boundary.js";
@@ -472,6 +473,9 @@ export function VideoWorkspace({
           changeDraft={changeDraft}
         />
       </div>
+      <StudioErrorBoundary fallback={<p role="alert">Could not display the agent panel.</p>}>
+        <AgentPanel client={client} videoSlug={video.id} />
+      </StudioErrorBoundary>
     </>
   );
 }

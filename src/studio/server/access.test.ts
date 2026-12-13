@@ -337,6 +337,10 @@ describe("Studio loopback access", () => {
       expect(response.status).toBe(200);
       const commands: { name: string }[] = JSON.parse(response.body);
       expect(commands.map(({ name }) => name).sort()).toEqual([
+        "agent-message",
+        "agent-permission",
+        "agent-start",
+        "agent-stop",
         "appearance",
         "comments",
         "comments-add",

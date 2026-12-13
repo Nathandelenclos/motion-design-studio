@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { FitMusicUseCase, musicCommands } from "../music/index.js";
 import { RemotionMusicAudioFiles } from "../music/infrastructure/remotion-music-audio-files.js";
+import { agentCommands, AgentSessionError, RunAgentUseCase, type AgentApproval, type AgentEvent } from "../agent-bridge/index.js";
+import { agentDigest, configuredAgent } from "../agent-bridge/infrastructure/configured-agent.js";
+import { readGitWorktree } from "../agent-bridge/infrastructure/git-worktree.js";
+import { readMcpAllowlist } from "../mcp/project-scope.js";
 import { z } from "zod";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -328,21 +332,73 @@ function bindStudioCommand<T, Schema extends import("zod").ZodType>(command: {
   };
 }
 
-export type StudioApproval = {
-  confirm?: (message: string) => Promise<boolean>;
-  approvedRevision?: string;
+export type StudioApproval = AgentApproval;
+export type { AgentEvent };
+
+type StudioAgentOptions = {
+  token: string;
+  previewCapability: string;
+  mcpCli: string;
+  audit(session: string, decision: string): void;
 };
+
+function composeStudioAgent(
+  project: string,
+  configuration: string,
+  comments: (videoSlug: string) => Promise<{ revision: string | null; comments: { id: string; startFrame: number; endFrame: number; text: string }[] }>,
+  options?: StudioAgentOptions,
+) {
+  return new RunAgentUseCase({
+    project,
+    id: randomUUID,
+    digest: agentDigest,
+    comments,
+    worktree: () => readGitWorktree(project),
+    audit: (session, decision) => options?.audit(session, decision),
+    expirePermission(deny) {
+      const timeout = setTimeout(deny, 30_000);
+      return () => clearTimeout(timeout);
+    },
+    async configure() {
+      if (!options) throw new AgentSessionError("Studio agent launch is unavailable.");
+      try {
+        return await configuredAgent({
+          configuration,
+          project,
+          secrets: [options.token, options.previewCapability],
+          tools: ["script", "status", "costs"],
+          readAllowlist: (path) => readMcpAllowlist(project, path),
+          mcp: (allowed) => ({
+            name: "motion-design-studio",
+            command: process.execPath,
+            args: [options.mcpCli, "mcp", "--project", project, "--studio-agent-reads", allowed.join(",")],
+            env: [],
+          }),
+        });
+      } catch {
+        throw new AgentSessionError("Configure a trusted Claude Code or Codex ACP adapter in the Studio agent settings.");
+      }
+    },
+  });
+}
 
 export function composeStudio(
   projectDirectory: string,
   configuration: string,
   prepareBundle: (video: PreviewVideo) => Promise<string>,
+  agentOptions?: StudioAgentOptions,
 ) {
   const files = new NodeStudioProjectFiles(projectDirectory);
   const appearance = new FileAppearanceSettings(configuration);
   const { clips } = narrationFiles(projectDirectory, configuration);
   const undo = new StudioUndo(documents, projectDirectory);
   const studioReview = reviewCommands(new ReviewComments(documents, undo.writeDocument, randomUUID));
+  const comments = bindStudioCommand(studioReview.comments, projectDirectory);
+  const agent = composeStudioAgent(
+    projectDirectory, configuration,
+    (videoSlug) => comments.run({ videoSlug, status: "open" }),
+    agentOptions,
+  );
   const studioScriptWrite = studioScriptWriteCommand(
     scriptWriteCommand(undo.writeDocument, videoSlugSchema),
     new EditScriptSceneUseCase(documents, checkScript),
@@ -387,7 +443,8 @@ export function composeStudio(
       videoSlugSchema,
     ),
     "script-write": bindStudioCommand(studioScriptWrite, projectDirectory, undo),
-    comments: bindStudioCommand(studioReview.comments, projectDirectory),
+    comments,
+    ...agentCommands(agent),
     "comments-add": bindStudioCommand(studioReview["comments-add"], projectDirectory, undo),
     "comments-resolve": bindStudioCommand(studioReview["comments-resolve"], projectDirectory, undo),
     ...studioVideoCommands({
@@ -413,6 +470,7 @@ export function composeStudio(
   };
   return {
     commands,
+    agent,
     watch: files.watch.bind(files),
     record: files.record.bind(files),
   };

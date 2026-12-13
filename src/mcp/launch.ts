@@ -4,7 +4,7 @@ import { finished } from "node:stream/promises";
 import { parseArgs } from "node:util";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { mcpLaunchCommand } from "../catalog/launcher-commands.js";
-import { createMcpServer } from "./server.js";
+import { createMcpServer, studioAgentReads } from "./server.js";
 
 const usage = `Usage: motion-design-studio ${mcpLaunchCommand.cli.usage}`;
 const maxMessageBytes = 1024 * 1024;
@@ -49,12 +49,14 @@ export async function runMcp(
 ): Promise<number> {
   let project: string;
   let allowlistFile: string | undefined;
+  let agentReads: (typeof studioAgentReads)[number][] | undefined;
   try {
     const { values, tokens } = parseArgs({
       args,
       options: {
         project: { type: "string" },
         allowlist: { type: "string" },
+        "studio-agent-reads": { type: "string" },
         help: { type: "boolean", short: "h" },
       },
       tokens: true,
@@ -69,6 +71,13 @@ export async function runMcp(
     }
     project = values.project ?? directory;
     allowlistFile = values.allowlist;
+    const requested = values["studio-agent-reads"];
+    if (requested !== undefined) {
+      if (allowlistFile !== undefined) throw new Error("Conflicting allowlists.");
+      const reads = requested === "" ? [] : requested.split(",");
+      agentReads = studioAgentReads.filter((name) => reads.includes(name));
+      if (reads.length !== agentReads.length) throw new Error("Invalid Studio agent allowlist.");
+    }
   } catch {
     output.error(usage);
     return 2;
@@ -78,6 +87,7 @@ export async function runMcp(
     const server = await createMcpServer({
       project,
       allowlistFile,
+      studioAgentReads: agentReads,
       audit: (event) => output.error(JSON.stringify(event)),
     });
     let failed = false;

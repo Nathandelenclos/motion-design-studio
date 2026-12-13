@@ -71,6 +71,7 @@ export async function startStudio(
   let preview: Awaited<ReturnType<typeof listenOnLoopback>> | undefined;
   let start: Awaited<ReturnType<typeof createStartFile>> | undefined;
   let bundles: PreviewBundles | undefined;
+  let agent: ReturnType<typeof composeStudio>["agent"] | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closing: Promise<void> | undefined;
 
@@ -78,7 +79,7 @@ export async function startStudio(
     (closing ??= (async () => {
       clearTimeout(timer);
       controller.abort();
-      await Promise.all([studio?.close(), preview?.close()]);
+      await Promise.all([agent?.close(), studio?.close(), preview?.close()]);
       await bundles?.settled();
       await Promise.all([start?.remove(), rm(work, { recursive: true, force: true })]);
     })());
@@ -95,11 +96,18 @@ export async function startStudio(
         await copyFile(beside("./preview.css"), join(directory, "public", "preview.css"));
       },
     );
-    const { commands, watch, record } = composeStudio(
+    const { commands, watch, record, agent: studioAgent } = composeStudio(
       root,
       configuration,
       bundles.prepare.bind(bundles),
+      {
+        token, previewCapability: capability, mcpCli: beside("./main.mjs"),
+        audit: (session, decision) => console.error(JSON.stringify({
+          time: new Date().toISOString(), entryPoint: "studio-agent", session, decision,
+        })),
+      },
     );
+    agent = studioAgent;
     start = await createStartFile(studio.origin, token);
     const { Internals } = await import("remotion");
     // Match the exact stylesheet injected by the pinned Player.
@@ -125,6 +133,7 @@ export async function startStudio(
         changes,
         appDirectory: beside("./studio"),
         authenticated: start.remove,
+        subscribeAgent: agent.subscribe.bind(agent),
         trace: (command, decision, outcome) => record({ invocation, command, decision, outcome }),
       }).fetch,
     );
