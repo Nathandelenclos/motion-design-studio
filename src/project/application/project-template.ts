@@ -1,6 +1,7 @@
 import { z } from "zod";
 import studioPackage from "../../../package.json" with { type: "json" };
 import { scriptSchema } from "../../script/index.js";
+import { themeSoundsSchema, themeTokensSchema } from "../../theme/index.js";
 import { type ProjectManifest, projectFormatVersion } from "../domain/project-manifest.js";
 import type { ProjectContents } from "./ports/project-directory.js";
 
@@ -8,22 +9,6 @@ const projectSchema = z.strictObject({
   $schema: z.string(),
   name: z.string().regex(/\S/),
   formatVersion: z.literal(projectFormatVersion),
-});
-const channel = z.number().min(0).max(1);
-const color = z.strictObject({
-  $value: z.strictObject({
-    colorSpace: z.literal("srgb"),
-    components: z.tuple([channel, channel, channel]),
-    hex: z.string().regex(/^#[0-9a-f]{6}$/i),
-  }),
-});
-const themeSchema = z.looseObject({
-  $schema: z.string(),
-  color: z.looseObject({
-    $type: z.literal("color"),
-    background: color,
-    text: color,
-  }),
 });
 const videoSchema = z.strictObject({
   $schema: z.string(),
@@ -67,7 +52,7 @@ export function projectTemplate(
     files: {
       "motion.json": json(projectSchema.parse({ $schema: "./.schemas/motion.json", ...manifest })),
       "theme/tokens.json": json(
-        themeSchema.parse({
+        themeTokensSchema.parse({
           $schema: "../.schemas/theme.json",
           color: {
             $type: "color",
@@ -86,12 +71,22 @@ export function projectTemplate(
               },
             },
           },
-          type: { body: { $type: "fontFamily", $value: ["system-ui", "sans-serif"] } },
-          space: { inset: { $type: "dimension", $value: { value: 64, unit: "px" } } },
+          type: {
+            body: { $type: "fontFamily", $value: ["system-ui", "sans-serif"] },
+          },
+          space: {
+            inset: { $type: "dimension", $value: { value: 64, unit: "px" } },
+          },
           motion: {
             entrance: { $type: "duration", $value: { value: 667, unit: "ms" } },
             linear: { $type: "cubicBezier", $value: [0, 0, 1, 1] },
           },
+        }),
+      ),
+      "theme/sounds.json": json(
+        themeSoundsSchema.parse({
+          $schema: "../.schemas/theme-sounds.json",
+          sounds: {},
         }),
       ),
       "videos/example/video.json": json(
@@ -118,7 +113,8 @@ export function projectTemplate(
         }),
       ),
       ".schemas/motion.json": json(z.toJSONSchema(projectSchema)),
-      ".schemas/theme.json": json(z.toJSONSchema(themeSchema)),
+      ".schemas/theme.json": json(z.toJSONSchema(themeTokensSchema)),
+      ".schemas/theme-sounds.json": json(z.toJSONSchema(themeSoundsSchema)),
       ".schemas/video.json": json(z.toJSONSchema(videoSchema)),
       ".schemas/script.json": json(z.toJSONSchema(scriptSchema)),
       "videos/example/scenes/intro.tsx": introScene,
@@ -144,12 +140,21 @@ export function projectTemplate(
   };
 }
 
-const introScene = `import { AbsoluteFill, interpolate, useCurrentFrame } from "remotion";
-import tokens from "../../../theme/tokens.json";
+const introScene = `import { AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
+import { useTheme } from "motion-design-studio/runtime";
 
 export default function Intro() {
+  const { tokens } = useTheme();
   const frame = useCurrentFrame();
-  const opacity = interpolate(frame, [0, 20], [0, 1], { extrapolateRight: "clamp" });
+  const { fps } = useVideoConfig();
+  const { value, unit } = tokens.motion.entrance.$value;
+  const entranceFrames = Math.max(1, Math.round(value * fps * (unit === "ms" ? 0.001 : 1)));
+  const opacity = interpolate(frame, [0, entranceFrames], [0, 1], {
+    easing: Easing.bezier(...tokens.motion.linear.$value),
+    extrapolateRight: "clamp",
+  });
+  const inset = tokens.space.inset.$value;
+  const body = tokens.type.body.$value;
 
   return (
     <AbsoluteFill style={{
@@ -157,7 +162,8 @@ export default function Intro() {
       justifyContent: "center",
       backgroundColor: tokens.color.background.$value.hex,
       color: tokens.color.text.$value.hex,
-      fontFamily: tokens.type.body.$value.join(", "),
+      fontFamily: typeof body === "string" ? body : body.join(", "),
+      padding: inset.value + inset.unit,
       fontSize: 112,
     }}>
       <h1 style={{ fontSize: "inherit", opacity }}>Hello, motion</h1>

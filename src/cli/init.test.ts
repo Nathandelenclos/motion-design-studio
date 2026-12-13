@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "./run.js";
@@ -49,6 +50,7 @@ describe("init command", () => {
     for (const file of [
       "motion.json",
       "theme/tokens.json",
+      "theme/sounds.json",
       "videos/example/video.json",
       "videos/example/script.json",
     ]) {
@@ -107,6 +109,13 @@ describe("init command", () => {
       root: project,
       configFile: false,
       logLevel: "silent",
+      resolve: {
+        alias: {
+          "motion-design-studio/runtime": fileURLToPath(
+            new URL("../runtime/runtime.ts", import.meta.url),
+          ),
+        },
+      },
       oxc: { jsx: { runtime: "automatic" } },
       build: {
         write: false,
@@ -115,7 +124,7 @@ describe("init command", () => {
           formats: ["es"],
         },
         rolldownOptions: {
-          external: ["remotion", "react/jsx-runtime", "react/jsx-dev-runtime"],
+          external: ["remotion", "react", "react/jsx-runtime", "react/jsx-dev-runtime"],
         },
       },
     });
