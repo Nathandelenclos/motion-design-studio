@@ -35,6 +35,8 @@ type HandlerInput = {
     withRevision: boolean;
     estimateOnly: boolean;
     maxCost?: string;
+    elevenlabsVoice?: string;
+    sceneId?: string;
   };
   invocation: Invocation;
   json: boolean;
@@ -177,7 +179,7 @@ const handlers = {
   voice: {
     invalidInputExitCode: 2,
     invalidArgumentsMessage: "Invalid voice command arguments. See voice --help.",
-    async run({ input, extra, options, invocation, json, values }: HandlerInput) {
+    async run({ input, extra, options, invocation, output, json, values }: HandlerInput) {
       if (
         extra.length > 0 ||
         new Set(options).size !== options.length ||
@@ -190,11 +192,19 @@ const handlers = {
           ...input,
           estimateOnly: values.estimateOnly,
           maxCost: values.maxCost === undefined ? undefined : Number(values.maxCost),
+          elevenlabsVoice: values.elevenlabsVoice,
+          sceneId: values.sceneId,
         },
         { ...spendingScope(invocation), entryPoint: "cli" },
       );
       if (json) return JSON.stringify(result);
       const estimate = `Estimated cost: ${dollars(result.estimate)}`;
+      for (const clip of result.result?.clips ?? []) {
+        if (clip.timingWarning === "adjusted")
+          output.error(`Warning: word timings adjusted to fit ${clip.path}.`);
+        if (clip.timingWarning === "unavailable")
+          output.error(`Warning: word timings unavailable for ${clip.path}.`);
+      }
       return [estimate, ...(result.result?.clips.map((clip) => clip.path) ?? [])].join("\n");
     },
   },
@@ -378,6 +388,8 @@ export async function runCli(
         withRevision: values["with-revision"] === true,
         estimateOnly: values["estimate-only"] === true,
         maxCost: typeof values["max-cost"] === "string" ? values["max-cost"] : undefined,
+        elevenlabsVoice: typeof values["elevenlabs-voice"] === "string" ? values["elevenlabs-voice"] : undefined,
+        sceneId: typeof values.scene === "string" ? values.scene : undefined,
       },
       invocation: scope,
       json,

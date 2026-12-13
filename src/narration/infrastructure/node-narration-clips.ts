@@ -25,6 +25,7 @@ import type {
 } from "../application/ports/narration-clips.js";
 import { narrationKey } from "../application/ports/speech-synthesizer.js";
 import { wavDurationSeconds } from "../domain/wav-duration.js";
+import { wordTimingsFitClip } from "../domain/word-timing.js";
 
 const maxAudioBytes = 64 * 1024 * 1024;
 const maxMetadataBytes = 2 * 1024 * 1024;
@@ -56,6 +57,7 @@ const metadataSchema = z.strictObject({
 		units: z
 			.strictObject({
 				characters: z.int().nonnegative().optional(),
+				credits: z.int().nonnegative().optional(),
 				seconds: z.number().nonnegative().optional(),
 				inputTokens: z.int().nonnegative().optional(),
 				outputTokens: z.int().nonnegative().optional(),
@@ -64,11 +66,18 @@ const metadataSchema = z.strictObject({
 				Object.values(units).some((amount) => amount !== undefined),
 			),
 	}),
-	wordTimings: z.tuple([]),
+	wordTimings: z.unknown().optional(),
+	timingWarning: z.enum(["adjusted", "unavailable"]).optional(),
 	size: z.int().positive(),
 	sha256: z.string(),
 	durationSeconds: z.number().positive(),
 });
+
+const timingsSchema = z.array(z.strictObject({
+	word: z.string().min(1),
+	startSeconds: z.number().nonnegative(),
+	endSeconds: z.number().positive(),
+}));
 
 type Artifact = { revision: string; bytes?: Buffer };
 const blocked = () =>
@@ -135,8 +144,9 @@ function readClip(
 				new TextDecoder("utf-8", { fatal: true }).decode(record.bytes),
 			),
 		);
-		const { provider, requestVersion, request, size, sha256, callId, usage } =
-			metadata;
+		const {
+			provider, requestVersion, request, size, sha256, callId, usage,
+		} = metadata;
 		const providerId = readProviderId(provider);
 		const key = readGenerationKey(metadata.generationKey);
 		if (
@@ -147,6 +157,9 @@ function readClip(
 			return;
 		const durationSeconds = wavDurationSeconds(audio.bytes);
 		if (durationSeconds !== metadata.durationSeconds) return;
+		const timings = timingsSchema.safeParse(metadata.wordTimings);
+		const validTimings = timings.success &&
+			wordTimingsFitClip(timings.data, durationSeconds, request.narration);
 		return {
 			scene,
 			path,
@@ -157,6 +170,8 @@ function readClip(
 			requestVersion,
 			callId,
 			usage: { cost: cost(usage.cost), units: readUsage(usage.units) },
+			wordTimings: validTimings ? timings.data : [],
+			timingWarning: validTimings ? metadata.timingWarning : "unavailable",
 		};
 	} catch {
 		return undefined;
@@ -240,12 +255,13 @@ export class NodeNarrationClips implements NarrationClips {
 		}
 		if (current.revision !== revision) return;
 		const durationSeconds = wavDurationSeconds(audio);
+		if (!wordTimingsFitClip(clip.wordTimings, durationSeconds, clip.request.narration))
+			throw new Error("Invalid narration word timings.");
 		const metadata = JSON.stringify(
 			metadataSchema.parse({
 				...receipt,
 				version: 1,
 				durationSeconds,
-				wordTimings: [],
 				size: audio.byteLength,
 				sha256: hash(audio),
 			}),

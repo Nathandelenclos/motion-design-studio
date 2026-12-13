@@ -7,6 +7,8 @@ import {
   voiceCommand,
 } from "../narration/index.js";
 import { OpenAiSpeechSynthesizer } from "../narration/infrastructure/openai-speech-synthesizer.js";
+import { ElevenLabsSpeechSynthesizer } from "../narration/infrastructure/elevenlabs-speech-synthesizer.js";
+import { elevenLabsTransport } from "../providers/infrastructure/guarded-elevenlabs-transport.js";
 import { openAiRealtimeTransport } from "../providers/infrastructure/guarded-openai-realtime.js";
 import { NodeNarrationClips } from "../narration/infrastructure/node-narration-clips.js";
 import { bundledSkillsDirectory } from "../package-assets.js";
@@ -73,8 +75,12 @@ function narrationFiles(project: string, configuration = join(homedir(), ".motio
   return { clips, projectStore };
 }
 
-export function composeVoice(synthesizer?: SpeechSynthesizer) {
-  return voiceCommand(({ project, configuration }) => {
+export function composeVoice(
+  synthesizer?: SpeechSynthesizer,
+  openElevenLabs: (voiceId: string) => SpeechSynthesizer =
+    (voiceId) => new ElevenLabsSpeechSynthesizer(voiceId, elevenLabsTransport),
+) {
+  return voiceCommand(({ project, configuration }, elevenlabsVoice) => {
     const { clips, projectStore } = narrationFiles(project, configuration);
     const lookup: PaidOutputLookup = async ({
       provider,
@@ -93,7 +99,7 @@ export function composeVoice(synthesizer?: SpeechSynthesizer) {
     return new GenerateNarrationUseCase(
       checkScript,
       clips,
-      synthesizer,
+      elevenlabsVoice ? openElevenLabs(elevenlabsVoice) : synthesizer,
       () => createSpending(projectStore(), projectStore(), lookup),
     );
   });

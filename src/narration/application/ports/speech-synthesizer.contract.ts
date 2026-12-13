@@ -10,6 +10,7 @@ export function speechSynthesizerContract(
 	setup: (mode?: "stall") => {
 		synthesizer: SpeechSynthesizer;
 		attempts: () => number;
+		timesWords?: boolean;
 	},
 ) {
 	describe(name, () => {
@@ -112,6 +113,28 @@ export function speechSynthesizerContract(
 				"refused-request",
 			);
 			expect(attempts()).toBe(1);
+		});
+
+		it("returns timings for the narration in order, without overlaps or times outside the clip", async () => {
+			const { synthesizer, timesWords } = setup();
+			const result = await synthesizer.synthesize(
+				request(synthesizer),
+				permit(synthesizer),
+			);
+			expect(result.kind).toBe("succeeded");
+			if (result.kind !== "succeeded") return;
+			const timings = result.wordTimings ?? [];
+			const duration = wavDurationSeconds(result.audio);
+			expect(timings.map(({ word }) => word)).toEqual(
+				timesWords ? ["The", "sun", "rises"] : [],
+			);
+			let previousEnd = 0;
+			for (const { startSeconds, endSeconds } of timings) {
+				expect(startSeconds).toBeGreaterThanOrEqual(previousEnd);
+				expect(endSeconds).toBeGreaterThan(startSeconds);
+				expect(endSeconds).toBeLessThanOrEqual(duration);
+				previousEnd = endSeconds;
+			}
 		});
 	});
 }
