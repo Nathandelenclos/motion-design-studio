@@ -7,12 +7,44 @@ description: Commands available in motion-design-studio.
 
 Run `motion-design-studio --help` for the command list or add `--help` to a command for its usage.
 
+## `render`
+
+Render a video to MP4 or GIF
+
+```sh
+motion-design-studio render <video> [--json]
+```
+
 ## `script`
 
 Read and validate a video's script
 
 ```sh
-motion-design-studio script <video-slug> [--json]
+motion-design-studio script <video-slug> [--with-revision] [--json]
+```
+
+## `script-write`
+
+Write a video's validated script
+
+```sh
+motion-design-studio script-write --input-json <object|-> [--json]
+```
+
+## `theme`
+
+Read a theme document and its revision
+
+```sh
+motion-design-studio theme <tokens|sounds> [--json]
+```
+
+## `theme-write`
+
+Write one validated theme document
+
+```sh
+motion-design-studio theme-write --input-json <object|-> [--json]
 ```
 
 ## `init`

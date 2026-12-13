@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Create a project and validate its example video script.
+description: Create a project, validate its script, and render the example as an MP4.
 ---
 
 ## Build the CLI
@@ -19,9 +19,23 @@ pnpm build
 From the checkout, run:
 
 ```sh
-node dist/main.mjs init my-videos --no-install
+node dist/main.mjs init my-videos
 cd my-videos
 node ../dist/main.mjs script example
 ```
 
-The example is silent and requires no provider key. Edit its script in `videos/example/script.json` or its scene in `videos/example/scenes/intro.tsx`. See [Concepts](../concepts/) for the rest of the project layout.
+Use an empty directory for `init`. It installs the dependencies needed by the example scenes.
+
+## Render an MP4
+
+From `my-videos`, run:
+
+```sh
+node ../dist/main.mjs render example
+```
+
+The CLI prints the output path. Open the MP4 in `videos/example/out/`. The example sets `render.codec` to `h264` in `videos/example/video.json` and uses a bundled music bed. It needs no provider key.
+
+On the first render, Remotion downloads Chrome Headless Shell if a compatible browser is unavailable. Render projects you trust because the renderer runs their scene code.
+
+Edit `videos/example/script.json` or `videos/example/scenes/intro.tsx` to change the example. See [Concepts](../concepts/) for the rest of the project layout.

@@ -25,4 +25,8 @@ test("exports the documentation routes and the CLI reference", async () => {
 
   const cli = await readFile(new URL("cli/index.html", out), "utf8");
   assert.ok(cli.includes('id="init"'));
+  assert.ok(cli.includes('id="render"'));
+
+  const guide = await readFile(new URL("getting-started/index.html", out), "utf8");
+  assert.ok(guide.includes('id="render-an-mp4"'));
 });
