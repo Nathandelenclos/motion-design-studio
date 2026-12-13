@@ -1,11 +1,11 @@
-import { copyFile, link, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { copyFile, link, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { type RequestOptions, request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStudioApp, createPreviewApp } from "./apps.js";
-import { commands as cliCommands, composeInit, composeStudio, composeVoice, previewBundler } from "../../catalog/compose.js";
+import { commands as cliCommands, composeInit, composeRenderJobQueue, composeRenderStart, composeStudio, composeVoice, previewBundler, type GuardedRenderJobRenderer } from "../../catalog/compose.js";
 import { FakeSpeechSynthesizer } from "../../../test/fixtures/fake-speech-synthesizer.js";
 import { writeRenderReceiptFixture } from "../../../test/fixtures/render-receipt.js";
 import { PreviewBundles } from "./preview-bundles.js";
@@ -45,6 +45,175 @@ afterEach(async () => {
   for (const directory of directories.splice(0)) {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+describe("Studio render start approval", () => {
+  const media = "videos/demo/out/demo.mp4";
+  const receipt = "videos/demo/render-receipts/demo.mp4.json";
+  const original = Buffer.of(0, 13, 10, 4);
+  const replacement = Buffer.of(9, 0, 13, 10);
+  const limits = { queued: 1, recent: 1 };
+  let project: string;
+  let app: ReturnType<typeof launch>;
+  let release: () => void;
+  let renderer: GuardedRenderJobRenderer;
+
+  function launch() {
+    const queue = composeRenderJobQueue(project, renderer, limits);
+    const command = composeRenderStart(queue);
+    const server = createStudioApp({
+      origin: studio, previewOrigin: preview, token, appDirectory: project,
+      changes: new EventTarget(), authenticated: async () => {},
+      commands: { "render-start": command, "other-render-command": command },
+    });
+    const post = (approval?: string, videoSlug = "demo", commandName = "render-start") =>
+      server.request(`${studio}/api/commands/${commandName}`, {
+        method: "POST",
+        headers: {
+          Host: "127.0.0.1:3100", Origin: studio, Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json", ...(approval && { "X-Studio-Approval": approval }),
+        },
+        body: JSON.stringify({ videoSlug }),
+      });
+    return { post, queue };
+  }
+
+  async function write(path: string, contents: string | Buffer = original) {
+    await mkdir(dirname(join(project, path)), { recursive: true });
+    await writeFile(join(project, path), contents);
+  }
+
+  beforeEach(async () => {
+    project = await realpath(await mkdtemp(join(tmpdir(), "mds-render-approval-")));
+    directories.push(project);
+    await write("videos/demo/video.json", JSON.stringify({
+      $schema: "video", title: "Demo", render: { codec: "h264" }, format: { width: 1920, height: 1080 }, fps: 30,
+    }));
+    const staged = join(project, "worker.mp4");
+    const gate = Promise.withResolvers<void>();
+    release = gate.resolve;
+    renderer = { render: vi.fn(async ({ beginPublication, publish, signal }) => {
+      await writeFile(staged, replacement);
+      try {
+        await gate.promise;
+        if (!beginPublication()) throw signal.reason;
+        await publish({ path: staged, fingerprint: null, sources: { paths: [], readStartedAt: Date.now() } });
+      } finally {
+        await rm(staged);
+      }
+    }) };
+    app = launch();
+  });
+
+  async function challenge() {
+    const response = await app.post();
+    expect(response.status).toBe(409);
+    const body = await response.json();
+    expect(body).toMatchObject({ code: "confirmation-required", approval: expect.any(String) });
+    return body;
+  }
+
+  async function settled(state: "complete" | "failed") {
+    release();
+    await vi.waitFor(() => expect(app.queue.snapshot().recent[0]?.state).toBe(state));
+    await expect(stat(join(project, "worker.mp4"))).rejects.toMatchObject({ code: "ENOENT" });
+  }
+
+  it.each([media, receipt])("shows the two target revisions when only %s exists", async (existing) => {
+    await write(existing);
+    const { preview } = await challenge();
+    expect(preview).toEqual({ targets: [media, receipt].map((path) => ({
+      path, revision: path === existing ? expect.stringMatching(/^[a-f0-9]{64}$/) : null,
+    })) });
+    expect(app.queue.snapshot().rendering).toBeNull();
+    expect(renderer.render).not.toHaveBeenCalled();
+    expect(await readFile(join(project, existing))).toEqual(original);
+  });
+
+  it.each(["forged", "expired", "wrong command", "wrong input", "foreign launch"])("refuses approval for %s without queuing a render", async (kind) => {
+    await write(media);
+    const { approval } = await challenge();
+    const clock = kind === "expired" ? vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120_001) : undefined;
+    try {
+      const request = kind === "foreign launch" ? launch() : app;
+      const response = await request.post(
+        kind === "forged" ? "forged-token" : approval,
+        kind === "wrong input" ? "other" : "demo",
+        kind === "wrong command" ? "other-render-command" : "render-start",
+      );
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "conflict" });
+      expect(request.queue.snapshot()).toEqual({ rendering: null, queued: [], recent: [] });
+      expect(renderer.render).not.toHaveBeenCalled();
+      expect(await readFile(join(project, media))).toEqual(original);
+    } finally {
+      clock?.mockRestore();
+    }
+  });
+
+  it("uses a confirmation only once even when both submissions arrive together", async () => {
+    await write(media);
+    await write(receipt);
+    const { approval } = await challenge();
+    const responses = await Promise.all([app.post(approval), app.post(approval)]);
+    expect(responses.map(({ status }) => status).sort()).toEqual([200, 409]);
+    expect(JSON.stringify(app.queue.snapshot())).not.toContain(approval);
+    await settled("complete");
+
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+    expect(await readFile(join(project, media))).toEqual(replacement);
+    await expect(stat(join(project, receipt))).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await app.post(approval)).status).toBe(409);
+  });
+
+  it("admits a first export with neither target present", async () => {
+    expect((await app.post()).status).toBe(200);
+    await settled("complete");
+    expect(await readFile(join(project, media))).toEqual(replacement);
+  });
+
+  it.each([media, receipt, "both removed", "media directory"])("rejects stale approval after %s changes before admission", async (changed) => {
+    await write(media);
+    await write(receipt);
+    const { approval } = await challenge();
+    if (changed === "both removed") {
+      await rm(join(project, media));
+      await rm(join(project, receipt));
+    } else if (changed === "media directory") {
+      await rename(dirname(join(project, media)), join(project, "previous-output"));
+      await write(media);
+    } else await write(changed, replacement);
+    const response = await app.post(approval);
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "conflict" });
+    expect(renderer.render).not.toHaveBeenCalled();
+    expect(app.queue.snapshot().rendering).toBeNull();
+    if (changed === "both removed") await expect(stat(join(project, media))).rejects.toMatchObject({ code: "ENOENT" });
+    else if (changed === "media directory") expect(await readFile(join(project, media))).toEqual(original);
+    else expect(await readFile(join(project, changed))).toEqual(replacement);
+  });
+
+  it.each([media, receipt])("fails publication when %s changes after admission", async (changed) => {
+    await write(media);
+    await write(receipt);
+    const { approval } = await challenge();
+    expect((await app.post(approval)).status).toBe(200);
+    await vi.waitFor(() => expect(renderer.render).toHaveBeenCalledTimes(1));
+    const concurrent = Buffer.of(1, 2, 3);
+    await write(changed, concurrent);
+    await settled("failed");
+
+    expect(app.queue.snapshot().recent[0]).toMatchObject({ code: "publication-failed" });
+    expect(await readFile(join(project, media))).toEqual(changed === media ? concurrent : original);
+    expect(await readFile(join(project, receipt))).toEqual(changed === receipt ? concurrent : original);
+  });
+
+  it("rejects traversal before reading targets or queuing a render", async () => {
+    expect((await app.post(undefined, "../demo")).status).toBe(400);
+    expect(app.queue.snapshot().rendering).toBeNull();
+    expect(renderer.render).not.toHaveBeenCalled();
+  });
 });
 
 describe("Studio video status access", () => {

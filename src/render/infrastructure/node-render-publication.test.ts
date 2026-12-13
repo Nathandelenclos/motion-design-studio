@@ -369,26 +369,63 @@ describe("guarded render publication", () => {
     const oldReceipt = await recordOriginal();
     const expected = await publisher.prepare(root, "demo");
     const output = await staged();
-    const queue = new RenderJobQueue(root, { id: () => "launch", renderer: {
-      async render({ beginPublication, signal }) {
+    const queue = new RenderJobQueue(root, { publication: publisher, id: () => "launch", renderer: {
+      async render({ beginPublication, publish, signal }) {
         try {
           if (cancelFirst) queue.cancel("launch:1");
           if (!beginPublication()) throw signal.reason;
           queue.cancel("launch:1");
-          const result = await publisher.publish(root, expected, output);
-          if (result.status !== "published") throw new Error("Uncertain publication cleanup");
-          return result.output;
+          await publish(output);
         } finally {
           await fs.rm(stage);
         }
       },
     } }, { queued: 1, recent: 1 });
 
-    queue.enqueue(media);
+    queue.enqueue(expected);
     await vi.waitFor(() => expect(queue.snapshot().recent[0]?.state).toBe(cancelFirst ? "canceled" : "complete"));
     expect(await read(media)).toEqual(cancelFirst ? original : replacement);
     if (cancelFirst) expect(await read(receipt)).toEqual(oldReceipt);
     await expect(fs.stat(stage)).rejects.toMatchObject({ code: "ENOENT" });
     await expectNoStaging();
+  });
+
+  it("reports uncertain cleanup with the committed output and retains the slot", async () => {
+    const expected = await publisher.prepare(root, "demo");
+    const output = await staged();
+    const queue = new RenderJobQueue(root, { publication: publisher, id: () => "launch", renderer: {
+      async render({ beginPublication, publish }) {
+        expect(beginPublication()).toBe(true);
+        await publish(output);
+      },
+    } }, { queued: 1, recent: 1 });
+    vi.mocked(fs.rmdir).mockRejectedValueOnce(fsError);
+
+    queue.enqueue(expected);
+    await vi.waitFor(() => expect(queue.snapshot().rendering?.publication).toEqual({ status: "cleanup-uncertain", output: media }));
+
+    expect(await read(media)).toEqual(replacement);
+    expect(queue.enqueue(expected)).toEqual({ ok: false, reason: "duplicate-target" });
+    expect(queue.snapshot().recent).toEqual([]);
+    vi.useFakeTimers();
+    try {
+      const shutdown = queue.shutdown();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(shutdown).resolves.toBe("cleanup-pending");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rechecks the saved format at dispatch before the renderer runs", async () => {
+    const expected = await publisher.prepare(root, "demo");
+    await saveFormat("gif");
+    const renderer = { render: vi.fn() };
+    const queue = new RenderJobQueue(root, { publication: publisher, id: () => "launch", renderer }, { queued: 1, recent: 1 });
+
+    queue.enqueue(expected);
+    await vi.waitFor(() => expect(queue.snapshot().recent[0]).toMatchObject({ state: "failed", phase: "preparation" }));
+    expect(renderer.render).not.toHaveBeenCalled();
+    await expect(read(media)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });

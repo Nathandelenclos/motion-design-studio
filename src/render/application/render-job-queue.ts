@@ -1,22 +1,24 @@
 import {
   type RenderAdmission,
   type RenderCancelResult,
-  type RenderJob,
   type RenderJobId,
   type RenderOutcome,
+  type RenderPublicationExpectation,
+  type RenderReservation,
   RenderQueue,
   type RenderQueueLimits,
   type RenderQueueSnapshot,
 } from "../domain/render-job.js";
-import { RenderJobError, type RenderJobRenderer } from "./ports/render-job-renderer.js";
+import { RenderJobError, type GuardedRenderJobRenderer } from "./ports/render-job-renderer.js";
+import type { RenderPublication, RenderPublicationResult } from "./ports/render-publication.js";
 
-type RenderJobQueuePorts = Readonly<{ renderer: RenderJobRenderer; id(): string }>;
+type RenderJobQueuePorts = Readonly<{ renderer: GuardedRenderJobRenderer; publication: RenderPublication; id(): string }>;
 export type RenderQueueShutdown = "stopped" | "cleanup-pending";
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 export class RenderJobQueue {
   readonly #queue: RenderQueue;
-  #activeRender?: { id: RenderJobId; cancellation: AbortController; done: Promise<void> };
+  #activeRender?: { id: RenderJobId; cancellation: AbortController; done: Promise<boolean> };
   #shutdown?: Promise<RenderQueueShutdown>;
 
   constructor(
@@ -27,9 +29,12 @@ export class RenderJobQueue {
     this.#queue = new RenderQueue(ports.id(), limits);
   }
 
-  /** The caller supplies the canonical output within this launch's project. */
-  enqueue(target: string): RenderAdmission {
-    const admission = this.#queue.enqueue(target);
+  prepare(videoSlug: string): Promise<RenderPublicationExpectation> {
+    return this.ports.publication.prepare(this.projectDirectory, videoSlug);
+  }
+
+  enqueue(expected: RenderPublicationExpectation): RenderAdmission {
+    const admission = this.#queue.enqueue(expected);
     if (!admission.ok) return admission;
     this.#dispatch(admission.reserved);
     return { ok: true, id: admission.id };
@@ -54,7 +59,8 @@ export class RenderJobQueue {
     const { promise, resolve } = Promise.withResolvers<RenderQueueShutdown>();
     this.#shutdown = promise;
     const timer = setTimeout(() => resolve("cleanup-pending"), SHUTDOWN_TIMEOUT_MS);
-    void active.done.then(() => {
+    void active.done.then((cleaned) => {
+      if (!cleaned) return;
       clearTimeout(timer);
       resolve("stopped");
     });
@@ -62,7 +68,7 @@ export class RenderJobQueue {
     return promise;
   }
 
-  #dispatch(job: RenderJob | undefined): void {
+  #dispatch(job: RenderReservation | undefined): void {
     if (!job) return;
     const cancellation = new AbortController();
     // Register the worker before calling the renderer.
@@ -70,26 +76,46 @@ export class RenderJobQueue {
     this.#activeRender = { id: job.id, cancellation, done };
   }
 
-  async #render({ id, target }: RenderJob, signal: AbortSignal): Promise<void> {
+  async #render({ id, target, expected }: RenderReservation, signal: AbortSignal): Promise<boolean> {
     let outcome: RenderOutcome;
+    let publication: Promise<RenderPublicationResult | undefined> | undefined;
     try {
       signal.throwIfAborted();
-      const path = await this.ports.renderer.render({
+      await this.ports.publication.verify(this.projectDirectory, expected);
+      signal.throwIfAborted();
+      let entered = false;
+      await this.ports.renderer.render({
         projectDirectory: this.projectDirectory,
+        videoSlug: expected.videoSlug,
         target,
         signal,
         reportProgress: (progress) => this.#queue.reportProgress(id, progress),
-        beginPublication: () => this.#queue.beginPublication(id),
+        beginPublication: () => (entered = this.#queue.beginPublication(id)),
+        publish: async (staged) => {
+          if (!entered || publication || !this.#queue.beginPublication(id)) {
+            throw new RenderJobError("Publication was not authorized.");
+          }
+          const result = Promise.resolve().then(() => this.ports.publication.publish(this.projectDirectory, expected, staged));
+          publication = result.catch(() => undefined);
+          return result;
+        },
       });
-      outcome = { state: "complete", path };
+      outcome = { state: "failed" };
     } catch (error) {
       outcome = signal.aborted && error === signal.reason
         ? { state: "canceled" }
         : { state: "failed", frame: error instanceof RenderJobError ? error.frame : undefined };
     }
 
+    const result = publication && await publication;
+    if (result) {
+      outcome = result.status === "cleanup-uncertain" ? { state: result.status, output: result.output }
+        : { state: "complete", path: result.output };
+    }
     const next = this.#queue.finish(id, outcome);
+    if (outcome.state === "cleanup-uncertain") return false;
     this.#activeRender = undefined;
     this.#dispatch(next);
+    return true;
   }
 }

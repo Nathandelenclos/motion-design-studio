@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -98,11 +98,17 @@ describe("Studio project commands", () => {
   });
 
   it("composes render queues with distinct launch IDs", async () => {
+    const project = await realpath(await mkdtemp(join(tmpdir(), "mds-render-launch-")));
+    temporary.push(project);
+    await mkdir(join(project, "videos/intro"), { recursive: true });
+    await writeFile(join(project, "videos/intro/video.json"), JSON.stringify({
+      $schema: "video", title: "Intro", render: { codec: "h264" }, format: { width: 1920, height: 1080 }, fps: 30,
+    }));
     const renderer = { render: vi.fn() };
     const limits = { queued: 0, recent: 0 };
-    const first = composeRenderJobQueue("/missing/project", renderer, limits);
-    const second = composeRenderJobQueue("/missing/project", renderer, limits);
-    const target = "videos/intro/out/video.mp4";
+    const first = composeRenderJobQueue(project, renderer, limits);
+    const second = composeRenderJobQueue(project, renderer, limits);
+    const target = await first.prepare("intro");
 
     const a = first.enqueue(target);
     const b = second.enqueue(target);
@@ -117,6 +123,7 @@ describe("Studio project commands", () => {
     const { commands } = composeStudio("/missing/project", "/missing/config", vi.fn());
     expect(commands).not.toHaveProperty("check");
     expect(commands).not.toHaveProperty("render");
+    expect(commands).not.toHaveProperty("render-start");
   });
 
   it("uses the registered video metadata and keeps exact scene boundaries", async () => {

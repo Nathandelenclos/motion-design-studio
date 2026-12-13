@@ -53,15 +53,17 @@ import {
   renderCommand,
   RenderError,
   RenderJobQueue,
-  type RenderJobRenderer,
+  type GuardedRenderJobRenderer,
   type RenderQueueLimits,
   RenderVideoUseCase,
   type StagePhysicsAssets,
+  StartRenderJobUseCase,
   statusCommand,
   studioVideoCommands,
   studioVideoStatusCommand,
 } from "../render/index.js";
 import { NodeRenderArtifacts } from "../render/infrastructure/node-render-artifacts.js";
+import { NodeRenderPublication } from "../render/infrastructure/node-render-publication.js";
 import { RspackPreviewBundler } from "../render/infrastructure/rspack-preview-bundler.js";
 import { NodeVideoFiles } from "../render/infrastructure/node-video-files.js";
 import { RemotionVideoRenderer } from "../render/infrastructure/remotion-video-renderer.js";
@@ -91,10 +93,11 @@ import { WriteProjectDocumentUseCase } from "./application/use-cases/write-proje
 import { PlaceSoundEffectUseCase } from "./application/use-cases/place-sound-effect.js";
 import { NodeDocumentWriter } from "./infrastructure/node-document-writer.js";
 import { createReadDispatcher } from "./read-dispatcher.js";
+import { renderStartCommand } from "./render-start.js";
 import { soundEffectPlaceCommand } from "./sound-effect-placement.js";
 import { studioSettingsCommand } from "./studio-settings.js";
 
-import { CommandError, studioCommand } from "./command.js";
+import { CommandError, type StudioApproval, studioCommand } from "./command.js";
 
 export function composeSpending(
   project: string,
@@ -237,8 +240,13 @@ export function composeVideoRenderer(runtime?: string) {
   return new RemotionVideoRenderer(stagePhysics, runtime);
 }
 
-export function composeRenderJobQueue(projectDirectory: string, renderer: RenderJobRenderer, limits: RenderQueueLimits) {
-  return new RenderJobQueue(projectDirectory, { renderer, id: randomUUID }, limits);
+export function composeRenderJobQueue(projectDirectory: string, renderer: GuardedRenderJobRenderer, limits: RenderQueueLimits) {
+  const publication = new NodeRenderPublication(renderArtifacts);
+  return new RenderJobQueue(projectDirectory, { renderer, publication, id: randomUUID }, limits);
+}
+
+export function composeRenderStart(queue: RenderJobQueue) {
+  return renderStartCommand(new StartRenderJobUseCase(queue), videoSlugSchema);
 }
 
 export function composeInit(
@@ -317,7 +325,7 @@ export {
   readPaidCall,
   SpendingError,
 } from "../spending/index.js";
-export type { PreviewVideo } from "../render/index.js";
+export type { PreviewVideo, GuardedRenderJobRenderer } from "../render/index.js";
 
 function bindStudioCommand<T, Schema extends import("zod").ZodType>(command: {
   run(input: unknown, scope: { projectRoot: string } & StudioApproval): Promise<T>;
@@ -342,7 +350,7 @@ function bindStudioCommand<T, Schema extends import("zod").ZodType>(command: {
   };
 }
 
-export type StudioApproval = AgentApproval;
+export type { StudioApproval } from "./command.js";
 export type { AgentEvent };
 
 type StudioAgentOptions = {

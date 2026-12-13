@@ -2,6 +2,20 @@ export type RenderJobId = `${string}:${number}`;
 
 export type RenderJob = Readonly<{ id: RenderJobId; target: string }>;
 
+export type RenderTargetExpectation = Readonly<{
+  path: string;
+  revision: string | null;
+  parents: readonly (string | null)[];
+}>;
+
+export type RenderPublicationExpectation = Readonly<{
+  videoSlug: string;
+  media: RenderTargetExpectation;
+  receipt: RenderTargetExpectation;
+}>;
+
+export type RenderReservation = RenderJob & Readonly<{ expected: RenderPublicationExpectation }>;
+
 export type QueuedRenderJob = RenderJob & Readonly<{ state: "queued" }>;
 export type RenderJobPhase = "preparation" | "bundling" | "browser-download" | "rendering" | "encoding" | "publication";
 export type RenderJobProgress = Readonly<{
@@ -10,9 +24,14 @@ export type RenderJobProgress = Readonly<{
   totalFrames?: number;
   percentage?: number;
 }>;
-type ActiveRenderJob = RenderJob & Readonly<{ state: "rendering" | "cancel-requested"; progress: RenderJobProgress }>;
+type ActiveRenderJob = RenderJob & Readonly<{
+  state: "rendering" | "cancel-requested";
+  progress: RenderJobProgress;
+  publication?: { readonly status: "cleanup-uncertain"; readonly output: string | null };
+}>;
 export type RenderOutcome = Readonly<
   { state: "complete"; path: string } | { state: "canceled" } | { state: "failed"; frame?: number }
+  | { state: "cleanup-uncertain"; output: string | null }
 >;
 type RenderFailure = Readonly<{
   state: "failed";
@@ -21,7 +40,7 @@ type RenderFailure = Readonly<{
   message: string;
   frame?: number;
 }>;
-type TerminalOutcome = Exclude<RenderOutcome, { state: "failed" }> | RenderFailure;
+type TerminalOutcome = Extract<RenderOutcome, { state: "complete" | "canceled" }> | RenderFailure;
 type TerminalRenderJob = RenderJob & TerminalOutcome;
 
 export type RenderCancelResult = "canceled" | "cancel-requested" | "unchanged" | "unknown-job";
@@ -43,7 +62,7 @@ function isFrameNumber(value: number | undefined): value is number {
 }
 
 export class RenderQueue {
-  readonly #queued: QueuedRenderJob[] = [];
+  readonly #queued: RenderReservation[] = [];
   readonly #recent: TerminalRenderJob[] = [];
   readonly #limits: RenderQueueLimits;
   #rendering?: ActiveRenderJob;
@@ -59,7 +78,8 @@ export class RenderQueue {
     this.#limits = { ...limits };
   }
 
-  enqueue(target: string): RenderAdmission & { reserved?: RenderJob } {
+  enqueue(expected: RenderPublicationExpectation): RenderAdmission & { reserved?: RenderReservation } {
+    const target = expected.media.path;
     if (this.#closed) return { ok: false, reason: "queue-closed" };
     if (this.#rendering?.target === target || this.#queued.some((job) => job.target === target)) {
       return { ok: false, reason: "duplicate-target" };
@@ -68,10 +88,10 @@ export class RenderQueue {
       return { ok: false, reason: "queue-full" };
     }
 
-    const id: RenderJobId = `${this.launchId}:${++this.#sequence}`;
-    if (!this.#rendering) return { ok: true, id, reserved: this.#reserve({ id, target }) };
-    this.#queued.push({ id, target, state: "queued" });
-    return { ok: true, id };
+    const job: RenderReservation = { id: `${this.launchId}:${++this.#sequence}`, target, expected };
+    if (!this.#rendering) return { ok: true, id: job.id, reserved: this.#reserve(job) };
+    this.#queued.push(job);
+    return { ok: true, id: job.id };
   }
 
   cancel(id: RenderJobId): RenderCancelResult {
@@ -98,9 +118,14 @@ export class RenderQueue {
     return this.#updateProgress(id, { phase: "publication", renderedFrames, totalFrames });
   }
 
-  finish(id: RenderJobId, outcome: RenderOutcome): RenderJob | undefined {
+  finish(id: RenderJobId, outcome: RenderOutcome): RenderReservation | undefined {
     const active = this.#rendering;
     if (active?.id !== id) return;
+    if (outcome.state === "cleanup-uncertain") {
+      // The publisher could not verify cleanup, so this launch keeps the reservation.
+      this.#rendering = { ...active, publication: Object.freeze({ status: "cleanup-uncertain", output: outcome.output }) };
+      return;
+    }
     if (outcome.state === "complete" && active.progress.phase !== "publication") outcome = { state: "failed" };
     if (outcome.state === "failed") {
       const { phase } = active.progress;
@@ -128,15 +153,16 @@ export class RenderQueue {
   snapshot(): RenderQueueSnapshot {
     const active = this.#rendering;
     return {
-      queued: this.#queued.map((job) => ({ ...job })),
+      queued: this.#queued.map(({ id, target }) => ({ id, target, state: "queued" })),
       rendering: active ? { ...active, progress: { ...active.progress } } : null,
       recent: this.#recent.map((job) => ({ ...job })),
     };
   }
 
-  #reserve({ id, target }: RenderJob): RenderJob {
+  #reserve(job: RenderReservation): RenderReservation {
+    const { id, target } = job;
     this.#rendering = { id, target, state: "rendering", progress: { phase: "preparation" } };
-    return { id, target };
+    return job;
   }
 
   #updateProgress(id: RenderJobId, { phase, renderedFrames, totalFrames, percentage }: RenderJobProgress): boolean {

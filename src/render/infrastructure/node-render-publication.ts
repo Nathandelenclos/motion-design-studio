@@ -6,11 +6,10 @@ import { pipeline } from "node:stream/promises";
 import { videoFileSchema } from "../../project/index.js";
 import type { RenderArtifacts } from "../application/ports/render-artifacts.js";
 import { RenderJobError } from "../application/ports/render-job-renderer.js";
-import type {
-  RenderPublication, RenderPublicationExpectation, RenderPublicationResult, RenderTargetExpectation, StagedRender,
-} from "../application/ports/render-publication.js";
+import type { RenderPublication, RenderPublicationResult, StagedRender } from "../application/ports/render-publication.js";
 import { compositionIdPattern } from "../application/use-cases/prepare-video-compositions.js";
 import { renderOutputName, renderReceiptPath } from "../domain/render-fingerprint.js";
+import type { RenderPublicationExpectation, RenderTargetExpectation } from "../domain/render-job.js";
 import {
   canRestoreRenderReceipt, inspectRenderFile, maxRenderMediaBytes, renderFileStat, renderReceiptContents, sameRenderFile,
 } from "./node-render-artifacts.js";
@@ -76,6 +75,11 @@ async function fixedPaths(root: string, slug: string) {
   await checkParents(root, { path, parents, revision: null });
   const name = renderOutputName(slug, 1, settings.render.codec === "gif" ? "gif" : "mp4");
   return { media: `${video}/out/${name}`, receipt: `${video}/${renderReceiptPath(name)}` };
+}
+
+async function checkFormat(root: string, expected: RenderPublicationExpectation) {
+  const current = await fixedPaths(root, expected.videoSlug);
+  if (current.media !== expected.media.path || current.receipt !== expected.receipt.path) changed();
 }
 
 async function ensureParent(root: string, target: RenderTargetExpectation) {
@@ -184,15 +188,15 @@ export class NodeRenderPublication implements RenderPublication {
     }
   }
 
+  async verify(root: string, expected: RenderPublicationExpectation): Promise<void> {
+    await checkFormat(root, expected);
+    await checkTarget(root, expected.receipt, maxDocumentBytes);
+    await checkTarget(root, expected.media, maxRenderMediaBytes);
+  }
+
   private async commit(root: string, expected: RenderPublicationExpectation, staged: StagedRender): Promise<RenderPublicationResult> {
     const { videoSlug, receipt } = expected;
-    const checkFormat = async () => {
-      const current = await fixedPaths(root, videoSlug);
-      if (current.media !== expected.media.path || current.receipt !== receipt.path) changed();
-    };
-    await checkFormat();
-    await checkTarget(root, receipt, maxDocumentBytes);
-    await checkTarget(root, expected.media, maxRenderMediaBytes);
+    await this.verify(root, expected);
     const source = await renderFileStat(staged.path);
     if (!source || source.size > maxRenderMediaBytes) changed();
 
@@ -213,7 +217,7 @@ export class NodeRenderPublication implements RenderPublication {
       if (verifiedMedia?.digest !== digest || !mediaStage.owns(verifiedMedia.stat)) changed();
       if (receipt.revision !== null) receiptStage = await stageFor(root, receipt, "previous");
 
-      await checkFormat();
+      await checkFormat(root, expected);
       if (receiptStage) {
         const backup = receiptStage.file;
         await checkTarget(root, media, maxRenderMediaBytes);
@@ -227,7 +231,7 @@ export class NodeRenderPublication implements RenderPublication {
         if (moved?.digest !== original.digest || !sameRenderFile(moved.stat, original.stat, true)) changed();
         receiptStage.track(moved.stat);
         verifiedBackup = moved;
-        await checkFormat();
+        await checkFormat(root, expected);
       }
       await checkTarget(root, media, maxRenderMediaBytes);
       await checkTarget(root, emptyReceipt, maxDocumentBytes);
