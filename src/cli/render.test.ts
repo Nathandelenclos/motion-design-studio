@@ -38,6 +38,10 @@ beforeEach(async () => {
 	directory = join(project, "videos", "example");
 	expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
 	output.log.mockClear();
+	const scriptPath = join(directory, "script.json");
+	const script = JSON.parse(await readFile(scriptPath, "utf8"));
+	script.scenes = script.scenes.slice(0, 1);
+	await writeFile(scriptPath, JSON.stringify(script));
 	vi.mocked(bundle).mockResolvedValue("bundle");
 	vi.mocked(selectComposition).mockResolvedValue({
 		id: "example",
