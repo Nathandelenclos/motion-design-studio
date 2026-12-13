@@ -19,11 +19,9 @@ const maxStagingRetryMs = 5_000;
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
- * The fixed entry must await waitForRenderWorkerRequest before rendering and keep descendants
- * in the worker group. After the leader exits, ownership is unverifiable. A surviving group
- * keeps the slot and receives no further signals, including SIGKILL.
- * The Remotion entry PR must track Chromium's separate group through cleanup before enabling
- * this adapter in Studio.
+ * The fixed entry keeps Remotion's Chromium and FFmpeg launches in the worker group.
+ * After the leader exits, a surviving group keeps the slot and receives no further signals.
+ * Studio stays disabled until native descendant ownership and forced cleanup are verified.
  */
 export class ForkedRenderJobRenderer implements RenderJobRenderer {
 	private constructor(

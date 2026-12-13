@@ -4,11 +4,11 @@ import type { RenderJobProgress } from "../domain/render-job.js";
 const phases = ["preparation", "bundling", "browser-download", "rendering", "encoding"] as const;
 const maxMessageBytes = 8192;
 const progressIntervalMs = 100;
-type Progress = RenderJobProgress & { phase: (typeof phases)[number] };
+export type RenderWorkerProgress = RenderJobProgress & { phase: (typeof phases)[number] };
 export type RenderWorkerResult =
 	| { kind: "success" | "canceled" }
 	| { kind: "failure"; code: "render-failed" | "network-refused"; frame?: number };
-type WorkerMessage = RenderWorkerResult | { kind: "progress"; progress: Progress };
+type WorkerMessage = RenderWorkerResult | { kind: "progress"; progress: RenderWorkerProgress };
 
 export type RenderWorkerRequest = {
 	kind: "start";
@@ -36,25 +36,27 @@ export async function waitForRenderWorkerRequest(): Promise<unknown> {
 	}
 }
 
-export function createRenderWorkerSender(job: string, send: (raw: string) => void) {
+export function createRenderWorkerSender(job: string, send: (raw: string, progress: boolean) => void) {
+	const startedPhases = new Set<RenderWorkerProgress["phase"]>();
 	let nextProgressAt = 0;
 	let finished = false;
 	return (message: WorkerMessage) => {
 		if (finished) return;
 		if (message.kind === "progress") {
 			const now = performance.now();
-			if (now < nextProgressAt) return;
 			const { phase, renderedFrames, totalFrames, percentage } = message.progress;
+			if (now < nextProgressAt && startedPhases.has(phase)) return;
+			startedPhases.add(phase);
 			const raw = encode({ job, kind: message.kind, phase, renderedFrames, totalFrames, percentage }, "Render worker output is too large.");
 			nextProgressAt = now + progressIntervalMs;
-			send(raw);
+			send(raw, true);
 		} else {
 			const payload = message.kind === "failure"
 				? { job, kind: message.kind, code: message.code, frame: message.frame }
 				: { job, kind: message.kind };
 			const raw = encode(payload, "Render worker output is too large.");
 			finished = true;
-			send(raw);
+			send(raw, false);
 		}
 	};
 }
@@ -65,16 +67,19 @@ function encode(payload: object, sizeError: string): string {
 	return message;
 }
 
-export function readRenderWorkerMessage(raw: unknown, job: string): WorkerMessage | "stale" | "invalid" {
-	if (typeof raw !== "string" || raw.length > maxMessageBytes || Buffer.byteLength(raw) > maxMessageBytes) return "invalid";
-	let data: Record<string, unknown>;
+export function decodeRenderWorkerMessage(raw: unknown): Record<string, unknown> | undefined {
+	if (typeof raw !== "string" || raw.length > maxMessageBytes || Buffer.byteLength(raw) > maxMessageBytes) return;
 	try {
 		const value: unknown = JSON.parse(raw);
-		if (!value || typeof value !== "object" || Array.isArray(value)) return "invalid";
-		data = value as Record<string, unknown>;
+		if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
 	} catch {
-		return "invalid";
+		return;
 	}
+}
+
+export function readRenderWorkerMessage(raw: unknown, job: string): WorkerMessage | "stale" | "invalid" {
+	const data = decodeRenderWorkerMessage(raw);
+	if (!data) return "invalid";
 	if (typeof data.job !== "string") return "invalid";
 	if (data.job !== job) return "stale";
 

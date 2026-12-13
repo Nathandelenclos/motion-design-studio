@@ -4,6 +4,12 @@ import type { AddressInfo } from "node:net";
 import { pipeline } from "node:stream";
 import { RenderError } from "../application/ports/video-renderer.js";
 
+export class RenderNetworkError extends RenderError {
+	constructor(origin: string | undefined) {
+		super("forbidden", `Render network request blocked for ${origin ?? "an unknown origin"}.`);
+	}
+}
+
 const loopback = "127.0.0.1";
 
 async function listen(server: Server) {
@@ -29,10 +35,10 @@ export async function renderBundlePort() {
 export async function openRenderNetwork(bundlePort: number, onBlock: () => void) {
 	const bundleOrigin = `http://localhost:${bundlePort}`;
 	const agent = new Agent({ keepAlive: true });
-	let blocked: RenderError | undefined;
+	let blocked: RenderNetworkError | undefined;
 	const block = (origin: string | undefined) => {
 		if (!blocked) {
-			blocked = new RenderError("forbidden", `Render network request blocked for ${origin ?? "an unknown origin"}.`);
+			blocked = new RenderNetworkError(origin);
 			onBlock();
 		}
 		return blocked;
