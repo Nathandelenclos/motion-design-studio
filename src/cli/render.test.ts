@@ -174,6 +174,70 @@ describe("render command", () => {
 		expect(await readdir(outside)).toEqual([]);
 	});
 
+	it.each([
+		{
+			path: "assets/images/linked.svg",
+			kind: "file",
+			message: "Assets must be regular files or directories.",
+		},
+		{
+			path: "assets",
+			kind: "dir",
+			message: "Asset roots must be local directories.",
+		},
+		{
+			path: "videos/example/scenes/intro.tsx",
+			kind: "file",
+			message: "Expected a local file at videos/example/scenes/intro.tsx.",
+		},
+		{
+			path: "theme/tokens.json",
+			kind: "file",
+			message: "Expected a local file at theme/tokens.json.",
+		},
+		{
+			path: "theme/sounds.json",
+			kind: "file",
+			message: "Expected a local file at theme/sounds.json.",
+		},
+	] as const)(
+		"refuses a symlink at $path before bundling",
+		async ({ path, kind, message }) => {
+			const outside = join(temporary, "outside");
+			if (kind === "dir") await mkdir(outside);
+			else await writeFile(outside, "outside");
+			const target = join(project, path);
+			await rm(target, { recursive: true, force: true });
+			await symlink(outside, target, kind);
+
+			expect(await runCli(["render", "example"], output, project)).toBe(1);
+			expect(output.error).toHaveBeenLastCalledWith(message);
+			expect(bundle).not.toHaveBeenCalled();
+			expect(await readdir(join(directory, "out"))).toEqual([]);
+		},
+	);
+
+	it("stages regular assets at their project-relative paths for the renderer", async () => {
+		const paths = [
+			"assets/images/icon.svg",
+			"library/sfx/pop.wav",
+			"videos/example/audio/voice.wav",
+			"videos/example/physics/body.bin",
+		];
+		for (const path of paths) await writeFile(join(project, path), path);
+		vi.mocked(bundle).mockImplementationOnce(async (...[options]) => {
+			if (typeof options === "string" || !options.publicDir)
+				throw new Error("Missing public directory");
+			for (const path of paths)
+				expect(await readFile(join(options.publicDir, path), "utf8")).toBe(
+					path,
+				);
+			return "bundle";
+		});
+
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+	});
+
 	it("cleans up an interrupted export and keeps raw errors out of CLI output", async () => {
 		vi.mocked(renderMedia).mockImplementationOnce(
 			async ({ outputLocation }) => {
