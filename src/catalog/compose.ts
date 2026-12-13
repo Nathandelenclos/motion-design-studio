@@ -1,3 +1,4 @@
+import { providerKeyEnvironment } from "../shared/index.js";
 import { randomUUID } from "node:crypto";
 import { FitMusicUseCase, musicCommands } from "../music/index.js";
 import { RemotionMusicAudioFiles } from "../music/infrastructure/remotion-music-audio-files.js";
@@ -433,7 +434,7 @@ export function composeStudio(
   const commands = {
     "studio-settings": studioSettingsCommand({
       readAgent: () => readAgentSettings(agentConfiguration),
-      providerPresence: () => ({ openai: Boolean(process.env.OPENAI_API_KEY), elevenlabs: Boolean(process.env.ELEVENLABS_API_KEY) }),
+      providerPresence: () => ({ openai: Boolean(process.env[providerKeyEnvironment.openai]), elevenlabs: Boolean(process.env[providerKeyEnvironment.elevenlabs]) }),
       readThemeFile: (path) => documents.read(projectDirectory, path),
     }),
     "studio-budget": studioBudgetCommand(openSpending, { project: projectDirectory, configuration }),

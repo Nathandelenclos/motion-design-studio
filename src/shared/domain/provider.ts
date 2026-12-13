@@ -1,3 +1,5 @@
+export const providerKeyEnvironment = { openai: "OPENAI_API_KEY", elevenlabs: "ELEVENLABS_API_KEY" } as const;
+
 export const providerIds = [
 	"elevenlabs",
 	"openai",

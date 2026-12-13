@@ -1,3 +1,4 @@
+import { providerKeyEnvironment } from "../../shared/index.js";
 import process from "node:process";
 import { z } from "zod";
 import { ProviderKey } from "../domain/provider-key.js";
@@ -6,7 +7,7 @@ import type { ProviderFailureKind } from "../domain/provider-result.js";
 export const openAiOrigin = "https://api.openai.com";
 
 export function readOpenAiKey() {
-	const value = process.env.OPENAI_API_KEY;
+	const value = process.env[providerKeyEnvironment.openai];
 	return value ? new ProviderKey(value) : undefined;
 }
 

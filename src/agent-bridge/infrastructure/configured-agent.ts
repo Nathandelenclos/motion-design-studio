@@ -1,3 +1,4 @@
+import { providerKeyEnvironment } from "../../shared/index.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { access, open, realpath, stat } from "node:fs/promises";
@@ -17,7 +18,7 @@ const adapters = {
   codex: {
     name: "Codex",
     executable: "codex-acp",
-    credentials: ["OPENAI_API_KEY", "CODEX_API_KEY"],
+    credentials: [providerKeyEnvironment.openai, "CODEX_API_KEY"],
   },
 } as const;
 

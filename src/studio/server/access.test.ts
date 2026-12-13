@@ -6,6 +6,7 @@ import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStudioApp, createPreviewApp } from "./apps.js";
 import { commands as cliCommands, composeInit, composeRenderJobQueue, composeRenderStart, composeStudio, composeVoice, previewBundler, type GuardedRenderJobRenderer } from "../../catalog/compose.js";
+import { studioSettingsCommand } from "../../catalog/studio-settings.js";
 import { FakeSpeechSynthesizer } from "../../../test/fixtures/fake-speech-synthesizer.js";
 import { writeRenderReceiptFixture } from "../../../test/fixtures/render-receipt.js";
 import { PreviewBundles } from "./preview-bundles.js";
@@ -373,7 +374,8 @@ describe("Studio loopback access", () => {
     directories.push(root);
     const project = join(root, "project");
     await composeInit({ load: async () => [] }).run({ directory: project, install: false });
-    const canaries = ["fixture-openai-presence-canary", "fixture-elevenlabs-presence-canary"];
+    const canaries = ["alpaca-fixture-sundial", "badger-fixture-lantern"] as const;
+    const fragments = canaries.flatMap((canary) => [canary, canary.slice(0, 6), canary.slice(-7)]);
     vi.stubEnv("OPENAI_API_KEY", canaries[0]);
     vi.stubEnv("ELEVENLABS_API_KEY", canaries[1]);
     try {
@@ -385,8 +387,8 @@ describe("Studio loopback access", () => {
         origin: studio, previewOrigin: preview, token, appDirectory: project,
         changes: new EventTarget(), commands, authenticated: async () => {},
       });
-      const ask = async (input?: unknown, authenticated = true) => {
-        const path = input === undefined ? "/api/commands" : "/api/commands/studio-settings";
+      const ask = async (input?: unknown, authenticated = true, name = "studio-settings") => {
+        const path = input === undefined ? "/api/commands" : `/api/commands/${name}`;
         const response = await app.request(studio + path, {
           method: input === undefined ? "GET" : "POST",
           headers: {
@@ -397,7 +399,7 @@ describe("Studio loopback access", () => {
         });
         const body = await response.text();
         const raw = JSON.stringify([response.status, response.statusText, [...response.headers], body]);
-        expect(canaries.some((canary) => raw.includes(canary))).toBe(false);
+        expect(fragments.some((fragment) => raw.includes(fragment))).toBe(false);
         return { status: response.status, data: body ? JSON.parse(body) : undefined };
       };
       const discovery = await ask();
@@ -421,6 +423,19 @@ describe("Studio loopback access", () => {
       for (const input of [{ scope: canaries[0] }, { scope: "project", key: canaries[1] }]) {
         expect(await ask(input)).toEqual({ status: 400, data: { code: "invalid-input", message: "Invalid command input." } });
       }
+      expect(await ask({}, true, "unknown-settings")).toEqual({
+        status: 404, data: { code: "unknown-command", message: "Unknown Studio command." },
+      });
+      const invalid = studioSettingsCommand({
+        readAgent: async () => ({ status: "missing", [canaries[0]]: true, [canaries[1]]: true }),
+        providerPresence: () => ({ openai: true, elevenlabs: true }),
+        readThemeFile: async () => null,
+      });
+      using settings = vi.spyOn(commands["studio-settings"], "run").mockImplementationOnce(invalid.run);
+      expect(await ask({ scope: "computer" })).toEqual({
+        status: 500, data: { code: "internal", message: "Studio could not complete the command." },
+      });
+      expect(settings).toHaveBeenCalledOnce();
       await writeFile(join(root, "agent.json"), JSON.stringify({ adapter: "codex", executable: canaries[0] }));
       await writeFile(join(project, "theme", "sounds.json"), JSON.stringify({ [canaries[1]]: true }));
       expect(await ask({ scope: "computer" })).toMatchObject({ status: 200, data: { agent: { status: "invalid" } } });

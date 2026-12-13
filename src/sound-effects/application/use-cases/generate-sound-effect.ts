@@ -1,5 +1,5 @@
 import type { Permit, ProviderFailureKind } from "../../../providers/index.js";
-import { cost } from "../../../shared/index.js";
+import { cost, providerKeyEnvironment } from "../../../shared/index.js";
 import { readPaidCall, readUsage, type Spending } from "../../../spending/index.js";
 import {
   type SoundEffectGenerator,
@@ -20,7 +20,7 @@ function providerError(kind: ProviderFailureKind) {
   }
   if (kind === "cancelled") return new SoundEffectError("cancelled", "Sound effect generation was cancelled.");
   return new SoundEffectError("provider-failed", kind === "missing-key"
-    ? "Set ELEVENLABS_API_KEY to generate sound effects."
+    ? `Set ${providerKeyEnvironment.elevenlabs} to generate sound effects.`
     : `Sound effect generation failed (${kind}).`);
 }
 

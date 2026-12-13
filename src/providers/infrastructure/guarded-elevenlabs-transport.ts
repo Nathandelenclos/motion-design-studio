@@ -1,3 +1,4 @@
+import { providerKeyEnvironment } from "../../shared/index.js";
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
 import type { SendSoundEffectRequest, SendTimedSpeechRequest } from "../application/elevenlabs-transport.js";
@@ -241,9 +242,9 @@ function createGuardedElevenLabsRequest(fetcher: typeof fetch, readKey: () => st
 
 export const elevenLabsTransport = createGuardedElevenLabsTransport(
 	(...args) => fetch(...args),
-	() => process.env.ELEVENLABS_API_KEY,
+	() => process.env[providerKeyEnvironment.elevenlabs],
 );
 export const elevenLabsSoundEffectTransport = createGuardedSoundEffectTransport(
 	(...args) => fetch(...args),
-	() => process.env.ELEVENLABS_API_KEY,
+	() => process.env[providerKeyEnvironment.elevenlabs],
 );
