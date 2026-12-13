@@ -134,6 +134,8 @@ export function createStudioApp({
       })),
     ),
   );
+  const maxActiveVoiceInvocations = 8;
+  const maxRecentVoiceOutcomes = 16;
   const activeVoice = new Map<string, VoiceEvent>();
   const recentVoice = new Map<string, VoiceEvent>();
   function voiceUpdate(invocationId: string, phase: VoiceEvent["phase"]) {
@@ -143,10 +145,11 @@ export function createStudioApp({
       if (!activeVoice.delete(invocationId)) return;
       recentVoice.set(invocationId, event);
       const oldest = recentVoice.keys().next().value;
-      if (recentVoice.size > 16 && oldest) recentVoice.delete(oldest);
+      if (recentVoice.size > maxRecentVoiceOutcomes && oldest) recentVoice.delete(oldest);
     }
     changes.dispatchEvent(new CustomEvent("voice", { detail: event }));
   }
+  const maxPendingApprovals = 32;
   const approvals = new Map<string, { request: string; revision: string; expires: number }>();
   for (const [name, command] of Object.entries(commands)) {
     app.post(`/api/commands/${name}`, async (c) => {
@@ -177,7 +180,7 @@ export function createStudioApp({
           signal: name === "voice" ? signal
             : signal ? AbortSignal.any([signal, c.req.raw.signal]) : c.req.raw.signal,
           started: name === "voice" ? () => {
-            if (activeVoice.size >= 8) throw new CommandError("conflict", "Studio is busy generating narration.");
+            if (activeVoice.size >= maxActiveVoiceInvocations) throw new CommandError("conflict", "Studio is busy generating narration.");
             invocationId = randomUUID();
             c.set("voiceInvocation", invocationId);
             voiceUpdate(invocationId, "running");
@@ -218,7 +221,7 @@ export function createStudioApp({
           if (error.code === "confirmation-required" && !pending && summary && revision) {
             const approval = randomBytes(32).toString("base64url");
             const oldest = approvals.keys().next().value;
-            if (approvals.size >= 32 && oldest) approvals.delete(oldest);
+            if (approvals.size >= maxPendingApprovals && oldest) approvals.delete(oldest);
             approvals.set(approval, { request, revision, expires: now() + 120_000 });
             return c.json({ code: error.code, message: summary, approval, preview }, 409);
           }
@@ -291,12 +294,13 @@ export function createStudioApp({
       }
       const pending = new Set<string>();
       const voice = new Map<string, VoiceEvent>();
+      const maxBufferedVoiceInvocations = 32;
       const wantsVoice = c.req.query("voice") === "1";
       const changedVoice = (event: Event) => {
         if (stream.aborted) return;
         const { detail } = event as CustomEvent<VoiceEvent>;
         voice.set(detail.invocationId, detail);
-        if (voice.size > 32) stream.abort();
+        if (voice.size > maxBufferedVoiceInvocations) stream.abort();
         notify?.();
       };
       let notify: (() => void) | undefined;

@@ -564,6 +564,29 @@ describe("voice command", () => {
 		await expect(readdir(audio)).rejects.toMatchObject({ code: "ENOENT" });
 	});
 
+	it("keeps the settlement storage error as the cause of uncertain billing", async () => {
+		await script("First line");
+		const ledger = join(project, ".mds/costs.jsonl");
+		const fake = new FakeSpeechSynthesizer(async () => {
+			await mkdir(ledger);
+			throw new Error("Uncertain outcome");
+		});
+		const spending = composeSpending(project, configuration);
+		try {
+			await expect(composeVoice(fake).run(input, {
+				project, configuration, confirm: async () => true,
+			})).rejects.toMatchObject({
+				code: "provider-outcome-uncertain",
+				cause: { cause: { code: "internal" } },
+			});
+		} finally {
+			await rm(ledger, { recursive: true, force: true });
+		}
+		await vi.waitFor(async () => {
+			expect((await spending.costs.execute()).openCalls).toMatchObject([{ status: "uncertain" }]);
+		}, { timeout: 4_000 });
+	});
+
 	it("pays once for repeated lines and reuses their clips after renaming the video folder", async () => {
 		await script("First line", "First line");
 		const fake = new FakeSpeechSynthesizer();

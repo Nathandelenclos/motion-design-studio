@@ -44,11 +44,8 @@ const studioQuoteSchema = studioCosts.extend({
 		metadataPath: z.string().regex(new RegExp(`${narrationPath.source}\\.json$`)),
 	})),
 	maxCost: usdMicros.nullable(),
-	needsPayment: z.boolean(),
-}).transform(({ needsPayment, ...quote }) => ({
-	...quote,
-	canExecute: !needsPayment || (quote.remainingBudget !== null && quote.estimate <= quote.remainingBudget),
-}));
+	canExecute: z.boolean(),
+});
 const studioOutputSchema = outputSchema.extend({
 	result: z.strictObject({
 		clips: z.array(clip.extend({ sceneId: inputSchema.shape.sceneId.unwrap(), path: wavPath })),
@@ -145,21 +142,19 @@ export function voiceCommand(
 			const parsed = studioInputSchema.safeParse(input);
 			if (!parsed.success) throw new CommandError("invalid-input", "Invalid Studio voice input.");
 			let reviewed: z.output<typeof studioQuoteSchema> | undefined;
+			let revision: string | undefined;
 			try {
 				const result = await open(scope).execute(parsed.data, {
 					...scope, entryPoint: "studio", signal: approval?.signal,
 					studio: {
-						async approve(binding, plan, required) {
-							const quote = studioQuoteSchema.parse(plan);
-							reviewed = quote;
-							const revision = createHash("sha256").update(binding).digest("hex");
+						verifyRevision(binding) {
+							revision = createHash("sha256").update(binding).digest("hex");
 							if (approval?.approvedRevision && approval.approvedRevision !== revision)
 								throw new CommandError("conflict", "The narration plan changed. Request a new quote.");
-							const budget = { estimate: quote.estimate, remainingBudget: quote.remainingBudget };
-							if (!quote.canExecute)
-								throw new CommandError("budget-exceeded", "A sufficient project budget is required.", { budget });
-							if (required && (quote.maxCost === null || quote.maxCost < quote.estimate))
-								throw new CommandError("confirmation-required", "Provide a cost ceiling that covers the estimate.", { budget });
+						},
+						async approve(plan, required) {
+							const quote = studioQuoteSchema.parse(plan);
+							reviewed = quote;
 							if (required && !approval?.approvedRevision) {
 								const message = "Confirm narration generation.";
 								await approval?.confirm?.(message, quote);
@@ -171,7 +166,7 @@ export function voiceCommand(
 				});
 				return parsed.data.estimateOnly ? studioQuoteSchema.parse(result) : studioOutputSchema.parse(result);
 			} catch (error) {
-				if ((approval?.approvedRevision && !reviewed) || error instanceof ReservationPlanChangedError)
+				if ((approval?.approvedRevision && !revision) || error instanceof ReservationPlanChangedError)
 					throw new CommandError("conflict", "The narration plan changed. Request a new quote.");
 				if (error instanceof SpendingError) {
 					if (error.code === "confirmation-required" && approval?.signal?.aborted)
@@ -180,8 +175,10 @@ export function voiceCommand(
 					const estimate = error.estimate ?? reviewed?.estimate;
 					const budget = estimate === undefined ? undefined
 						: studioCosts.parse({ estimate, remainingBudget: error.remaining ?? null });
-					throw new CommandError(code, code === "budget-exceeded"
-						? "A sufficient project budget is required." : "Could not reserve or settle Studio narration.", { budget });
+					const message = code === "budget-exceeded" ? "A sufficient project budget is required."
+						: code === "confirmation-required" ? "Provide a cost ceiling that covers the estimate."
+						: "Could not reserve or settle Studio narration.";
+					throw new CommandError(code, message, { budget });
 				}
 				if (error instanceof NarrationRequestError)
 					throw new CommandError("check-failed", "The narration estimate is unavailable.");

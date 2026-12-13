@@ -1,5 +1,6 @@
 export type { PaidOutputLookup } from "./application/ports/spending-store.js";
 export { createSpending, type Spending } from "./application/spending.js";
+export { ceilingCoversEstimate } from "./domain/budget.js";
 export {
 	type PaidCall,
 	readPaidCall,

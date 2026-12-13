@@ -11,7 +11,8 @@ export class NarrationError extends Error {
 			| "provider-outcome-uncertain"
 			| "cancelled",
 		message: string,
+		options?: ErrorOptions,
 	) {
-		super(message);
+		super(message, options);
 	}
 }

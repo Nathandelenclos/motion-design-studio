@@ -1,5 +1,5 @@
 import type { Cost } from "../../../shared/index.js";
-import { remainingBudget } from "../../domain/budget.js";
+import { quoteBudget } from "../../domain/budget.js";
 import { SpendingError, total } from "../../domain/paid-call.js";
 import type { SpendingStore } from "../ports/spending-store.js";
 
@@ -10,7 +10,7 @@ export class ReadBudgetUseCase {
 		this.#store = store;
 	}
 
-	available() {
+	quote(estimate: Cost, needsPayment: boolean) {
 		let budget: Cost | undefined;
 		try {
 			budget = this.#store.configuredBudget();
@@ -18,10 +18,9 @@ export class ReadBudgetUseCase {
 			if (!(error instanceof SpendingError) || !["invalid-input", "not-found"].includes(error.code))
 				throw error;
 		}
-		if (budget === undefined) return null;
-		const claims = this.#store.claims();
-		const ledger = this.#store.ledger();
-		return remainingBudget(budget, ledger, claims);
+		const project = budget === undefined ? null
+			: { budget, claims: this.#store.claims(), ledger: this.#store.ledger() };
+		return quoteBudget(estimate, needsPayment, project);
 	}
 
 	execute() {

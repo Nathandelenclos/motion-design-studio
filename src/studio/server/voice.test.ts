@@ -128,12 +128,24 @@ describe("Studio voice approval", () => {
   it("quotes a shared generation once without creating files, claims, or contacting the provider", async () => {
     await script("Hello", "Hello");
     const fake = new FakeSpeechSynthesizer();
-    const { post, challenge } = launch(fake);
+    const { post } = launch(fake);
     const before = (await readdir(project, { recursive: true })).sort();
     expect(await (await post({ ...input, estimateOnly: true })).json()).toMatchObject({
       estimate: 10, remainingBudget: 20, provider: "openai", scenes: ["intro", "second"], replacements: [],
     });
-    expect((await challenge()).preview).toMatchObject({ estimate: 10, maxCost: 20, remainingBudget: 20 });
+    expect((await readdir(project, { recursive: true })).sort()).toEqual(before);
+    expect(fake.attempts).toBe(0);
+  });
+
+  it("previews the estimate, ceiling and budget before requesting approval", async () => {
+    await script("Hello", "Hello");
+    const fake = new FakeSpeechSynthesizer();
+    const { challenge } = launch(fake);
+    const before = (await readdir(project, { recursive: true })).sort();
+    expect((await challenge()).preview).toMatchObject({
+      operation: "generate-narration", provider: "openai", scenes: ["intro", "second"],
+      replacements: [], estimate: 10, maxCost: 20, remainingBudget: 20, canExecute: true,
+    });
     expect((await readdir(project, { recursive: true })).sort()).toEqual(before);
     expect(fake.attempts).toBe(0);
   });
@@ -155,7 +167,20 @@ describe("Studio voice approval", () => {
     expect(fake.attempts).toBe(0);
   });
 
-  it("consumes approval once under concurrent reuse and settles the reported cost", async () => {
+  it.each([true, false])("blocks voice when the estimate is unknown (estimateOnly=%s)", async (estimateOnly) => {
+    const fake = new FakeSpeechSynthesizer();
+    vi.spyOn(fake, "estimate").mockReturnValue(Number.NaN as ReturnType<typeof fake.estimate>);
+    const { post } = launch(fake);
+    const response = await post({ ...input, estimateOnly });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ code: "check-failed", message: "The narration estimate is unavailable." });
+    expect(fake.attempts).toBe(0);
+    expect(await composeSpending(project, configuration).costs.execute()).toMatchObject({
+      total: 0, reserved: 0, openCalls: [],
+    });
+  });
+
+  it("consumes approval once under concurrent reuse", async () => {
     const fake = new FakeSpeechSynthesizer();
     const { post, challenge } = launch(fake);
     const { approval } = await challenge();
@@ -166,17 +191,29 @@ describe("Studio voice approval", () => {
     ] } });
     expect((await post(input, approval)).status).toBe(409);
     expect(fake.attempts).toBe(1);
+  });
+
+  it("settles the reported cost after approved narration", async () => {
+    const { post, challenge } = launch(new FakeSpeechSynthesizer());
+    const { approval } = await challenge();
+    expect((await post(input, approval)).status).toBe(200);
     expect(await composeSpending(project, configuration).costs.execute()).toMatchObject({ total: 5, reserved: 0 });
   });
 
-  it.each(["ceiling", "script", "sidecar", "launch", "expiry", "origin"])(
+  it.each(["ceiling", "script", "sidecar", "script during reservation", "launch", "expiry", "origin"])(
     "refuses a changed %s without contacting the provider", async (change) => {
       const fake = new FakeSpeechSynthesizer();
       const session = launch(fake);
       const { approval } = await session.challenge();
       if (change === "script") await writeFile(scriptPath, `\n${await readFile(scriptPath, "utf8")}`);
       if (change === "sidecar") await writeFile(audioPath.replace(/\.wav$/, ".json"), "{}");
+      if (change === "script during reservation") {
+        const updated = `\n${await readFile(scriptPath, "utf8")}`;
+        session.changes.addEventListener("voice", () => writeFileSync(scriptPath, updated), { once: true });
+      }
       const other = change === "launch" ? launch(fake, { token: "other-launch" }) : session;
+      const spending = composeSpending(project, configuration);
+      const before = await spending.costs.execute();
       const clock = change === "expiry" ? vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120_001) : undefined;
       try {
         const response = await other.post(
@@ -189,6 +226,7 @@ describe("Studio voice approval", () => {
         clock?.mockRestore();
       }
       expect(fake.attempts).toBe(0);
+      expect(await spending.costs.execute()).toEqual(before);
     },
   );
 
@@ -200,13 +238,16 @@ describe("Studio voice approval", () => {
       provider: "openai", port: "speech-synthesizer", command: "voice",
       entryPoint: "cli", video: "example", generationKey: "a".repeat(64), estimate: 15,
     });
-    await composeSpending(project, configuration).reserve.execute(
+    const spending = composeSpending(project, configuration);
+    await spending.reserve.execute(
       [competingCall], { kind: "confirmed", maxCost: competingCall.estimate },
     );
+    const before = await spending.costs.execute();
     const response = await post(input, approval);
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ code: "budget-exceeded", estimate: 10, remainingBudget: 5 });
     expect(fake.attempts).toBe(0);
+    expect(await spending.costs.execute()).toEqual(before);
   }, 15_000);
 
   it("reports the remaining budget from the in-lock recheck", async () => {
@@ -280,6 +321,57 @@ describe("Studio voice approval", () => {
     });
     expect(fake.attempts).toBe(2);
   });
+
+  it.each(["busy lock", "unavailable storage"])(
+    "reports uncertain billing and retries settlement after %s without repeating the provider call", async (failure) => {
+      const spending = composeSpending(project, configuration);
+      const releaseLock = Promise.withResolvers<void>();
+      const ledgerPath = join(project, ".mds/costs.jsonl");
+      let heldLock: Promise<unknown> | undefined;
+      const fake = new FakeSpeechSynthesizer(async (request) => {
+        if (failure === "busy lock") {
+          const locked = Promise.withResolvers<void>();
+          heldLock = spending.reserve.execute([], { kind: "confirmed" }, undefined, false, async () => {
+            locked.resolve();
+            await releaseLock.promise;
+            return true;
+          });
+          await locked.promise;
+          throw new Error(marker);
+        }
+        await mkdir(ledgerPath);
+        const result = fakeSynthesis(request);
+        if (result.kind !== "succeeded") return result;
+        return { ...result, usage: { ...result.usage, units: {} } };
+      });
+      const { post, challenge, events } = launch(fake);
+      const { approval } = await challenge();
+      const stream = await events();
+      try {
+        expect(await stream.read()).toBe("event: voice-snapshot\ndata: []");
+        expect(await stream.read()).toBe("event: change\ndata: {}");
+        const response = await post(input, approval);
+        expect(response.status).toBe(502);
+        const { code, invocationId } = await response.json();
+        expect(code).toBe("provider-outcome-uncertain");
+        expect(await stream.read()).toBe(`event: voice\ndata: ${JSON.stringify({ invocationId, phase: "running" })}`);
+        expect(await stream.read()).toBe(`event: voice\ndata: ${JSON.stringify({ invocationId, phase: "uncertain" })}`);
+      } finally {
+        releaseLock.resolve();
+        await stream.cancel();
+        await heldLock;
+        if (failure === "unavailable storage") await rm(ledgerPath, { recursive: true, force: true });
+      }
+      const settled = await vi.waitFor(async () => {
+        const state = await spending.costs.execute();
+        expect(state).toMatchObject({ total: 0, reserved: 10, openCalls: [{ status: "uncertain" }] });
+        return state;
+      }, { timeout: 4_000 });
+      await spending.settleUncertain.execute(settled.openCalls[0].callId);
+      expect(await spending.costs.execute()).toMatchObject({ reserved: 0, openCalls: [] });
+      expect(fake.attempts).toBe(1);
+    }, 8_000,
+  );
 
   it("reports a completed invocation on reconnect after the client disconnects its POST", async () => {
     const server = await listenOnLoopback();
@@ -371,7 +463,7 @@ describe("Studio voice approval", () => {
         const reconnect = await events();
         try {
           const snapshot = await reconnect.read();
-          expect(snapshot).toContain(`"phase":"${phase}"`);
+          expect(snapshot).toBe(`event: voice-snapshot\ndata: ${JSON.stringify([{ invocationId, phase }])}`);
           expect(trace).toHaveBeenCalledTimes(3);
           expect(trace).toHaveBeenLastCalledWith("voice", "accepted", response.status, invocationId);
           const surfaces = JSON.stringify([quote, confirmationWithoutToken, output, initial, ...frames, snapshot, trace.mock.calls]);
@@ -446,17 +538,25 @@ describe("Studio voice event limits", () => {
   });
 
   it("disconnects a stalled subscriber when its buffer exceeds 32 invocations", async () => {
-    const { post, changes, events } = launch();
-    const remove = vi.spyOn(changes, "removeEventListener");
+    const { post, events } = launch();
     const stalled = await events();
+    const withinLimit = await events();
     try {
       for (let i = 0; i < 32; i++) await post({});
-      expect(remove).not.toHaveBeenCalled();
+      expect(await withinLimit.read()).toBe("event: voice-snapshot\ndata: []");
+      expect(await withinLimit.read()).toBe("event: change\ndata: {}");
+      expect(await withinLimit.read()).toMatch(/^event: voice\ndata: /);
       await post({});
-      await vi.waitFor(() => expect(remove).toHaveBeenCalledWith("voice", expect.any(Function)));
+      const frames = [];
+      for (let i = 0; i < 35; i++) {
+        const frame = await stalled.read();
+        if (frame === undefined) break;
+        frames.push(frame);
+      }
+      expect(frames.length).toBeLessThan(35);
     } finally {
       await stalled.cancel();
-      remove.mockRestore();
+      await withinLimit.cancel();
     }
   });
 });

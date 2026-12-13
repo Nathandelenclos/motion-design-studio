@@ -535,6 +535,17 @@ describe("the project spending guard", () => {
 		});
 		expect(await guard.costs.execute()).toEqual(before);
 	});
+
+	it("keeps a single reservation when an uncertain settlement is retried", async () => {
+		const guard = spending();
+		const [permit] = await guard.reserve.execute([request()], confirmed);
+		await permit.consume();
+		await guard.settle.execute(permit.callId, "uncertain");
+		await guard.settle.execute(permit.callId, "uncertain");
+		expect(await guard.costs.execute()).toMatchObject({
+			total: 0, reserved: 800_000, openCalls: [{ callId: permit.callId, status: "uncertain" }],
+		});
+	});
 });
 
 const run = promisify(execFile);
