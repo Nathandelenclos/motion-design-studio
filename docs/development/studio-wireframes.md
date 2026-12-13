@@ -2,6 +2,8 @@
 
 Brackets mark controls. The bold action described below each wireframe gets the primary style. Names and values illustrate how real project data fits. See the [design system](design-system.md) for states and keyboard behavior.
 
+Use coral for the active view's primary action or the confirmation action in an open dialog. Blue marks current navigation, the selected scene, the scrubber and the playhead. Pair current items with an outline or marker. Violet identifies labelled agent content. The panel, row and clip lines shown below are structural dividers. Buttons and fields retain contrasting outlines.
+
 ## Project home
 
 ```text

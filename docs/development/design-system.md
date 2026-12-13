@@ -46,23 +46,33 @@ Studio chrome uses its own tokens. The project's Theme applies to the video. Def
 
 | Token | Dark | Light | Role |
 | --- | --- | --- | --- |
-| `--color-canvas` | `#111318` | `#f5f6fa` | Shell background |
-| `--color-panel` | `#1a1d25` | `#ffffff` | Panels, controls and preview surround |
-| `--color-raised` | `#242836` | `#eceff6` | Menus and hover surfaces |
-| `--color-selected` | `#30374f` | `#e5e9fb` | Selected rows and blocks |
-| `--color-text` | `#f3f5fa` | `#171c2b` | Main text and functional icons |
-| `--color-muted` | `#b1b8c9` | `#4c5671` | Secondary labels and readable disabled labels |
-| `--color-border` | `#858fa9` | `#66708a` | Required boundaries, waveforms and progress tracks |
-| `--color-accent` | `#aebdff` | `#293eaa` | Primary fill, links and playhead |
-| `--color-accent-hover` | `#c4cfff` | `#203087` | Primary hover or pressed fill |
-| `--color-on-accent` | `#141a37` | `#ffffff` | Primary button label and icon |
+| `--color-canvas` | `#121318` | `#f5f6fa` | Studio background |
+| `--color-panel` | `#1a1c22` | `#ffffff` | Panels, controls and preview surround |
+| `--color-raised` | `#23262e` | `#eceff6` | Raised and hover surfaces |
+| `--color-selected` | `#2c3142` | `#e5e9fb` | Selected rows and blocks |
+| `--color-text` | `#eef0f4` | `#171c2b` | Main text, functional icons and waveforms |
+| `--color-muted` | `#a3a9b8` | `#4c5671` | Secondary and disabled labels, scene control markers and ducking hatching |
+| `--color-divider` | `#2b2f39` | `#d8dce6` | Structural lines around panels, rows and clips |
+| `--color-border` | `#858fa9` | `#66708a` | Control outlines |
+| `--color-primary` | `#ff7a5c` | `#a8321b` | Coral fill for the active view's primary action |
+| `--color-primary-hover` | `#ff927a` | `#8a2816` | Enabled primary hover fill |
+| `--color-on-primary` | `#1a0f0b` | `#ffffff` | Label and icon on a primary fill |
+| `--color-selection` | `#8ea2ff` | `#334cb4` | Blue selection indicator or fill, scrubber and playhead |
+| `--color-selection-hover` | `#b3c0ff` | `#26398f` | Hover colour for interactive selections |
+| `--color-on-selection` | `#141a37` | `#ffffff` | Label and icon on a solid selection fill |
+| `--color-agent` | `#b9a6ff` | `#5d3cb7` | Violet text, indicator or fill for labelled agent content |
+| `--color-agent-hover` | `#d6ccff` | `#4a2b9d` | Hover colour for interactive agent content |
+| `--color-on-agent` | `#1a0f2e` | `#ffffff` | Label and icon on a solid agent fill |
+| `--color-agent-surface` | `#211d33` | `#f0eafe` | Tint behind labelled agent output, attributed results and permission content |
 | `--color-focus` | `#ffcf76` | `#7a3d00` | Focus ring against the surrounding surface |
 | `--color-success` | `#89e0b0` | `#17613d` | Complete or resolved |
 | `--color-warning` | `#ffd082` | `#7b4200` | Stale or awaiting attention |
 | `--color-danger` | `#ffabb5` | `#a42b42` | Error or destructive action |
 | `--color-info` | `#9ad8ff` | `#175a85` | In progress or informational |
 
-Use `text`, `muted`, `accent` and the four status colours on any of the four surfaces. Use `on-accent` on both accent fills. Check `border`, `focus` and the primary fills against the four surfaces. The focus ring has a surface-coloured gap around a filled control. Pair state colour with a label, icon, underline or shape. For example, put a marker on the scene under the playhead and label an outdated narration clip **Stale**. Selection uses a contrasting outline or marker as well as a tinted surface. Underline inline links.
+Require at least 4.5:1 for text, including secondary and disabled labels. Check each `on-*` token against both fills for its role. Require at least 3:1 for control outlines, focus rings, fill edges, selection indicators, scene control markers, waveforms and ducking hatching against adjacent colours. Structural dividers carry no required information. Test in Dark, Light and System with a light preference.
+
+Keep the focus ring offset from filled controls. Pair colour with an outline or marker and current-state semantics for selection. Use neutral, underlined inline links. Use the existing labels to identify agent content and retain the standard control styles for requests and human decisions. Keep warnings and errors distinct with their status colours and text.
 
 ### Motion
 
