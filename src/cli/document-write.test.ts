@@ -42,6 +42,20 @@ const examples = [
 ] as const;
 
 describe("catalog document writes", () => {
+  it("reports the specific invalid field when writing a complete script", async () => {
+    const path = join(project, "videos/example/script.json");
+    const contents = await readFile(path, "utf8");
+    const data = JSON.parse(contents);
+    data.scenes[0].narration = 42;
+    const input = JSON.stringify({ videoSlug: "example", data });
+    expect(await runCli(["script-write", "--input-json", input, "--json"], output, project)).toBe(2);
+    expect(failure()).toMatchObject({
+      code: "invalid-input",
+      message: "Invalid document write input (data.scenes.0.narration).",
+    });
+    expect(await readFile(path, "utf8")).toBe(contents);
+  });
+
   describe.each(examples)("%s for %s", (name, path, selector) => {
     const invoke = (input: unknown) =>
       runCli([name, "--input-json", JSON.stringify(input), "--json"], output, project);

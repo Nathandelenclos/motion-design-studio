@@ -28,3 +28,9 @@ Each video has a `videos/<video-slug>/script.json` file. Its `scenes` array sets
 From the project root, run `motion-design-studio script example` to validate the example video. Use `--json` to read the validated script. A failed scene check reports the scene's one-based position and the invalid field when available. The command reads up to 1 MiB of UTF-8 JSON.
 
 Before a narration clip exists, the scene lasts `targetDurationSeconds`. Once the clip is available, the scene lasts as long as the clip, even when its actual duration is longer or shorter than the target.
+
+## Editing in Studio
+
+Open a video and use **Script** beside the preview. The panel marks the scene under the playhead. Edit a scene's narration or intent, choose **Save scene**, and confirm the file replacement. Studio preserves the existing JSON formatting and keeps the draft available for review if the file changed on disk.
+
+An edited narration marks its previous voice-over **Stale** when the saved clip used different text. Saving the script leaves audio files untouched. Run the separate voice command when you want to generate a new clip.

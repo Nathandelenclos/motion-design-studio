@@ -1,10 +1,11 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import { stat } from "node:fs/promises";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
+import { maxDocumentBytes } from "../../catalog/application/ports/document-writer.js";
 import { CommandError } from "../../catalog/command.js";
 import type { StudioApproval } from "../../catalog/compose.js";
 import { publicFile, sendFile } from "./files.js";
@@ -99,7 +100,12 @@ export function createStudioApp({
     await authenticated();
     await next();
   });
-  app.use("/api/commands/*", bodyLimit({ maxSize: 4096 }));
+  app.use("/api/commands/*", (c, next) =>
+    bodyLimit({
+      maxSize: c.req.path === "/api/commands/script-write" ? maxDocumentBytes + 4096 : 4096,
+      onError: (c) => c.json({ code: "invalid-input", message: "Command input is too large." }, 413),
+    })(c, next),
+  );
   app.get("/api/commands", (c) =>
     c.json(
       Object.entries(commands).map(([name, { inputSchema, description, effects }]) => ({
@@ -116,9 +122,11 @@ export function createStudioApp({
       const input = command.inputSchema.safeParse(await c.req.json().catch(() => undefined));
       if (!input.success)
         return c.json({ code: "invalid-input", message: "Invalid command input." }, 400);
-      const request = JSON.stringify([name, input.data]);
-      const approval = c.req.header("X-Studio-Approval");
       const writesFiles = command.effects.includes("write-project-files");
+      const request = writesFiles
+        ? createHash("sha256").update(JSON.stringify([name, input.data])).digest("hex")
+        : "";
+      const approval = c.req.header("X-Studio-Approval");
       const pending = approval ? approvals.get(approval) : undefined;
       if (approval) {
         approvals.delete(approval);

@@ -1,5 +1,6 @@
-import { Component, type ReactNode, useEffect, useRef, useState } from "react";
-import type { Appearance, ConnectionState, Project, StudioClient } from "./client.js";
+import { useEffect, useRef, useState } from "react";
+import type { Appearance, ConnectionState, Project, StudioClient, Video } from "./client.js";
+import { StudioErrorBoundary } from "./error-boundary.js";
 import { VideoWorkspace } from "./preview/index.js";
 import { ProjectHome } from "./project-home/index.js";
 
@@ -103,7 +104,9 @@ export function Studio({ client }: { client: StudioClient }) {
   const [selected, setSelected] = useState(currentVideo);
   const [revision, setRevision] = useState(0);
   const [commentsRevision, setCommentsRevision] = useState(0);
-  const [project, setProject] = useState<Project>();
+  const [{ project, openVideos }, setProject] = useState<{ project?: Project; openVideos: Video[] }>({
+    openVideos: [],
+  });
   const [failure, setFailure] = useState("");
   const [connection, setConnection] = useState<ConnectionState>("connected");
 
@@ -136,7 +139,19 @@ export function Studio({ client }: { client: StudioClient }) {
     void client.command("studio-project", {}, controller.signal).then(
       (project) => {
         if (controller.signal.aborted) return;
-        setProject(project);
+        setProject(({ openVideos }) => {
+          const ids = new Set(project.videos.map(({ id }) => id));
+          const invalidScripts = new Set(project.errors
+            .filter(({ code }) => code === "invalid-video-script")
+            .map(({ path }) => path));
+          return {
+            project,
+            openVideos: [
+              ...project.videos,
+              ...openVideos.filter(({ id }) => !ids.has(id) && invalidScripts.has(`videos/${id}/script.json`)),
+            ],
+          };
+        });
         setFailure("");
       },
       (failure: unknown) => {
@@ -147,7 +162,7 @@ export function Studio({ client }: { client: StudioClient }) {
     return () => controller.abort();
   }, [client, revision]);
 
-  const video = project?.videos.find(({ id }) => id === selected);
+  const video = openVideos.find(({ id }) => id === selected);
   return (
     <>
       <a className="skip" href="#main">
@@ -205,28 +220,4 @@ export function Studio({ client }: { client: StudioClient }) {
       </main>
     </>
   );
-}
-
-export class StudioErrorBoundary extends Component<
-  { children: ReactNode; fallback?: ReactNode },
-  { failed: boolean }
-> {
-  state = { failed: false };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  render() {
-    if (!this.state.failed) return this.props.children;
-    if (this.props.fallback) return this.props.fallback;
-    return (
-      <main className="project-page">
-        <h1>Studio could not display this project</h1>
-        <button type="button" onClick={() => location.reload()}>
-          Reload Studio
-        </button>
-      </main>
-    );
-  }
 }

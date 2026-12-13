@@ -8,6 +8,7 @@ export const expectedRevision = documentRevision.optional();
 
 type WriteScope = {
   projectRoot: string;
+  formattedContents?: string;
   confirm?: (message: string) => Promise<boolean>;
 };
 
@@ -19,8 +20,9 @@ export async function readDocumentSnapshot(
   reader: Pick<DocumentWriter, "read">,
   projectRoot: string,
   path: string,
+  preserveBom = false,
 ) {
-  const snapshot = await reader.read(projectRoot, path);
+  const snapshot = await reader.read(projectRoot, path, preserveBom);
   if (!snapshot) throw new CommandError("not-found", `No document exists at ${path}.`);
   return documentSnapshotSchema.parse({ path, ...snapshot });
 }

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -28,6 +29,7 @@ import { NodeStudioProjectFiles } from "../project/infrastructure/node-studio-pr
 import { NodeDependencyInstaller } from "../project/infrastructure/node-dependency-installer.js";
 import { NodeProjectDirectory } from "../project/infrastructure/node-project-directory.js";
 import {
+  compositionIdPattern,
   PrepareVideoCompositionsUseCase,
   type PreviewVideo,
   renderCommand,
@@ -40,7 +42,7 @@ import { RspackPreviewBundler } from "../render/infrastructure/rspack-preview-bu
 import { NodeVideoFiles } from "../render/infrastructure/node-video-files.js";
 import { RemotionVideoRenderer } from "../render/infrastructure/remotion-video-renderer.js";
 import { ReviewComments, reviewCommands } from "../review/index.js";
-import { CheckScriptUseCase, scriptCommand, scriptWriteCommand } from "../script/index.js";
+import { CheckScriptUseCase, scriptCommand, scriptWriteCommand, studioScriptCommand } from "../script/index.js";
 import { NodeScriptReader } from "../script/infrastructure/node-script-reader.js";
 import {
   costsCommand,
@@ -77,6 +79,8 @@ const documents = new NodeDocumentWriter();
 const writeDocument = new WriteProjectDocumentUseCase(documents);
 const review = reviewCommands(new ReviewComments(documents, writeDocument, randomUUID));
 const checkScript = new CheckScriptUseCase(new NodeScriptReader());
+const videoSlugSchema = z.string().max(255).regex(compositionIdPattern);
+const scriptWrite = scriptWriteCommand(writeDocument, documents, checkScript, videoSlugSchema);
 
 function narrationFiles(project: string, configuration = join(homedir(), ".motion-design-studio")) {
   let store: FileSpendingStore | undefined;
@@ -178,7 +182,7 @@ export const commands = {
     new RenderVideoUseCase(prepareVideoCompositions, composeVideoRenderer()),
   ),
   script: scriptCommand(checkScript, documents),
-  "script-write": scriptWriteCommand(writeDocument),
+  "script-write": scriptWrite,
   theme: themeCommand(documents),
   "theme-write": themeWriteCommand(writeDocument),
   voice: composeVoice(new OpenAiSpeechSynthesizer(openAiRealtimeTransport)),
@@ -196,7 +200,7 @@ export {
 } from "../spending/index.js";
 export type { PreviewVideo } from "../render/index.js";
 
-function bindStudioReview<T, Schema extends import("zod").ZodType>(command: {
+function bindStudioCommand<T, Schema extends import("zod").ZodType>(command: {
   run(input: unknown, scope: { projectRoot: string } & StudioApproval): Promise<T>;
   prepare?(input: unknown, scope: { projectRoot: string }): Promise<{
     path: string;
@@ -229,10 +233,25 @@ export function composeStudio(
 ) {
   const files = new NodeStudioProjectFiles(projectDirectory);
   const appearance = new FileAppearanceSettings(configuration);
+  const { clips } = narrationFiles(projectDirectory, configuration);
   const commands = {
-    comments: bindStudioReview(review.comments, projectDirectory),
-    "comments-add": bindStudioReview(review["comments-add"], projectDirectory),
-    "comments-resolve": bindStudioReview(review["comments-resolve"], projectDirectory),
+    "studio-script": studioScriptCommand(
+      projectDirectory,
+      documents,
+      checkScript,
+      videoSlugSchema,
+      (videoSlug, sceneId) => {
+        try {
+          return clips.read({ videoSlug, sceneId }).clip?.request.narration;
+        } catch {
+          return undefined;
+        }
+      },
+    ),
+    "script-write": bindStudioCommand({ ...scriptWrite, inputSchema: scriptWrite.sceneInput }, projectDirectory),
+    comments: bindStudioCommand(review.comments, projectDirectory),
+    "comments-add": bindStudioCommand(review["comments-add"], projectDirectory),
+    "comments-resolve": bindStudioCommand(review["comments-resolve"], projectDirectory),
     ...studioVideoCommands({
       prepare: () => prepareVideoCompositions({ projectDirectory }),
       readManifest: () => files.read("motion.json"),

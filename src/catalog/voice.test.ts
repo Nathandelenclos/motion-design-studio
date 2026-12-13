@@ -24,6 +24,7 @@ import { openAiSpeechFixture } from "../../test/fixtures/openai-realtime.js";
 import {
 	commands,
 	composeSpending,
+	composeStudio,
 	composeVoice,
 	prepareVideoCompositions,
 } from "./compose.js";
@@ -304,6 +305,26 @@ describe("voice command", () => {
 			(await composeSpending(project, configuration).costs.execute()).openCalls,
 		).toEqual([]);
 	});
+
+	it("reports only changed recorded narration as stale without generating audio", async () => {
+    const fake = new FakeSpeechSynthesizer();
+    await composeSpending(project, configuration).grant.execute(1000);
+    await composeVoice(fake).run({ ...input, maxCost: 42 }, { project, configuration });
+    const { commands } = composeStudio(project, configuration, vi.fn());
+    const snapshot = await commands["studio-script"].run(input);
+    expect(snapshot.scenes.map(({ stale }) => stale)).toEqual([false, false, false]);
+    const artifact = join(audio, "narration-scene-0.wav");
+    const before = await readFile(artifact);
+
+    await commands["script-write"].run({
+      ...input, sceneId: "scene-0", narration: "", intent: "Silent",
+      expectedRevision: snapshot.revision,
+    });
+    const updated = await commands["studio-script"].run(input);
+    expect(updated.scenes.map(({ stale }) => stale)).toEqual([true, false, false]);
+    expect(await readFile(artifact)).toEqual(before);
+    expect(fake.attempts).toBe(2);
+  });
 
 	it("publishes only voiced scenes, uses measured durations and settles reported usage", async () => {
 		const fake = new FakeSpeechSynthesizer();

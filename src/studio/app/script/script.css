@@ -1,0 +1,49 @@
+.workspace-inspector,
+.script-scenes,
+.script-form,
+.script-form label {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.script-scenes {
+  padding: 0;
+  list-style: none;
+}
+
+.script-scene {
+  min-width: 0;
+  border-inline-start: var(--focus-width) solid var(--color-border);
+  padding: var(--space-2);
+}
+
+.script-scene[aria-current] {
+  border-inline-start-color: var(--color-accent);
+  background: var(--color-selected);
+}
+
+.script-stale {
+  color: var(--color-warning);
+  margin: var(--space-1) 0;
+}
+
+.script-form textarea {
+  width: 100%;
+  min-height: var(--target);
+  resize: vertical;
+  padding: var(--space-2);
+  background: var(--color-panel);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.script-form button {
+  justify-self: start;
+}
+
+.script-form button[aria-disabled="true"] {
+  color: var(--color-muted);
+  cursor: default;
+}

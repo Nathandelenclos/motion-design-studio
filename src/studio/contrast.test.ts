@@ -38,7 +38,7 @@ describe("Studio design tokens", () => {
         ]),
       );
       for (const surface of ["canvas", "panel", "raised", "selected"]) {
-        for (const content of ["text", "muted", "accent", "danger"]) {
+        for (const content of ["text", "muted", "accent", "danger", "warning"]) {
           expect(
             contrast(tokens[content], tokens[surface]),
             `${content} on ${surface}`,
