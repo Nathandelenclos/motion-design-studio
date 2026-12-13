@@ -4,7 +4,7 @@ Date: 2026-12-13
 
 ## Status
 
-Proposed
+Accepted (Nathan Delenclos, maintainer decision on MDS-5, 2026-12-13)
 
 ## Context and problem
 

@@ -16,7 +16,7 @@ One file per durable decision that is costly to undo: `docs/adr/NNNN-title-in-ke
 | [0010](0010-bake-physics-with-rapiers-deterministic-build-and-replay-it-by-frame.md) | Bake physics with Rapier's deterministic build and replay it by frame | Accepted |
 | [0011](0011-synthesize-openai-narration-over-the-realtime-api-on-nodes-built-in-websocket.md) | Synthesize OpenAI narration over the Realtime API on Node's built-in WebSocket | Accepted |
 | [0012](0012-tighten-risk-gate-controls-before-rollout.md) | Tighten risk gate controls before rollout | Accepted |
-| [0013](0013-publish-ai-fixes-through-a-dedicated-github-app.md) | Publish AI fixes through a dedicated GitHub App | Proposed |
+| [0013](0013-publish-ai-fixes-through-a-dedicated-github-app.md) | Publish AI fixes through a dedicated GitHub App | Accepted |
 | [0014](0014-print-the-protected-studio-start-file-link.md) | Print the protected Studio start-file link | Accepted |
 
 ## Lifecycle
