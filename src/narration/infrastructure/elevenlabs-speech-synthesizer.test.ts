@@ -66,7 +66,11 @@ speechSynthesizerContract("ElevenLabs speech synthesizer contract", (mode) => {
 		const request = JSON.parse(String(init?.body));
 		return reply({ ...payload, alignment: alignmentFor(request.text) });
 	});
-	return { synthesizer, attempts: () => fetcher.mock.calls.length };
+	return {
+		synthesizer,
+		attempts: () => fetcher.mock.calls.length,
+		timesWords: true,
+	};
 });
 
 describe("ElevenLabs narration", () => {
@@ -96,13 +100,13 @@ describe("ElevenLabs narration", () => {
 		expect(JSON.stringify(result).includes(canary)).toBe(false);
 	});
 
-	it("quotes the published rate up to the model's limit", () => {
+	it("quotes the published rate up to the command's limit", () => {
 		const { synthesizer, input, key, fetcher } = setup();
 		expect(
-			synthesizer.estimate({ ...input, narration: "é".repeat(10_000) }),
-		).toBe(800_000);
+			synthesizer.estimate({ ...input, narration: "é".repeat(2_000) }),
+		).toBe(160_000);
 		expect(() =>
-			synthesizer.estimate({ ...input, narration: "é".repeat(10_001) }),
+			synthesizer.estimate({ ...input, narration: "é".repeat(2_001) }),
 		).toThrow();
 		expect(key).not.toHaveBeenCalled();
 		expect(fetcher).not.toHaveBeenCalled();
@@ -156,16 +160,51 @@ describe("ElevenLabs narration", () => {
 		{ ...alignment, characters: [..."Other words!"] },
 		{ ...alignment, character_start_times_seconds: [0] },
 		{ ...alignment, character_end_times_seconds: [...text].map(() => 2) },
+		{
+			...alignment,
+			character_end_times_seconds: [...text].map((_, index) =>
+				index >= 4 && index <= 6 ? 8 / 32 : (index + 1) / 32,
+			),
+		},
 		null,
-	])("returns a priced refusal for unusable timing data", async (alignment) => {
+	])(
+		"keeps the paid audio and warns when the timing data is unusable",
+		async (alignment) => {
+			const { synthesizer, input, permit } = setup(async () =>
+				reply({ ...payload, alignment }),
+			);
+			await expect(
+				synthesizer.synthesize(input, permit()),
+			).resolves.toMatchObject({
+				kind: "succeeded",
+				wordTimings: [],
+				timingWarning: "unavailable",
+				usage: { cost: 1040 },
+			});
+		},
+	);
+
+	it("records when the final word is clamped for sub-millisecond rounding", async () => {
 		const { synthesizer, input, permit } = setup(async () =>
-			reply({ ...payload, alignment }),
+			reply(
+				{
+					...payload,
+					alignment: {
+						characters: ["H", "i"],
+						character_start_times_seconds: [0, 0.5],
+						character_end_times_seconds: [0.5, 1.0005],
+					},
+				},
+				"2",
+			),
 		);
+		const request = { ...input, narration: "Hi" };
 		await expect(
-			synthesizer.synthesize(input, permit()),
+			synthesizer.synthesize(request, permit(request)),
 		).resolves.toMatchObject({
-			kind: "refused-request",
-			usage: { cost: 1040 },
+			kind: "succeeded",
+			timingWarning: "adjusted",
+			wordTimings: [{ word: "Hi", startSeconds: 0, endSeconds: 1 }],
 		});
 	});
 
@@ -178,15 +217,15 @@ describe("ElevenLabs narration", () => {
 		});
 	});
 
-	it("preserves the full overrun in the refusal", async () => {
+	it("retains the audio and records credits independently of the USD charge", async () => {
 		const { synthesizer, input, permit } = setup(async () =>
 			reply(payload, "14"),
 		);
 		await expect(
 			synthesizer.synthesize(input, permit()),
 		).resolves.toMatchObject({
-			kind: "refused-request",
-			usage: { units: { credits: 14 }, cost: 1120 },
+			kind: "succeeded",
+			usage: { units: { credits: 14 }, cost: 1040 },
 		});
 	});
 
@@ -231,7 +270,10 @@ describe("ElevenLabs narration", () => {
 	it.each([
 		[401, "invalid_api_key", "key-rejected"],
 		[400, "quota_exceeded", "quota-exhausted"],
+		[400, "invalid_parameters", "refused-request"],
+		[400, "unsupported_model", "refused-request"],
 		[429, "concurrent_limit_exceeded", "rate-limited"],
+		[429, "daily_generation_limit_reached", "rate-limited"],
 	])(
 		"returns only the safe failure kind for HTTP %s with %s",
 		async (status, code, kind) => {

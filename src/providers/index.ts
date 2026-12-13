@@ -1,5 +1,5 @@
 export { generationKey } from "./application/generation-key.js";
-export type { ElevenLabsTransport } from "./application/elevenlabs-transport.js";
+export type { SendTimedSpeechRequest } from "./application/elevenlabs-transport.js";
 export type { Permit } from "./application/permit.js";
 export type {
 	ProviderFailure,

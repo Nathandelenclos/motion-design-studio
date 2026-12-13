@@ -179,7 +179,7 @@ const handlers = {
   voice: {
     invalidInputExitCode: 2,
     invalidArgumentsMessage: "Invalid voice command arguments. See voice --help.",
-    async run({ input, extra, options, invocation, json, values }: HandlerInput) {
+    async run({ input, extra, options, invocation, output, json, values }: HandlerInput) {
       if (
         extra.length > 0 ||
         new Set(options).size !== options.length ||
@@ -199,6 +199,12 @@ const handlers = {
       );
       if (json) return JSON.stringify(result);
       const estimate = `Estimated cost: ${dollars(result.estimate)}`;
+      for (const clip of result.result?.clips ?? []) {
+        if (clip.timingWarning === "adjusted")
+          output.error(`Warning: word timings adjusted to fit ${clip.path}.`);
+        if (clip.timingWarning === "unavailable")
+          output.error(`Warning: word timings unavailable for ${clip.path}.`);
+      }
       return [estimate, ...(result.result?.clips.map((clip) => clip.path) ?? [])].join("\n");
     },
   },

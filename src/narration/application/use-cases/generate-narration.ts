@@ -289,6 +289,7 @@ export class GenerateNarrationUseCase {
 							path: clip.path,
 							durationSeconds: clip.durationSeconds,
 							startSeconds: start,
+							...(clip.timingWarning ? { timingWarning: clip.timingWarning } : {}),
 						},
 					]
 				: [];
@@ -467,6 +468,7 @@ export class GenerateNarrationUseCase {
 						generationKey: key,
 						usage: { units: usage, cost: actualCost },
 						wordTimings: result.wordTimings ?? [],
+						timingWarning: result.timingWarning,
 					},
 					result.audio,
 					revision,

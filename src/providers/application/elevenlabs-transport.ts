@@ -2,7 +2,7 @@ import type { GenerationKey } from "../../shared/index.js";
 import type { ProviderFailure } from "../domain/provider-result.js";
 import type { Permit } from "./permit.js";
 
-export type ElevenLabsTransport = (
+export type SendTimedSpeechRequest = (
 	permit: Permit,
 	key: GenerationKey,
 	request: Readonly<{ voiceId: string; text: string; model: string }>,

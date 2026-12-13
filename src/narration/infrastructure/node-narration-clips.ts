@@ -66,17 +66,18 @@ const metadataSchema = z.strictObject({
 				Object.values(units).some((amount) => amount !== undefined),
 			),
 	}),
-	wordTimings: z.array(
-		z.strictObject({
-			word: z.string().min(1),
-			startSeconds: z.number().nonnegative(),
-			endSeconds: z.number().positive(),
-		}),
-	),
+	wordTimings: z.unknown(),
+	timingWarning: z.enum(["adjusted", "unavailable"]).optional(),
 	size: z.int().positive(),
 	sha256: z.string(),
 	durationSeconds: z.number().positive(),
 });
+
+const timingsSchema = z.array(z.strictObject({
+	word: z.string().min(1),
+	startSeconds: z.number().nonnegative(),
+	endSeconds: z.number().positive(),
+}));
 
 type Artifact = { revision: string; bytes?: Buffer };
 const blocked = () =>
@@ -144,7 +145,7 @@ function readClip(
 			),
 		);
 		const {
-			provider, requestVersion, request, size, sha256, callId, usage, wordTimings,
+			provider, requestVersion, request, size, sha256, callId, usage,
 		} = metadata;
 		const providerId = readProviderId(provider);
 		const key = readGenerationKey(metadata.generationKey);
@@ -155,10 +156,10 @@ function readClip(
 		)
 			return;
 		const durationSeconds = wavDurationSeconds(audio.bytes);
-		if (
-			durationSeconds !== metadata.durationSeconds ||
-			!wordTimingsFitClip(wordTimings, durationSeconds)
-		) return;
+		if (durationSeconds !== metadata.durationSeconds) return;
+		const timings = timingsSchema.safeParse(metadata.wordTimings);
+		const validTimings = timings.success &&
+			wordTimingsFitClip(timings.data, durationSeconds, request.narration);
 		return {
 			scene,
 			path,
@@ -169,7 +170,8 @@ function readClip(
 			requestVersion,
 			callId,
 			usage: { cost: cost(usage.cost), units: readUsage(usage.units) },
-			wordTimings,
+			wordTimings: validTimings ? timings.data : [],
+			timingWarning: validTimings ? metadata.timingWarning : "unavailable",
 		};
 	} catch {
 		return undefined;
@@ -253,7 +255,7 @@ export class NodeNarrationClips implements NarrationClips {
 		}
 		if (current.revision !== revision) return;
 		const durationSeconds = wavDurationSeconds(audio);
-		if (!wordTimingsFitClip(clip.wordTimings, durationSeconds))
+		if (!wordTimingsFitClip(clip.wordTimings, durationSeconds, clip.request.narration))
 			throw new Error("Invalid narration word timings.");
 		const metadata = JSON.stringify(
 			metadataSchema.parse({

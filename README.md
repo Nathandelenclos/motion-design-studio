@@ -83,15 +83,21 @@ by revoking the old key and replacing the value in your shell environment.
 The supported Infinity voices are Eldrin (`6WwXjDDEMyNmFG95zycZ`), Talia
 (`OZ0L6eISlOejga3XjDFt`) and Elara (`WQP7cQUF5aAS6Axh5yaa`). The selected
 voice applies to the whole video unless you pass `--scene <scene-id>`.
+These voices are in the Voice Library, which requires a paid plan for API access.
+Pass the same ElevenLabs voice flag on reruns to reuse its clips. Without the flag,
+the command selects OpenAI and asks for confirmation before replacing them.
+[ElevenLabs voice availability](https://elevenlabs.io/docs/overview/capabilities/voices)
 
 ```sh
 motion-design-studio voice intro --elevenlabs-voice 6WwXjDDEMyNmFG95zycZ --scene opening --estimate-only
 ```
 
-Eleven Multilingual v2 accepts up to 10,000 characters per scene. The quote uses
-the public rate of $0.08 per 1,000 characters. Credit deductions depend on the plan
-and are recorded separately. ElevenLabs returns 24 kHz WAV audio and character
-timings. The JSON sidecar stores word timings in seconds from the start of the clip.
+Eleven Multilingual v2 accepts up to 10,000 characters per request. The command caps
+each scene at 2,000 characters before reserving funds for synchronous synthesis.
+The quote uses the public rate of $0.08 per 1,000 characters. The ledger records
+plan credits separately from the USD charge. The JSON sidecar stores word timings
+in seconds from the start of the 24 kHz WAV. When the timings need a rounding
+correction or are unusable, the command keeps the audio and reports a timing warning.
 [API reference](https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps)
 · [Pricing](https://elevenlabs.io/pricing/api)
 

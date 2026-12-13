@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ElevenLabsTransport, Permit } from "../../providers/index.js";
+import type { Permit, SendTimedSpeechRequest } from "../../providers/index.js";
 import { cost } from "../../shared/index.js";
 import {
 	narrationKey,
@@ -10,10 +10,17 @@ import {
 	type Voice,
 } from "../application/ports/speech-synthesizer.js";
 import { wavDurationSeconds } from "../domain/wav-duration.js";
-import { type WordTiming, wordTimingsFitClip } from "../domain/word-timing.js";
+import {
+	narrationWords,
+	type TimingWarning,
+	type WordTiming,
+	wordTimingsFitClip,
+} from "../domain/word-timing.js";
 
 const model = "eleven_multilingual_v2";
-const maxCharacters = 10_000;
+// Keep long scenes out of the synchronous paid transport.
+const maxCharacters = 2_000;
+const roundingToleranceSeconds = 0.001;
 // ElevenAPI list price, 2026-12-13: https://elevenlabs.io/pricing/api
 const microsPerCharacter = 80;
 // Published Infinity voices have no community-voice rate multiplier.
@@ -33,20 +40,19 @@ const alignmentSchema = z.object({
 });
 const responseSchema = z.object({
 	audio_base64: z.string().min(1),
-	alignment: alignmentSchema,
+	alignment: z.unknown(),
 });
-const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 
 function toWordTimings(
-	alignment: z.infer<typeof alignmentSchema>,
+	alignment: unknown,
 	text: string,
 	duration: number,
-): readonly WordTiming[] {
+): { wordTimings: readonly WordTiming[]; timingWarning?: TimingWarning } {
 	const {
 		characters,
 		character_start_times_seconds: starts,
 		character_end_times_seconds: ends,
-	} = alignment;
+	} = alignmentSchema.parse(alignment);
 	if (
 		characters.join("") !== text ||
 		characters.length !== starts.length ||
@@ -60,24 +66,27 @@ function toWordTimings(
 			starts[index] < (starts[index - 1] ?? 0) ||
 			ends[index] < starts[index] ||
 			ends[index] < (ends[index - 1] ?? 0) ||
-			ends[index] > duration
+			ends[index] > duration + roundingToleranceSeconds
 		)
 			throw new Error("Invalid character alignment times.");
 		for (let unit = 0; unit < character.length; unit++) offsets.push(index);
 	}
 
-	const timings: WordTiming[] = [];
-	for (const { segment: word, index, isWordLike } of segmenter.segment(text)) {
-		if (isWordLike)
-			timings.push({
-				word,
-				startSeconds: starts[offsets[index]],
-				endSeconds: ends[offsets[index + word.length - 1]],
-			});
-	}
-	if (!wordTimingsFitClip(timings, duration))
+	let adjusted = false;
+	const wordTimings = narrationWords(text).map(({ segment: word, index }) => {
+		const end = ends[offsets[index + word.length - 1]];
+		if (end > duration) adjusted = true;
+		return {
+			word,
+			startSeconds: starts[offsets[index]],
+			endSeconds: Math.min(end, duration),
+		};
+	});
+	if (!wordTimingsFitClip(wordTimings, duration, text))
 		throw new Error("Invalid word timings.");
-	return timings;
+	return adjusted
+		? { wordTimings, timingWarning: "adjusted" }
+		: { wordTimings };
 }
 
 export class ElevenLabsSpeechSynthesizer implements SpeechSynthesizer {
@@ -87,7 +96,7 @@ export class ElevenLabsSpeechSynthesizer implements SpeechSynthesizer {
 
 	constructor(
 		voiceId: string,
-		private readonly transport: ElevenLabsTransport,
+		private readonly transport: SendTimedSpeechRequest,
 	) {
 		if (!allowedVoices.has(voiceId))
 			throw new NarrationRequestError(
@@ -97,10 +106,14 @@ export class ElevenLabsSpeechSynthesizer implements SpeechSynthesizer {
 	}
 
 	estimate(request: NarrationRequest) {
-		const characters = [...request.narration].length;
+		let characters = 0;
+		for (const _character of request.narration) {
+			characters++;
+			if (characters > maxCharacters) break;
+		}
 		if (characters > maxCharacters || !request.narration.trim())
 			throw new NarrationRequestError(
-				"ElevenLabs narration must contain 1 to 10,000 characters.",
+				"ElevenLabs narration must contain 1 to 2,000 characters per scene.",
 			);
 		if (
 			request.model !== model ||
@@ -139,20 +152,32 @@ export class ElevenLabsSpeechSynthesizer implements SpeechSynthesizer {
 				characters: estimate / microsPerCharacter,
 				credits: result.credits,
 			},
-			// Keep the full list-price exposure if the credit receipt exceeds the quote.
-			cost: cost(Math.max(estimate, result.credits * microsPerCharacter)),
+			cost: estimate,
 		};
-		if (usage.cost > estimate) return { kind: "refused-request", usage };
+		let audio: Buffer;
+		let duration: number;
+		let alignment: unknown;
 		try {
-			const { audio_base64, alignment } = responseSchema.parse(result.body);
-			const audio = Buffer.from(audio_base64, "base64");
-			if (audio.toString("base64") !== audio_base64)
+			const response = responseSchema.parse(result.body);
+			alignment = response.alignment;
+			audio = Buffer.from(response.audio_base64, "base64");
+			if (audio.toString("base64") !== response.audio_base64)
 				return { kind: "refused-request", usage };
-			const duration = wavDurationSeconds(audio);
-			const wordTimings = toWordTimings(alignment, request.narration, duration);
-			return { kind: "succeeded", audio, usage, wordTimings };
+			duration = wavDurationSeconds(audio);
 		} catch {
 			return { kind: "refused-request", usage };
+		}
+		try {
+			const timings = toWordTimings(alignment, request.narration, duration);
+			return { kind: "succeeded", audio, usage, ...timings };
+		} catch {
+			return {
+				kind: "succeeded",
+				audio,
+				usage,
+				wordTimings: [],
+				timingWarning: "unavailable",
+			};
 		}
 	}
 }

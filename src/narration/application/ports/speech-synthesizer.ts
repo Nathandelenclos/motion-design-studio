@@ -5,7 +5,7 @@ import {
 	type ReportedUsage,
 } from "../../../providers/index.js";
 import type { Cost, ProviderId } from "../../../shared/index.js";
-import type { WordTiming } from "../../domain/word-timing.js";
+import type { TimingWarning, WordTiming } from "../../domain/word-timing.js";
 
 export type Voice = Readonly<{
 	model: string;
@@ -27,6 +27,7 @@ export type Synthesis =
 			audio: Uint8Array;
 			usage: ReportedUsage;
 			wordTimings?: readonly WordTiming[];
+			timingWarning?: TimingWarning;
 	  }>
 	| Readonly<{ kind: "refused-request"; usage: ReportedUsage }>
 	| ProviderFailure;

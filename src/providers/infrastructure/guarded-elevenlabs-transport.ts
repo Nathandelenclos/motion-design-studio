@@ -1,6 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
-import type { ElevenLabsTransport } from "../application/elevenlabs-transport.js";
+import type { SendTimedSpeechRequest } from "../application/elevenlabs-transport.js";
 import { ProviderKey } from "../domain/provider-key.js";
 import type { ProviderFailureKind } from "../domain/provider-result.js";
 
@@ -31,6 +31,13 @@ const invalidRequests = new Set([
 	"voice_not_found",
 	"invalid_voice_id",
 	"invalid_model_id",
+	"invalid_parameters",
+	"unsupported_model",
+]);
+const final429 = new Set([
+	"concurrent_limit_exceeded",
+	"too_many_concurrent_requests",
+	"daily_generation_limit_reached",
 ]);
 
 async function readJson(response: Response, limit: number): Promise<unknown> {
@@ -79,12 +86,7 @@ async function classify(response: Response): Promise<{
 				return { kind: "refused-request" };
 			if (response.status === 429 && retryable429.has(code))
 				return { kind: "rate-limited", retry: true };
-			if (
-				response.status === 429 &&
-				["concurrent_limit_exceeded", "too_many_concurrent_requests"].includes(
-					code,
-				)
-			)
+			if (response.status === 429 && final429.has(code))
 				return { kind: "rate-limited" };
 			break;
 		}
@@ -103,7 +105,7 @@ function retryDelay(header: string | null, attempt: number): number {
 export function createGuardedElevenLabsTransport(
 	fetcher: typeof fetch,
 	readKey: () => string | undefined,
-): ElevenLabsTransport {
+): SendTimedSpeechRequest {
 	return async (permit, key, { voiceId, text, model }) => {
 		if (permit.signal.aborted) return { kind: "cancelled" };
 		if (

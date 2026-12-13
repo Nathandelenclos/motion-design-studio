@@ -25,6 +25,7 @@ const outputSchema = z.strictObject({
 					path: z.string(),
 					durationSeconds: z.number().positive(),
 					startSeconds: z.number().nonnegative(),
+					timingWarning: z.enum(["adjusted", "unavailable"]).optional(),
 				}),
 			),
 		})

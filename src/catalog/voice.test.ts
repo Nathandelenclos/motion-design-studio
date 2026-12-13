@@ -108,7 +108,90 @@ describe("voice command", () => {
 		}
 		const ledger = await composeSpending(project, configuration).costs.execute();
 		expect(ledger).toMatchObject({ total: 800, reserved: 0, openCalls: [] });
-		expect(JSON.stringify(ledger).includes(canary)).toBe(false);
+		const ledgerFile = await readFile(join(project, ".mds/costs.jsonl"), "utf8");
+		expect(ledgerFile.includes(canary)).toBe(false);
+		expect(ledgerFile.trim().split("\n").map((line) => JSON.parse(line).usage.credits)).toEqual([5, 5]);
+	});
+
+	it("reuses paid audio while ignoring timing words that were edited out of the narration", async () => {
+		const fixture = elevenLabsSpeechFixture(async () => Response.json({
+			audio_base64: elevenLabsWaveBase64(),
+			alignment: {
+				characters: [..."Hi"],
+				character_start_times_seconds: [0, 0.1],
+				character_end_times_seconds: [0.1, 0.2],
+			},
+		}, { headers: { "character-cost": "2" } }));
+		const voice = composeVoice(undefined, fixture.open);
+		const options = { ...input, elevenlabsVoice: "6WwXjDDEMyNmFG95zycZ" };
+		const scope = { project, configuration, confirm: async () => true };
+		await script("Hi");
+		await voice.run(options, scope);
+		const sidecar = join(audio, "narration-scene-0.json");
+		const metadata = JSON.parse(await readFile(sidecar, "utf8"));
+		metadata.wordTimings[0].word = "Bye";
+		await writeFile(sidecar, JSON.stringify(metadata));
+		await expect(voice.run(options, scope)).resolves.toMatchObject({
+			estimate: 0,
+			result: { clips: [{ sceneId: "scene-0", timingWarning: "unavailable" }] },
+		});
+		expect(fixture.fetcher).toHaveBeenCalledTimes(1);
+	});
+
+	it("rejects oversized ElevenLabs narration before reserving any scene", async () => {
+		const fixture = elevenLabsSpeechFixture(vi.fn());
+		const voice = composeVoice(undefined, fixture.open);
+		await script("Hi", "字".repeat(2_001));
+		await expect(voice.run({ ...input, elevenlabsVoice: "6WwXjDDEMyNmFG95zycZ" }, {
+			project, configuration, confirm: async () => true,
+		})).rejects.toMatchObject({ code: "invalid-input" });
+		expect(fixture.key).not.toHaveBeenCalled();
+		expect(fixture.fetcher).not.toHaveBeenCalled();
+		await expect(readdir(join(project, ".mds/paid-calls"))).rejects.toMatchObject({ code: "ENOENT" });
+	});
+
+	it("publishes and settles a paid WAV with unusable timings and reported credits above the character count", async () => {
+		const fixture = elevenLabsSpeechFixture(async () => Response.json({
+			audio_base64: elevenLabsWaveBase64(),
+			alignment: null,
+		}, { headers: { "character-cost": "3" } }));
+		const voice = composeVoice(undefined, fixture.open);
+		vi.spyOn(commands.voice, "run").mockImplementation(voice.run);
+		const output = { log: vi.fn(), error: vi.fn() };
+		const terminal = { stdinIsTTY: true, stdoutIsTTY: true, confirm: async () => true };
+		await script("Hi");
+		expect(await runCli(
+			["voice", "intro", "--elevenlabs-voice", "6WwXjDDEMyNmFG95zycZ"],
+			output, { project, configuration, terminal },
+		)).toBe(0);
+		expect(output.error).toHaveBeenCalledExactlyOnceWith(
+			"Warning: word timings unavailable for videos/intro/audio/narration-scene-0.wav.",
+		);
+		const metadata = JSON.parse(await readFile(join(audio, "narration-scene-0.json"), "utf8"));
+		expect(metadata).toMatchObject({ wordTimings: [], timingWarning: "unavailable" });
+		const entry = JSON.parse(await readFile(join(project, ".mds/costs.jsonl"), "utf8"));
+		expect(entry).toMatchObject({ outcome: "succeeded", actualCost: 160, usage: { credits: 3 } });
+	});
+
+	it("keeps an uncertain ElevenLabs claim without writing a clip or the echoed credential", async () => {
+		const fixture = elevenLabsSpeechFixture(async (_url, init) => {
+			const canary = new Headers(init?.headers).get("xi-api-key") ?? "";
+			return Response.json({ detail: canary }, { status: 500, headers: { "x-trace-id": canary } });
+		});
+		const voice = composeVoice(undefined, fixture.open);
+		await script("Hi");
+		const failure = await voice.run({ ...input, elevenlabsVoice: "6WwXjDDEMyNmFG95zycZ" }, {
+			project, configuration, confirm: async () => true,
+		}).catch((error: unknown) => error);
+		expect(failure).toMatchObject({ code: "provider-outcome-uncertain" });
+		expect(String(failure).includes(fixture.canary)).toBe(false);
+		const folder = join(project, ".mds/paid-calls");
+		const [batch] = await readdir(folder);
+		const [claim] = await readdir(join(folder, batch));
+		const raw = await readFile(join(folder, batch, claim), "utf8");
+		expect(raw.includes(fixture.canary)).toBe(false);
+		expect(JSON.parse(raw)).toMatchObject({ status: "uncertain", estimate: 160 });
+		await expect(readdir(audio)).rejects.toMatchObject({ code: "ENOENT" });
 	});
 
 	it("passes the ElevenLabs voice and scene options from the CLI into the quote", async () => {
