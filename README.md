@@ -4,7 +4,7 @@
 
 Make motion design videos with your coding agent. You describe the video; Claude Code, Codex or another agent writes the theme, the script and the scenes as code, generates the voice-over and the music, and renders an MP4. A local studio shows the result on a timeline, and you leave comments on frames for the agent to apply.
 
-> **Status: pre-alpha.** The CLI can create projects from a local build. The scope is in [docs/product/vision.md](docs/product/vision.md) and the work is tracked in the issues.
+> **Status: pre-alpha.** A local CLI build can create projects and export videos. The scope is in [docs/product/vision.md](docs/product/vision.md) and the work is tracked in the issues.
 
 ## Planned features
 
@@ -43,3 +43,13 @@ Release builds pin the generated project to their own CLI version.
 The example starts with `videos/example/scenes/intro.tsx` and follows with a Three.js product shot
 in `videos/example/scenes/product-shot.tsx`. [3D scene authoring](docs/product/3d-scenes.md) covers
 the camera, lighting and material presets.
+
+## Render a video
+
+From the project directory, run `motion-design-studio render example`. The CLI runs the scenes
+in script order, shows progress, and prints the output path and duration. It saves each export
+in `videos/example/out/` and keeps earlier exports.
+
+Set `render.codec` in the video's `video.json` to `h264` for MP4 or `gif` for an animated GIF.
+The same file sets the dimensions and frame rate. GIF timing has centisecond precision, with
+a minimum delay of two centiseconds per frame. Run renders only for projects you trust.

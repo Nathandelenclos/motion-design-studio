@@ -1,0 +1,192 @@
+import {
+	mkdir,
+	mkdtemp,
+	readFile,
+	readdir,
+	rm,
+	symlink,
+	writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { bundle } from "@remotion/bundler";
+import { renderMedia, selectComposition } from "@remotion/renderer";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { commands } from "../catalog/compose.js";
+import { runCli } from "./run.js";
+
+vi.mock("@remotion/bundler", () => ({ bundle: vi.fn() }));
+vi.mock("@remotion/renderer", () => ({
+	renderMedia: vi.fn(),
+	selectComposition: vi.fn(),
+}));
+
+const output = { log: vi.fn(), error: vi.fn() };
+let temporary: string;
+let project: string;
+let directory: string;
+
+beforeEach(async () => {
+	vi.resetAllMocks();
+	temporary = await mkdtemp(join(tmpdir(), "mds-render-"));
+	project = join(temporary, "project");
+	directory = join(project, "videos", "example");
+	expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
+	output.log.mockClear();
+	vi.mocked(bundle).mockResolvedValue("bundle");
+	vi.mocked(selectComposition).mockResolvedValue({
+		id: "example",
+		width: 1920,
+		height: 1080,
+		fps: 30,
+		durationInFrames: 90,
+		props: {},
+		defaultProps: {},
+		defaultCodec: null,
+		defaultOutName: null,
+		defaultVideoImageFormat: null,
+		defaultPixelFormat: null,
+		defaultProResProfile: null,
+		defaultSampleRate: null,
+	});
+	vi.mocked(renderMedia).mockImplementation(
+		async ({ onProgress, outputLocation }) => {
+    onProgress?.({
+				progress: 0.5,
+				renderedFrames: 45,
+				encodedFrames: 0,
+				encodedDoneIn: null,
+				renderedDoneIn: null,
+				renderEstimatedTime: 50,
+				stitchStage: "encoding",
+			});
+			await writeFile(String(outputLocation), "rendered video");
+			return { buffer: null, slowestFrames: [], contentType: "video/mp4" };
+		},
+	);
+});
+
+afterEach(async () => {
+	await rm(temporary, { recursive: true, force: true });
+});
+
+describe("render command", () => {
+	it("finds the generated video, shows progress and prints its output path and duration", async () => {
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+		expect(commands.render.effects).toEqual([
+			"runs-code",
+			"write-project-files",
+		]);
+		expect(output.error).toHaveBeenCalledWith("Rendering 50%");
+		expect(output.log).toHaveBeenLastCalledWith(
+			"videos/example/out/example.mp4 (3 s)",
+		);
+		expect(await readFile(join(directory, "out", "example.mp4"), "utf8")).toBe(
+			"rendered video",
+		);
+		expect(renderMedia).toHaveBeenCalledWith(
+			expect.objectContaining({
+				codec: "h264",
+				composition: expect.objectContaining({ durationInFrames: 90, fps: 30 }),
+			}),
+		);
+	});
+
+	it("uses the GIF codec saved in the video and preserves earlier exports", async () => {
+		const file = join(directory, "video.json");
+		const video = JSON.parse(await readFile(file, "utf8"));
+		video.render.codec = "gif";
+		await writeFile(file, JSON.stringify(video));
+		const previous = join(directory, "out", "example.gif");
+		await writeFile(previous, "previous export");
+
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+		expect(output.log).toHaveBeenLastCalledWith(
+			"videos/example/out/example-2.gif (3 s)",
+		);
+		expect(renderMedia).toHaveBeenCalledWith(
+			expect.objectContaining({ codec: "gif" }),
+		);
+		expect(await readFile(previous, "utf8")).toBe("previous export");
+		expect(JSON.parse(await readFile(file, "utf8")).render).toEqual({
+			codec: "gif",
+		});
+	});
+
+	it("samples a high-frame-rate GIF and holds its last frame through the end", async () => {
+		const videoPath = join(directory, "video.json");
+		const scriptPath = join(directory, "script.json");
+		const video = JSON.parse(await readFile(videoPath, "utf8"));
+		const script = JSON.parse(await readFile(scriptPath, "utf8"));
+		video.render.codec = "gif";
+		video.fps = 120;
+		script.scenes[0].targetDurationSeconds = 13 / 120;
+		await writeFile(videoPath, JSON.stringify(video));
+		await writeFile(scriptPath, JSON.stringify(script));
+		const composition = await selectComposition({
+			serveUrl: "bundle",
+			id: "example",
+		});
+		vi.mocked(selectComposition).mockResolvedValue({
+			...composition,
+			fps: 120,
+			durationInFrames: 13,
+		});
+
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+		expect(output.log).toHaveBeenLastCalledWith(
+			"videos/example/out/example.gif (0.11 s)",
+		);
+		const [encoding] = vi.mocked(renderMedia).mock.lastCall ?? [];
+		expect(encoding).toMatchObject({ everyNthFrame: 3, frameRange: [0, 9] });
+		expect(
+			encoding?.ffmpegOverride?.({ type: "stitcher", args: ["video.gif"] }),
+		).toEqual(["-final_delay", "3", "video.gif"]);
+	});
+
+	it.each([
+		{ args: [] },
+		{ args: ["../example"] },
+		{ args: ["example", "unexpected"] },
+	])(
+		"rejects invalid arguments before running scene code ($args)",
+		async ({ args }) => {
+			expect(await runCli(["render", ...args], output, project)).toBe(2);
+			expect(bundle).not.toHaveBeenCalled();
+		},
+	);
+
+	it("reports an unknown video without running scene code", async () => {
+		expect(await runCli(["render", "missing"], output, project)).toBe(1);
+		expect(output.error).toHaveBeenLastCalledWith("Video not found.");
+		expect(bundle).not.toHaveBeenCalled();
+	});
+
+	it("rejects an output directory that points outside the project", async () => {
+		const out = join(directory, "out");
+		const outside = join(temporary, "outside");
+		await mkdir(outside);
+		await rm(out, { recursive: true });
+		await symlink(outside, out, "dir");
+
+		expect(await runCli(["render", "example"], output, project)).toBe(1);
+		expect(bundle).not.toHaveBeenCalled();
+		expect(await readdir(outside)).toEqual([]);
+	});
+
+	it("cleans up an interrupted export and keeps raw errors out of CLI output", async () => {
+		vi.mocked(renderMedia).mockImplementationOnce(
+			async ({ outputLocation }) => {
+				await writeFile(String(outputLocation), "partial export");
+				throw new Error("private-value");
+			},
+		);
+
+		expect(await runCli(["render", "example"], output, project)).toBe(1);
+		expect(output.error).toHaveBeenLastCalledWith(
+			"Could not encode the video.",
+		);
+		expect(await readdir(join(directory, "out"))).toEqual([]);
+		expect(output.log).not.toHaveBeenCalled();
+	});
+});

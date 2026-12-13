@@ -21,6 +21,7 @@ type Invocation = Readonly<{
 }>;
 
 type HandlerInput = {
+  output: Output;
   input: Record<string, string | undefined>;
   target: string | undefined;
   extra: string[];
@@ -120,6 +121,24 @@ const handlers = {
       }
       const result = await commands.theme.run(input, { projectRoot: invocation.project ?? process.cwd() });
       return json ? JSON.stringify(result) : `${result.path} at revision ${result.revision}.`;
+    },
+  },
+  render: {
+    invalidInputExitCode: 2,
+    invalidArgumentsMessage: "Invalid render command arguments. See render --help.",
+    async run({ input, extra, invocation, output }: HandlerInput) {
+      if (extra.length > 0) throw new CommandError("invalid-input", this.invalidArgumentsMessage);
+      const percentages = { bundle: -1, render: -1 };
+      const result = await commands.render.run(input, {
+        projectDirectory: invocation.project ?? process.cwd(),
+        reportProgress(phase, fraction) {
+          const percentage = Math.min(100, Math.floor(fraction * 10) * 10);
+          if (percentage <= percentages[phase]) return;
+          percentages[phase] = percentage;
+          output.error(`${phase === "bundle" ? "Bundling" : "Rendering"} ${percentage}%`);
+        },
+      });
+      return `${result.path} (${result.durationSeconds} s)`;
     },
   },
   script: {
@@ -285,6 +304,7 @@ export async function runCli(
     }
     const [target, ...extra] = positionals;
     const message = await handler.run({
+      output,
       input:
         "positional" in command.cli ? { [command.cli.positional]: target } : {},
       target,

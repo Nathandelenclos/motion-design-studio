@@ -2,3 +2,5 @@ export {
   PrepareVideoCompositionsUseCase,
   type VideoComposition,
 } from "./application/use-cases/prepare-video-compositions.js";
+export { RenderVideoUseCase } from "./application/use-cases/render-video.js";
+export { renderCommand } from "./interface/commands.js";

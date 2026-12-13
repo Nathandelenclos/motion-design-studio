@@ -9,13 +9,16 @@ import {
 } from "../../../script/index.js";
 import type { VideoFiles } from "../ports/video-files.js";
 
+export const compositionIdPattern = /^[a-zA-Z0-9\u4e00-\u9fff-]+$/;
+
 export type VideoComposition = Readonly<{
   id: string;
   title: string;
   format: Readonly<{ width: number; height: number }>;
   fps: number;
-  codec: "h264";
+  codec: "h264" | "gif";
   durationInFrames: number;
+  scenes: readonly Readonly<{ id: string; from: number; durationInFrames: number }>[];
   musicBeds?: readonly MusicBed[];
   narration?: readonly NarrationInterval[];
 }>;
@@ -65,7 +68,7 @@ export class PrepareVideoCompositionsUseCase {
     let library: Awaited<ReturnType<typeof loadMusicLibrary>> | undefined;
     for (const { slug, contents } of files) {
       const path = `videos/${slug}/video.json`;
-      if (!/^[a-zA-Z0-9\u4e00-\u9fff-]+$/.test(slug)) {
+      if (!compositionIdPattern.test(slug)) {
         errors.push({ code: "invalid-video-slug", path });
         continue;
       }
@@ -109,11 +112,14 @@ export class PrepareVideoCompositionsUseCase {
         continue;
       }
 
-      const durationInSeconds = script.scenes.reduce(
-        (total, scene) => total + sceneDurationSeconds(scene),
-        0,
-      );
-      const durationInFrames = Math.max(1, Math.ceil(Number((durationInSeconds * fps).toFixed(6))));
+      let durationInSeconds = 0;
+      let durationInFrames = 0;
+      const scenes = script.scenes.map((scene) => {
+        const from = durationInFrames;
+        durationInSeconds += sceneDurationSeconds(scene);
+        durationInFrames = Math.max(1, Math.ceil(Number((durationInSeconds * fps).toFixed(6))));
+        return { id: scene.id, from, durationInFrames: durationInFrames - from };
+      });
       if (!Number.isSafeInteger(durationInFrames)) {
         errors.push({ code: "invalid-video-script", path: scriptPath });
         continue;
@@ -189,6 +195,7 @@ export class PrepareVideoCompositionsUseCase {
         fps,
         codec: render.codec,
         durationInFrames,
+        scenes,
         ...(beds.length > 0 && { musicBeds: beds }),
       });
     }

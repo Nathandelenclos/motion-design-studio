@@ -64,15 +64,17 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm build
-      - name: Run help from the packed CLI
+      - name: Test the packed CLI and render a two-second fixture
         run: |
+          fixture_test="$PWD/.github/scripts/render-fixture.sh"
           package_dir=$(mktemp -d)
           trap 'rm -rf "$package_dir"' EXIT
           archive=$(npm pack --offline --ignore-scripts --pack-destination "$package_dir")
           cd "$package_dir"
-          npm install --offline --ignore-scripts "./$archive"
+          npm install --ignore-scripts "./$archive"
           usage=$(npx --offline --no -- motion-design-studio --help)
           grep -Fx 'Usage: motion-design-studio [--help]' <<< "$usage"
+          bash "$fixture_test"
 
   test-guard:
     if: github.event_name == 'pull_request'
