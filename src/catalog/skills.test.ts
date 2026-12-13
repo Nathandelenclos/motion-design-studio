@@ -61,6 +61,7 @@ describe("user-facing skill sources", () => {
           "write-script",
           "storyboard",
           "render",
+          "check",
           "create-video",
           "voice",
           "apply-comments",
@@ -119,8 +120,14 @@ describe("user-facing skill sources", () => {
   it("references packaged skills from the create-video workflow", async () => {
     const source = await readSkill("create-video");
     const references = [...source.matchAll(/\]\(\.\.\/([^/]+)\/SKILL\.md\)/g)];
-    expect(references).toHaveLength(6);
+    expect(references).toHaveLength(7);
+    expect(references.map(([, name]) => name)).toContain("check");
     for (const [, name] of references) expect(skills).toContain(name);
+  });
+
+  it("requires the author to inspect the contact sheet before declaring the video complete", async () => {
+    const source = await readSkill("check");
+    expect(source).toMatch(/open the PNG at `contactSheet` and inspect each\s+scene before declaring the video complete/i);
   });
 
   it.each([
