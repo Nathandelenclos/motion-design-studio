@@ -2,9 +2,11 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { utimesSync } from "node:fs";
 import {
+	appendFile,
 	mkdir,
 	mkdtemp,
 	readdir,
+	symlink,
 	readFile,
 	rm,
 	writeFile,
@@ -54,6 +56,60 @@ function spending(hasCompletedOutput = async () => false) {
 
 const confirmed = { kind: "confirmed", maxCost: cost(900_000) } as const;
 const unattended = { ...confirmed, kind: "unattended" } as const;
+
+describe("the spending audit journal", () => {
+	it("retains each confirmed grant change and ignores a truncated tail", async () => {
+		const guard = spending();
+		await guard.grant.execute(500_000);
+		const folder = join(configuration, "spending-audit");
+		const [name] = await readdir(folder);
+		await appendFile(join(folder, name), '{"event":"truncated');
+		expect(guard.auditLog.execute()).toMatchObject([
+			{ event: "grant-created", actor: "terminal", estimateUsdMicros: 500_000 },
+		]);
+
+		await guard.grant.execute(800_000);
+		await guard.grant.execute(0);
+		await guard.grant.execute(0);
+		const entries = guard.auditLog.execute();
+		expect(entries.map(({ event }) => event)).toEqual([
+			"grant-created", "grant-raised", "grant-revoked",
+		]);
+		expect(entries[2]).toMatchObject({
+			grantId: entries[1].grantId,
+			projectId: entries[0].projectId,
+			estimateUsdMicros: 800_000,
+			outcome: "revoked",
+		});
+		expect(entries[0].time).toBe(new Date(entries[0].time).toISOString());
+	});
+
+	it("refuses spending when the journal directory points into the project", async () => {
+		await mkdir(configuration);
+		await symlink(project, join(configuration, "spending-audit"));
+		const guard = spending();
+		await expect(guard.reserve.execute([request()], confirmed)).rejects.toMatchObject({ code: "internal" });
+		expect((await guard.costs.execute()).openCalls).toEqual([]);
+		expect(await readdir(project)).toEqual([".mds", "motion.json"]);
+	});
+
+	it("records the estimated and settled USD micros separately from credits", async () => {
+		const guard = spending();
+		const [permit] = await guard.reserve.execute([request()], confirmed);
+		await permit.consume();
+		await guard.settle.execute(permit.callId, "succeeded", {
+			usage: readUsage({ credits: 12, characters: 123 }),
+			actualCost: cost(300_000),
+		});
+		const entries = guard.auditLog.execute();
+		expect(entries).toMatchObject([
+			{ event: "reservation", estimateUsdMicros: 800_000, video: "demo", provider: "openai" },
+			{ event: "settlement", estimateUsdMicros: 800_000, settledUsdMicros: 300_000, settledCredits: 12, callId: permit.callId },
+		]);
+		expect(entries[1]).not.toHaveProperty("usage");
+		expect(entries[1]).not.toHaveProperty("generationKey");
+	});
+});
 
 describe("the project spending guard", () => {
 	it("reports the remaining budget without calling the fake provider after a refusal", async () => {
@@ -252,6 +308,7 @@ describe("the project spending guard", () => {
 				"utf8",
 			);
 			expect(ledger).not.toContain(canary);
+			expect(JSON.stringify(guard.auditLog.execute())).not.toContain(canary);
 			expect(JSON.stringify(await guard.costs.execute())).not.toContain(canary);
 		} finally {
 			vi.unstubAllEnvs();
@@ -311,6 +368,18 @@ async function work(action: string, value: string) {
 }
 
 describe("different processes sharing a project", () => {
+	it("records expiry when recovery releases a dead process's deferred claim", async () => {
+		const { callId } = await work("defer", "a");
+		const guard = spending();
+		await guard.recover.execute();
+		await guard.recover.execute();
+		expect(guard.auditLog.execute()).toMatchObject([
+			{ event: "reservation", callId },
+			{ event: "expiry", callId, actor: "recovery", outcome: "expired" },
+		]);
+		expect((await guard.costs.execute()).openCalls).toEqual([]);
+	});
+
 	it("refunds a grant debit left by a process that died before publishing its batch", async () => {
 		const guard = spending();
 		await guard.grant.execute(cost(900_000));
@@ -326,6 +395,9 @@ describe("different processes sharing a project", () => {
 		).resolves.toHaveLength(1);
 		expect(store.grant()).toMatchObject({ remaining: 100_000 });
 		expect(Object.values(store.grant()?.pending ?? {})).toEqual([800_000]);
+		expect(guard.auditLog.execute().filter(({ event }) => event === "refund")).toMatchObject([
+			{ outcome: "refunded", actor: "recovery", video: "demo", estimateUsdMicros: 800_000 },
+		]);
 	});
 
 	it("refunds a zero-cost settlement once after a crash following its ledger write", async () => {
@@ -341,6 +413,8 @@ describe("different processes sharing a project", () => {
 		await guard.settle.execute(entry.callId, "rate-limited");
 		expect(store.grant()).toMatchObject({ remaining: 900_000, pending: {} });
 		expect(store.ledger()).toEqual([entry]);
+		expect(guard.auditLog.execute().filter(({ callId }) => callId === entry.callId).map(({ event }) => event))
+			.toEqual(["reservation", "settlement", "refund"]);
 	});
 
 	it("can reserve just one of two batches whose combined estimates exceed the budget", async () => {
@@ -361,6 +435,10 @@ describe("different processes sharing a project", () => {
 			work("settle", callId),
 		]);
 		expect(outcomes).toEqual([{ callId }, { callId }]);
+		expect(spending().auditLog.execute().map(({ event, callId }) => ({ event, callId }))).toEqual([
+			{ event: "reservation", callId },
+			{ event: "settlement", callId },
+		]);
 		const lines = await readFile(join(project, ".mds", "costs.jsonl"), "utf8");
 		expect(lines.trim().split("\n")).toHaveLength(1);
 		expect((await spending().costs.execute()).reserved).toBe(0);

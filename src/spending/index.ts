@@ -13,4 +13,5 @@ export {
 	dollars,
 	SpendingError,
 	spendingGrantCommand,
+	spendingLogCommand,
 } from "./interface/commands.js";

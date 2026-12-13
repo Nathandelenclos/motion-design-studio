@@ -143,7 +143,7 @@ describe("project MCP server", () => {
     });
   });
 
-  it.each(["init", "costs-settle", "spending-grant", "bake", "render", "check", "voice", "keys", "script-write", "theme-write"])(
+  it.each(["init", "costs-settle", "spending-grant", "spending-log", "bake", "render", "check", "voice", "keys", "script-write", "theme-write"])(
     "denies a direct call to %s",
     async (name) => {
       await connect();

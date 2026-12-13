@@ -1,3 +1,7 @@
+import type {
+	SpendingAuditDecision,
+	SpendingAuditEntry,
+} from "../../domain/audit-entry.js";
 import type { Cost } from "../../../shared/index.js";
 import type {
 	Claim,
@@ -14,6 +18,8 @@ export interface SpendingStore {
 	budget(): Cost;
 	claims(): Claim[];
 	ledger(): LedgerEntry[];
+	auditLog(): SpendingAuditEntry[];
+	recordAudit(decisions: readonly SpendingAuditDecision[]): void;
 	reserve(claims: readonly Claim[]): void;
 	replaceClaim(previous: Claim, next: Claim): void;
 	release(claim: Claim): void;

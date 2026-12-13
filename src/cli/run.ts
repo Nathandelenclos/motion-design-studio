@@ -6,7 +6,7 @@ import { maxDocumentBytes } from "../catalog/application/ports/document-writer.j
 import { type Confirm, commands, dollars, SpendingError } from "../catalog/compose.js";
 import { launcherCommands, mcpLaunchCommand, studioLaunchCommand } from "../catalog/launcher-commands.js";
 import { runHelp } from "./help.js";
-import { formatCosts } from "./spending.js";
+import { formatCosts, formatSpendingLog } from "./spending.js";
 
 type Output = Pick<Console, "log" | "error">;
 
@@ -383,6 +383,16 @@ const handlers = {
         throw new SpendingError("invalid-input", this.invalidArgumentsMessage);
       await commands["costs-settle"].run(input, spendingScope(invocation));
       return "Call settled.";
+    },
+  },
+  "spending-log": {
+    invalidInputExitCode: 1,
+    invalidArgumentsMessage: invalidSpendingArguments("spending-log"),
+    async run({ target, invocation, json }: HandlerInput) {
+      if (target !== undefined)
+        throw new SpendingError("invalid-input", this.invalidArgumentsMessage);
+      const result = await commands["spending-log"].run({}, spendingScope(invocation));
+      return json ? JSON.stringify(result) : formatSpendingLog(result);
     },
   },
   "spending-grant": {

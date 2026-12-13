@@ -13,20 +13,20 @@ const ports = [
 	"sound-effect-generator",
 	"assistant-model",
 ] as const;
-const commands = [
+export const commands = [
 	"voice",
 	"music-generate",
 	"sfx-generate",
 	"assistant",
 ] as const;
-const entryPoints = [
+export const entryPoints = [
 	"cli",
 	"mcp",
 	"studio",
 	"agent-bridge",
 	"assistant",
 ] as const;
-const outcomes = [
+export const outcomes = [
 	"succeeded",
 	"incomplete",
 	"uncertain",
@@ -120,13 +120,13 @@ export function record(input: unknown): Record<string, unknown> {
 	return input as Record<string, unknown>;
 }
 
-function member<T extends string>(input: unknown, values: readonly T[]): T {
+export function member<T extends string>(input: unknown, values: readonly T[]): T {
 	const match = values.find((value) => value === input);
 	if (!match) throw new Error("Invalid spending record.");
 	return match;
 }
 
-function matching(input: unknown, pattern: RegExp): string {
+export function matching(input: unknown, pattern: RegExp): string {
 	if (typeof input !== "string" || !pattern.test(input))
 		throw new Error("Invalid spending record.");
 	return input;
@@ -135,6 +135,7 @@ function matching(input: unknown, pattern: RegExp): string {
 export const callIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 export const callId = (input: unknown) => matching(input, callIdPattern);
 export const generationKey = readGenerationKey;
+export const videoSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export function readPaidCall(input: unknown): PaidCall {
 	const value = record(input);
@@ -154,7 +155,7 @@ export function readPaidCall(input: unknown): PaidCall {
 		entryPoint: member(value.entryPoint, entryPoints),
 		estimate: cost(value.estimate),
 		...(value.video !== undefined && {
-			video: matching(value.video, /^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+			video: matching(value.video, videoSlug),
 		}),
 		...(value.deferred === true && { deferred: true }),
 	} as PaidCall;
@@ -178,19 +179,23 @@ export function readOwner(input: unknown): Owner {
 	} as Owner;
 }
 
-function readRecordedCall(value: Record<string, unknown>): RecordedCall {
+export function readSpendingTime(time: unknown): string {
 	if (
-		typeof value.time !== "string" ||
-		!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value.time) ||
-		!Number.isFinite(Date.parse(value.time))
+		typeof time !== "string" ||
+		!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(time) ||
+		!Number.isFinite(Date.parse(time))
 	) {
 		throw new Error("Invalid spending time.");
 	}
+	return time;
+}
+
+function readRecordedCall(value: Record<string, unknown>): RecordedCall {
 	const { deferred: _, ...call } = readPaidCall(value);
 	return {
 		...call,
 		callId: callId(value.callId),
-		time: value.time,
+		time: readSpendingTime(value.time),
 		...(value.grantId !== undefined && { grantId: callId(value.grantId) }),
 	};
 }

@@ -23,7 +23,7 @@ export class RecoverPaidCallsUseCase {
 					!process.isInactive(claim.owner)
 				)
 					continue;
-				if (claim.deferred) this.#claims.releaseUnsent(claim);
+				if (claim.deferred) this.#claims.releaseUnsent(claim, false, "recovery");
 				else missing.push(claim);
 			}
 			return missing;
@@ -34,7 +34,7 @@ export class RecoverPaidCallsUseCase {
 			await store.withProjectLock(() => {
 				const claim = this.#claims.find(candidate.callId);
 				if (!claim) return;
-				if (complete === true) this.#claims.recordOutcome(claim, "succeeded");
+				if (complete === true) this.#claims.recordOutcome(claim, "succeeded", undefined, undefined, false, "recovery");
 				else if (complete && Object.keys(complete.usage).length > 0) {
 					const exceeded = complete.actualCost > claim.estimate;
 					this.#claims.recordOutcome(
@@ -42,6 +42,8 @@ export class RecoverPaidCallsUseCase {
 						exceeded ? "refused-request" : "succeeded",
 						complete.usage,
 						complete.actualCost,
+						false,
+						"recovery",
 					);
 					if (exceeded) overruns.push(claim.generationKey);
 				} else if (claim.status !== "uncertain") {

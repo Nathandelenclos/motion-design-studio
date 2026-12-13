@@ -87,6 +87,10 @@ The command writes `narration-<scene-id>.wav` and matching JSON records under
 `videos/<video-slug>/audio/`. Clip durations determine the timing of narrated scenes.
 The composition uses those project-relative paths as bundled Remotion assets.
 If billing is uncertain, use `costs` to find the call and `costs-settle <call-id>` to reconcile it.
+Use `spending-log [--json]` to read the project's audit journal. It lives under
+`~/.motion-design-studio/spending-audit/`. The journal records decisions before
+applying them. After an interruption, `costs` shows which calls remain open.
+The journal keeps USD micros and reported provider credits in separate fields.
 
 Set `OPENAI_API_KEY` in the environment for OpenAI Realtime narration. The command uses
 `gpt-realtime-2.1-mini` with the Marin voice and reads each scene in the language of its

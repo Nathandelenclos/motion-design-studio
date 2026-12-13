@@ -21,6 +21,10 @@ import type {
 	SpendingStore,
 } from "../application/ports/spending-store.js";
 import {
+	readSpendingAuditEntry,
+	type SpendingAuditDecision,
+} from "../domain/audit-entry.js";
+import {
 	type Claim,
 	callId,
 	claimKey,
@@ -100,6 +104,8 @@ export class FileSpendingStore implements SpendingStore, SpendingProcess {
 	readonly #ledger: string;
 	readonly #configuration: string;
 	readonly #grant: string;
+	readonly #projectId: string;
+	readonly #journal: string;
 
 	constructor(project: string, configuration: string) {
 		this.project = realpathSync(project);
@@ -127,11 +133,16 @@ export class FileSpendingStore implements SpendingStore, SpendingProcess {
 				"The spending grant store must be outside the project.",
 			);
 		}
-		const projectId = createHash("sha256").update(this.project).digest("hex");
+		this.#projectId = createHash("sha256").update(this.project).digest("hex");
 		this.#grant = join(
 			this.#configuration,
 			"spending-grants",
-			`${projectId}.json`,
+			`${this.#projectId}.json`,
+		);
+		this.#journal = join(
+			this.#configuration,
+			"spending-audit",
+			`${this.#projectId}.jsonl`,
 		);
 	}
 
@@ -314,6 +325,73 @@ export class FileSpendingStore implements SpendingStore, SpendingProcess {
 	append(entry: LedgerEntry) {
 		const ledger = read(this.#ledger) ?? "";
 		replace(this.#ledger, `${ledger}${JSON.stringify(entry)}\n`);
+	}
+
+	#auditLines(): string {
+		if (!entries(this.#configuration).includes("spending-audit")) return "";
+		if (!entries(dirname(this.#journal)).includes(basename(this.#journal)))
+			return "";
+		const lines = read(this.#journal) ?? "";
+		return lines.slice(0, lines.lastIndexOf("\n") + 1);
+	}
+
+	auditLog() {
+		return this.#readAuditLines(this.#auditLines());
+	}
+
+	#readAuditLines(lines: string) {
+		return lines
+			? lines
+					.slice(0, -1)
+					.split("\n")
+					.map((line) =>
+						readSpendingAuditEntry(JSON.parse(line), this.#projectId),
+					)
+			: [];
+	}
+
+	recordAudit(decisions: readonly SpendingAuditDecision[]) {
+		if (decisions.length === 0) return;
+		const lines = this.#auditLines();
+		const decisionKey = (decision: SpendingAuditDecision) => {
+			const {
+				event,
+				callId,
+				grantId,
+				actor,
+				outcome,
+				settledUsdMicros,
+				settledCredits,
+			} = decision;
+			// A later settlement can make a different decision if the first ledger write was interrupted.
+			return event === "settlement"
+				? JSON.stringify([
+						event,
+						callId,
+						actor,
+						outcome,
+						settledUsdMicros,
+						settledCredits,
+					])
+				: JSON.stringify([event, callId ?? grantId]);
+		};
+		const recorded = new Set(this.#readAuditLines(lines).map(decisionKey));
+		const time = this.now();
+		const additions = decisions.flatMap((decision) => {
+			const key = decisionKey(decision);
+			if (recorded.has(key)) return [];
+			recorded.add(key);
+			const entry = readSpendingAuditEntry(
+				{ ...decision, time, projectId: this.#projectId },
+				this.#projectId,
+			);
+			return [JSON.stringify(entry)];
+		});
+		if (additions.length === 0) return;
+		ensureDirectory(this.#configuration);
+		ensureDirectory(dirname(this.#journal));
+		// ponytail: O(journal size) per write and no rotation. Revisit at 10 MiB per project.
+		replace(this.#journal, `${lines}${additions.join("\n")}\n`);
 	}
 
 	grant(): SpendingGrant | undefined {

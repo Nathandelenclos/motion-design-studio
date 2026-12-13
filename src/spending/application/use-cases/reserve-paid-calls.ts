@@ -1,3 +1,8 @@
+import { cost } from "../../../shared/index.js";
+import {
+	callAuditFields,
+	type SpendingAuditDecision,
+} from "../../domain/audit-entry.js";
 import {
 	type Authorization,
 	authorizeReservation,
@@ -48,13 +53,15 @@ export class ReservePaidCallsUseCase {
 				approval,
 				signal.aborted,
 			);
+			const previousGrant =
+				approval.kind === "unattended" ? store.grant() : undefined;
+			const knownIds = new Set(
+				[...open, ...ledger].map(({ callId }) => callId),
+			);
 			const grant =
 				approval.kind === "unattended"
 					? authorizeGrant(
-							refundOrphans(
-								store.grant(),
-								new Set([...open, ...ledger].map(({ callId }) => callId)),
-							),
+							refundOrphans(previousGrant, knownIds),
 							estimate,
 							remaining,
 						)
@@ -69,6 +76,37 @@ export class ReservePaidCallsUseCase {
 					grantId: grant?.id,
 				}),
 			);
+			const orphaned = Object.entries(previousGrant?.pending ?? {}).filter(
+				([id]) => !knownIds.has(id),
+			);
+			const reservations = new Map(
+				(orphaned.length === 0 ? [] : store.auditLog())
+					.filter(({ event }) => event === "reservation")
+					.map((entry) => [entry.callId, entry]),
+			);
+			const refunds: SpendingAuditDecision[] = orphaned.map(([id, amount]) => {
+				const reservation = reservations.get(id);
+				return {
+					event: "refund",
+					actor: "recovery",
+					operation: reservation?.operation ?? "recover",
+					outcome: "refunded",
+					grantId: previousGrant?.id,
+					callId: id,
+					video: reservation?.video,
+					provider: reservation?.provider,
+					estimateUsdMicros: amount,
+					settledUsdMicros: cost(0),
+				};
+			});
+			store.recordAudit([
+				...refunds,
+				...claims.map((claim) => ({
+					...callAuditFields(claim),
+					event: "reservation" as const,
+					outcome: "reserved" as const,
+				})),
+			]);
 			// Publish the external debit before any project claim can authorize a call.
 			if (grant) store.saveGrant(debitGrant(grant, claims));
 			try {

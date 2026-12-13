@@ -17,18 +17,44 @@ export class UpdateSpendingGrantUseCase {
 	execute(amount: number) {
 		const total = cost(amount);
 		return this.#store.withProjectLock(() => {
+			const previous = this.#store.grant();
 			if (total === 0) {
+				if (previous) {
+					this.#store.recordAudit([
+						{
+							event: "grant-revoked",
+							grantId: previous.id,
+							actor: "terminal",
+							operation: "spending-grant",
+							estimateUsdMicros: previous.total,
+							outcome: "revoked",
+						},
+					]);
+				}
 				this.#store.revokeGrant();
-			} else {
-				this.#store.budget();
-				this.#store.saveGrant(
-					createSpendingGrant(
-						this.#process.newId(),
-						this.#store.project,
-						total,
-					),
-				);
+				return;
 			}
+			this.#store.budget();
+			const grant = createSpendingGrant(
+				this.#process.newId(),
+				this.#store.project,
+				total,
+			);
+			this.#store.recordAudit([
+				{
+					event: previous
+						? total > previous.total
+							? "grant-raised"
+							: "grant-replaced"
+						: "grant-created",
+					grantId: grant.id,
+					actor: "terminal",
+					operation: "spending-grant",
+					estimateUsdMicros: total,
+					outcome: "approved",
+				},
+			]);
+			this.#store.saveGrant(grant);
 		});
 	}
 }

@@ -28,8 +28,16 @@ export class SettleUncertainCallUseCase {
 			) {
 				throw new SpendingError("conflict", "The call is still running.");
 			}
-			if (claim.deferred) this.#claims.releaseUnsent(claim);
-			else this.#claims.recordOutcome(claim, "uncertain");
+			if (claim.deferred) this.#claims.releaseUnsent(claim, false, "terminal");
+			else
+				this.#claims.recordOutcome(
+					claim,
+					"uncertain",
+					undefined,
+					undefined,
+					false,
+					"terminal",
+				);
 		});
 	}
 }
