@@ -27,6 +27,25 @@ describe("Preview bundles", () => {
     expect(build).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the previous bundle available while a replaced iframe can still load assets", async () => {
+    const work = await mkdtemp(`${tmpdir()}/mds-bundle-test-`);
+    roots.push(work);
+    const bundles = new PreviewBundles(
+      work,
+      "http://127.0.0.1:3101/cap",
+      vi.fn(async () => {}),
+    );
+    const first = await bundles.prepare("video", ["scene"]);
+    const id = (url: string) => new URL(url).pathname.split("/").at(-2) ?? "";
+    bundles.invalidate();
+    const second = await bundles.prepare("video", ["scene"]);
+    expect(bundles.directory(id(first))).toBeDefined();
+    bundles.invalidate();
+    await bundles.prepare("video", ["scene"]);
+    expect(bundles.directory(id(first))).toBeUndefined();
+    expect(bundles.directory(id(second))).toBeDefined();
+  });
+
   it("retries a failed compilation without publishing its output", async () => {
     const work = await mkdtemp(`${tmpdir()}/mds-bundle-test-`);
     roots.push(work);

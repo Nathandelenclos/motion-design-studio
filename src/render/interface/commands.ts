@@ -1,58 +1,56 @@
 import { z } from "zod";
 import { CommandError, studioCommand } from "../../catalog/command.js";
+import { RenderError, type ReportRenderProgress } from "../application/ports/video-renderer.js";
 import {
-	RenderError,
-	type ReportRenderProgress,
-} from "../application/ports/video-renderer.js";
-import { compositionIdPattern, type PrepareVideoCompositionsUseCase, type VideoComposition } from "../application/use-cases/prepare-video-compositions.js";
+  compositionIdPattern,
+  type PrepareVideoCompositionsUseCase,
+  type VideoComposition,
+} from "../application/use-cases/prepare-video-compositions.js";
 import type { RenderVideoUseCase } from "../application/use-cases/render-video.js";
 
 const inputSchema = z.strictObject({
-	videoSlug: z.string().max(255).regex(compositionIdPattern),
+  videoSlug: z.string().max(255).regex(compositionIdPattern),
 });
 const outputSchema = z.strictObject({
-	path: z.string(),
-	durationSeconds: z.number().positive(),
+  path: z.string(),
+  durationSeconds: z.number().positive(),
 });
 
 export function renderCommand(renderVideo: RenderVideoUseCase) {
-	return {
-		name: "render" as const,
-		description: "Render a video to MP4 or GIF",
-		inputSchema,
-		outputSchema,
-		effects: ["runs-code", "write-project-files"] as const,
-		cli: {
-			positional: "videoSlug",
-			usage: "render <video> [--json]",
-			flags: {},
-			json: true,
-		},
-		async run(
-			input: unknown,
-			context: {
-				projectDirectory: string;
-				reportProgress?: ReportRenderProgress;
-			},
-		) {
-			const parsed = inputSchema.safeParse(input);
-			if (!parsed.success) {
-				throw new CommandError(
-					"invalid-input",
-					"Provide a video slug such as example or launch-demo.",
-				);
-			}
-			try {
-				return outputSchema.parse(
-					await renderVideo.execute({ ...context, ...parsed.data }),
-				);
-			} catch (error) {
-				if (error instanceof RenderError)
-					throw new CommandError(error.code, error.message);
-				throw new CommandError("internal", "Could not render the video.");
-			}
-		},
-	};
+  return {
+    name: "render" as const,
+    description: "Render a video to MP4 or GIF",
+    inputSchema,
+    outputSchema,
+    effects: ["runs-code", "write-project-files"] as const,
+    cli: {
+      positional: "videoSlug",
+      usage: "render <video> [--json]",
+      flags: {},
+      json: true,
+    },
+    async run(
+      input: unknown,
+      context: {
+        projectDirectory: string;
+        reportProgress?: ReportRenderProgress;
+      },
+    ) {
+      const parsed = inputSchema.safeParse(input);
+      if (!parsed.success) {
+        throw new CommandError(
+          "invalid-input",
+          "Provide a video slug such as example or launch-demo.",
+        );
+      }
+      try {
+        return outputSchema.parse(await renderVideo.execute({ ...context, ...parsed.data }));
+      } catch (error) {
+        if (error instanceof RenderError) throw new CommandError(error.code, error.message);
+        throw new CommandError("internal", "Could not render the video.");
+      }
+    },
+  };
 }
 
 const video = z.strictObject({
@@ -139,11 +137,26 @@ export function studioVideoCommands({
         const selected = project.videos.find((video) => video.id === id);
         if (!selected) throw new CommandError("not-found", "Video is unavailable.");
         const theme = await readThemeFiles();
-        const url = await prepareBundle(
-          id,
-          selected.scenes.map((scene) => scene.id),
-        );
-        return { video: videoMetadata(selected), url, scenes: selected.scenes.map(({ id, from, durationInFrames }) => ({ id, from, duration: durationInFrames })), ...theme };
+        let url: string;
+        try {
+          url = await prepareBundle(
+            id,
+            selected.scenes.map((scene) => scene.id),
+          );
+        } catch (error) {
+          if (error instanceof RenderError) throw new CommandError(error.code, error.message);
+          throw error;
+        }
+        return {
+          video: videoMetadata(selected),
+          url,
+          scenes: selected.scenes.map(({ id, from, durationInFrames }) => ({
+            id,
+            from,
+            duration: durationInFrames,
+          })),
+          ...theme,
+        };
       },
     ),
   };

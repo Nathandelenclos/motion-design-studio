@@ -6,6 +6,7 @@ type PublishedBundle = { id: string; directory: string };
 export class PreviewBundles {
   private revision = 0;
   private readonly published = new Map<string, PublishedBundle>();
+  private readonly retired = new Map<string, PublishedBundle>();
   private readonly latest = new Map<string, Promise<string>>();
   private readonly pending = new Map<string, Promise<string>>();
   private readonly current = new Map<string, { key: string; result: PublishedBundle }>();
@@ -72,9 +73,11 @@ export class PreviewBundles {
     const current = this.current.get(video);
     this.current.set(video, { key, result });
     this.published.set(result.id, result);
-    if (current) {
-      this.published.delete(current.result.id);
-      await rm(join(this.work, current.result.id), {
+    const retired = this.retired.get(video);
+    if (current) this.retired.set(video, current.result);
+    if (retired) {
+      this.published.delete(retired.id);
+      await rm(join(this.work, retired.id), {
         recursive: true,
         force: true,
       });

@@ -11,15 +11,21 @@ import { openAiRealtimeTransport } from "../providers/infrastructure/guarded-ope
 import { NodeNarrationClips } from "../narration/infrastructure/node-narration-clips.js";
 import {
   appearanceCommand,
-  ConfigureAppearanceUseCase,
   CreateProjectUseCase,
   initCommand,
+  ReadAppearanceUseCase,
+  SaveAppearanceUseCase,
 } from "../project/index.js";
 import { FileAppearanceSettings } from "../project/infrastructure/file-appearance-settings.js";
 import { NodeStudioProjectFiles } from "../project/infrastructure/node-studio-project-files.js";
 import { NodeDependencyInstaller } from "../project/infrastructure/node-dependency-installer.js";
 import { NodeProjectDirectory } from "../project/infrastructure/node-project-directory.js";
-import { PrepareVideoCompositionsUseCase, renderCommand, RenderVideoUseCase, studioVideoCommands } from "../render/index.js";
+import {
+  PrepareVideoCompositionsUseCase,
+  renderCommand,
+  RenderVideoUseCase,
+  studioVideoCommands,
+} from "../render/index.js";
 import { RspackPreviewBundler } from "../render/infrastructure/rspack-preview-bundler.js";
 import { NodeVideoFiles } from "../render/infrastructure/node-video-files.js";
 import { RemotionVideoRenderer } from "../render/infrastructure/remotion-video-renderer.js";
@@ -111,7 +117,9 @@ export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"
 };
 
 export const commands = {
-  render: renderCommand(new RenderVideoUseCase(prepareVideoCompositions, new RemotionVideoRenderer())),
+  render: renderCommand(
+    new RenderVideoUseCase(prepareVideoCompositions, new RemotionVideoRenderer()),
+  ),
   script: scriptCommand(checkScript, documents),
   "script-write": scriptWriteCommand(writeDocument),
   theme: themeCommand(documents),
@@ -141,6 +149,7 @@ export function composeStudio(
   prepareBundle: (video: string, sceneIds: readonly string[]) => Promise<string>,
 ) {
   const files = new NodeStudioProjectFiles(projectDirectory);
+  const appearance = new FileAppearanceSettings(configuration);
   const commands = {
     ...studioVideoCommands({
       prepare: () => prepareVideoCompositions({ projectDirectory }),
@@ -159,7 +168,8 @@ export function composeStudio(
       prepareBundle,
     }),
     appearance: appearanceCommand(
-      new ConfigureAppearanceUseCase(new FileAppearanceSettings(configuration)),
+      new ReadAppearanceUseCase(appearance),
+      new SaveAppearanceUseCase(appearance),
     ),
   };
   return {

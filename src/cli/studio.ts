@@ -6,8 +6,11 @@ import { startStudio } from "../studio/server/start.js";
 export async function runStudio(
   args: string[],
   output: Pick<Console, "log" | "error">,
-  project = process.cwd(),
-  configuration?: string,
+  {
+    project = process.cwd(),
+    configuration,
+    stdoutIsTTY,
+  }: { project?: string; configuration?: string; stdoutIsTTY?: boolean } = {},
 ) {
   if (args.length === 1 && (args[0] === "-h" || args[0] === "--help")) {
     output.log("Usage: motion-design-studio studio");
@@ -29,7 +32,7 @@ export async function runStudio(
     process.on("SIGTERM", shutdown);
     process.on("SIGINT", shutdown);
     const url = pathToFileURL(studio.startFile).href;
-    if (process.stdout.isTTY) output.log(`Open Studio: ${url}`);
+    if (stdoutIsTTY) output.log(`Open Studio: ${url}`);
     const command =
       process.platform === "darwin"
         ? ["open", url]

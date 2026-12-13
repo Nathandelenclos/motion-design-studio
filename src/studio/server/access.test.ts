@@ -1,10 +1,11 @@
 import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { type RequestOptions, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStudioApp, createPreviewApp } from "./apps.js";
 import { composeStudio } from "../../catalog/compose.js";
-import { listenOnLoopback } from "./start.js";
+import { listenOnLoopback, startStudio } from "./start.js";
 import { createStartFile } from "./start-file.js";
 import { z } from "zod";
 
@@ -13,6 +14,28 @@ const preview = "http://127.0.0.1:3101";
 const token = "test-studio-token";
 const capability = "test-preview-capability";
 const directories: string[] = [];
+
+function loopbackRequest(url: URL | string, options: RequestOptions = {}, body?: string) {
+  return new Promise<{ status: number | undefined; headers: Headers; body: string }>(
+    (resolve, reject) => {
+      const incoming = request(url, options, (response) => {
+        const headers = new Headers();
+        for (let i = 0; i < response.rawHeaders.length; i += 2) {
+          headers.append(response.rawHeaders[i], response.rawHeaders[i + 1]);
+        }
+        response.setEncoding("utf8");
+        let text = "";
+        response.on("data", (chunk: string) => {
+          text += chunk;
+        });
+        response.on("end", () => resolve({ status: response.statusCode, headers, body: text }));
+        response.on("error", reject);
+      });
+      incoming.on("error", reject);
+      incoming.end(body);
+    },
+  );
+}
 
 afterEach(async () => {
   for (const directory of directories.splice(0)) {
@@ -100,9 +123,11 @@ describe("Studio loopback access", () => {
           authenticated: async () => {},
         }).fetch,
       );
-      const response = await fetch(listener.origin);
-      expect(await response.text()).toContain("<title>Studio</title>");
-      expect(response.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+      const response = await loopbackRequest(listener.origin);
+      expect(response.body).toContain("<title>Studio</title>");
+      const policy = response.headers.get("content-security-policy");
+      expect(policy).toContain("frame-ancestors 'none'");
+      expect(policy).toContain("form-action 'none'");
     } finally {
       await listener.close();
     }
@@ -130,7 +155,7 @@ describe("Studio loopback access", () => {
       trace: (command, decision, outcome) =>
         record({ invocation: "fixture", command, decision, outcome }),
     });
-    const response = await app.request(studio + "/api/commands/appearance", {
+    const response = await app.request(`${studio}/api/commands/appearance`, {
       method: "POST",
       headers: {
         Host: "127.0.0.1:3100",
@@ -151,6 +176,47 @@ describe("Studio loopback access", () => {
     });
     expect(trace).not.toContain(token);
     expect(trace).not.toContain("light");
+  });
+
+  it("removes the real launch file only after an authenticated request", async () => {
+    const project = await mkdtemp(join(tmpdir(), "mds-launch-"));
+    directories.push(project);
+    await writeFile(join(project, "motion.json"), "{}");
+    const session = await startStudio(project, project);
+    try {
+      const file = await readFile(session.startFile, "utf8");
+      const launch = /url=([^"]+)/.exec(file)?.[1];
+      if (!launch) throw new Error("Missing Studio launch URL");
+      const bearer = new URL(launch).hash.slice(1);
+      const catalog = new URL("/api/commands", session.origin);
+      expect((await loopbackRequest(catalog)).status).toBe(401);
+      expect((await stat(session.startFile)).mode & 0o777).toBe(0o600);
+      const response = await loopbackRequest(catalog, {
+        headers: { Authorization: `Bearer ${bearer}` },
+      });
+      expect(response.status).toBe(200);
+      const commands: { name: string }[] = JSON.parse(response.body);
+      expect(commands.map(({ name }) => name).sort()).toEqual([
+        "appearance",
+        "studio-preview",
+        "studio-project",
+      ]);
+      const render = await loopbackRequest(
+        new URL("/api/commands/render", session.origin),
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
+        },
+        "{}",
+      );
+      expect(render.status).toBe(404);
+      await expect(stat(session.startFile)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(
+        (await loopbackRequest(catalog, { headers: { Authorization: `Bearer ${bearer}` } })).status,
+      ).toBe(200);
+    } finally {
+      await session.close();
+    }
   });
 
   it("serves only capable preview files in the chosen origin with restrictive headers", async () => {

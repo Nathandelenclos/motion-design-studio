@@ -107,8 +107,12 @@ export function Studio({ client }: { client: StudioClient }) {
   const [connection, setConnection] = useState<ConnectionState>("connected");
 
   useEffect(() => {
-    const change = () => {
-      if (location.hash !== "#main") setSelected(currentVideo());
+    const change = (event: HashChangeEvent) => {
+      if (location.hash === "#main") {
+        history.replaceState(history.state, "", new URL(event.oldURL).hash || location.pathname);
+        return;
+      }
+      setSelected(currentVideo());
     };
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);

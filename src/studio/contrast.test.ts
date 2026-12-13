@@ -26,6 +26,7 @@ describe("Studio design tokens", () => {
   it.each([
     ["Dark", ":root"],
     ["Light", ':root[data-appearance="light"]'],
+    ["System (light preference)", ':root[data-appearance="system"]'],
   ])(
     "%s appearance keeps content, control boundaries and focus legible",
     (_appearance, selector) => {

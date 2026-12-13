@@ -31,7 +31,7 @@ export function studioClient(token: string) {
           "Could not reach Studio. Check that the project dev server is still running.",
         );
       });
-      if (response.status === 401 || response.status === 403) throw new Error(expiredMessage);
+      if (response.status === 401) throw new Error(expiredMessage);
       if (!response.ok) {
         const error = await response.json().catch(() => undefined);
         throw new Error(
@@ -54,7 +54,7 @@ export function studioClient(token: string) {
             headers: authorization,
             signal,
           });
-          if (response.status === 401 || response.status === 403) return status("expired");
+          if (response.status === 401) return status("expired");
           if (
             response.status >= 400 &&
             response.status < 500 &&

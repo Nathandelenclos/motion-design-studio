@@ -1,6 +1,6 @@
 import { realpath, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { CommandError } from "../../catalog/command.js";
+import { RenderError } from "../application/ports/video-renderer.js";
 import type { PreviewBundler } from "../application/ports/preview-bundler.js";
 
 export class RspackPreviewBundler implements PreviewBundler {
@@ -28,7 +28,7 @@ export class RspackPreviewBundler implements PreviewBundler {
         suffix.startsWith(`..${sep}`) ||
         !(await stat(path)).isFile()
       ) {
-        throw new CommandError("check-failed", `Could not load ${file}.`);
+        throw new RenderError("check-failed", `Could not load ${file}.`);
       }
       imports.push(`import Scene${index} from ${JSON.stringify(path)};`);
       scenes.push(`[${JSON.stringify(scene)}, Scene${index}]`);
@@ -81,7 +81,7 @@ export class RspackPreviewBundler implements PreviewBundler {
         }),
       });
     } catch {
-      throw new CommandError(
+      throw new RenderError(
         "check-failed",
         "Could not compile this video. Check its scene files, then retry.",
       );

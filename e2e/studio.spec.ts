@@ -2,21 +2,21 @@ import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 
-const projectRoot = fileURLToPath(new URL("../../", import.meta.url));
-const cli = fileURLToPath(new URL("../../dist/main.mjs", import.meta.url));
-const server = new URL("../../dist/studio-server.mjs", import.meta.url);
+const projectRoot = fileURLToPath(new URL("../", import.meta.url));
+const cli = fileURLToPath(new URL("../dist/main.mjs", import.meta.url));
+const server = new URL("../dist/studio-server.mjs", import.meta.url);
 type Session = { origin: string; startFile: string; close(): Promise<void> };
 
 const intro = (text: string) => `import { AbsoluteFill } from "remotion";
 import { useTheme } from "motion-design-studio/runtime";
 export default function Scene() {
   const { tokens } = useTheme();
-  return <AbsoluteFill style={{ color: tokens.color.text.$value.hex, backgroundColor: tokens.color.background.$value.hex }}>
+  return <AbsoluteFill data-testid="preview-scene" style={{ color: tokens.color.text.$value.hex, backgroundColor: tokens.color.background.$value.hex }}>
     <p>${text}</p>
   </AbsoluteFill>;
 }
@@ -44,12 +44,7 @@ async function fixture(page: Page, empty = false) {
     }
     const { startStudio } = await import(server.href);
     session = await startStudio(project, join(root, "config")) as Session;
-    const html = await readFile(session.startFile, "utf8");
-    const url = /url=([^"]+)/.exec(html)?.[1];
-    if (!url) throw new Error("Missing start URL in the fixture");
-    await page.goto(session.origin);
-    await page.evaluate((token) => sessionStorage.setItem("studio-token", token), new URL(url).hash.slice(1));
-    await page.reload();
+    await page.goto(pathToFileURL(session.startFile).href, { waitUntil: "commit" });
     await expect(page.getByRole("heading", { name: "Videos", exact: true })).toBeVisible();
     return { close, scene, tokens };
   } catch (error) {
@@ -126,12 +121,23 @@ test("steps, seeks and restores the current frame across theme and scene changes
     await time.press("Enter");
     await expect(frame).toHaveValue("41");
     await transport.focus();
+    await page.keyboard.press("l");
+    await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeEnabled();
+    await page.keyboard.press("k");
+    await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
+    await page.keyboard.press("j");
+    await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeEnabled();
+    await page.keyboard.press("k");
+    await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
+    await frame.fill("41");
+    await frame.press("Enter");
+    await transport.focus();
 
     const theme = JSON.parse(await readFile(project.tokens, "utf8"));
     theme.color.background.$value.hex = "#ff0000";
     theme.color.background.$value.components = [1, 0, 0];
     await writeFile(project.tokens, JSON.stringify(theme));
-    await expect(preview.getByText("First cut").locator("..")).toHaveCSS("background-color", "rgb(255, 0, 0)");
+    await expect(preview.getByTestId("preview-scene")).toHaveCSS("background-color", "rgb(255, 0, 0)");
     await expect(frame).toHaveValue("41");
     await expect(transport).toBeFocused();
 

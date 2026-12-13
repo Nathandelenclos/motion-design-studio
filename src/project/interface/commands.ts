@@ -1,10 +1,11 @@
 import { basename, resolve } from "node:path";
 import { z } from "zod";
 import { studioCommand } from "../../catalog/command.js";
-import {
-  appearances,
-  type ConfigureAppearanceUseCase,
-} from "../application/use-cases/configure-appearance.js";
+import { appearances } from "../application/ports/appearance-settings.js";
+import type {
+  ReadAppearanceUseCase,
+  SaveAppearanceUseCase,
+} from "../application/use-cases/studio-appearance.js";
 import type { CreateProjectUseCase } from "../application/use-cases/create-project.js";
 
 const inputSchema = z.strictObject({
@@ -57,12 +58,12 @@ export function initCommand(createProject: CreateProjectUseCase) {
   };
 }
 
-export function appearanceCommand(configure: ConfigureAppearanceUseCase) {
+export function appearanceCommand(read: ReadAppearanceUseCase, save: SaveAppearanceUseCase) {
   return studioCommand(
     "Read or save the Studio appearance in user configuration",
     [],
     z.strictObject({ appearance: z.enum(appearances).optional() }),
     z.strictObject({ appearance: z.enum(appearances) }),
-    (input) => configure.execute(input),
+    ({ appearance }) => (appearance === undefined ? read.execute() : save.execute(appearance)),
   );
 }

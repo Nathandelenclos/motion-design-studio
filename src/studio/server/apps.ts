@@ -64,6 +64,7 @@ export function createStudioApp({
       [
         "default-src 'none'",
         "frame-ancestors 'none'",
+        "form-action 'none'",
         "base-uri 'none'",
         "script-src 'self'",
         "style-src 'self'",
@@ -122,6 +123,11 @@ export function createStudioApp({
             "not-found": 404,
             forbidden: 403,
             "check-failed": 422,
+            "confirmation-required": 409,
+            conflict: 409,
+            "provider-failed": 502,
+            "provider-outcome-uncertain": 502,
+            cancelled: 409,
             internal: 500,
           } as const;
           return c.json({ code: error.code, message: error.message }, status[error.code]);

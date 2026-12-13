@@ -1,10 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type {
-  Appearance,
-  AppearanceSettings,
-} from "../application/use-cases/configure-appearance.js";
+import type { Appearance, AppearanceSettings } from "../application/ports/appearance-settings.js";
 
 export class FileAppearanceSettings implements AppearanceSettings {
   constructor(private readonly directory: string) {}
