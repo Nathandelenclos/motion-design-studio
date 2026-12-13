@@ -2,6 +2,7 @@ import process from "node:process";
 import { createInterface } from "node:readline/promises";
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 import { CommandError } from "../catalog/command.js";
+import { maxDocumentBytes } from "../catalog/application/ports/document-writer.js";
 import { type Confirm, commands, SpendingError } from "../catalog/compose.js";
 import { runHelp } from "./help.js";
 import { formatCosts } from "./spending.js";
@@ -11,6 +12,7 @@ type Output = Pick<Console, "log" | "error">;
 type Invocation = Readonly<{
   project?: string;
   configuration?: string;
+  stdin?: AsyncIterable<Buffer>;
   terminal?: Readonly<{
     stdinIsTTY?: boolean;
     stdoutIsTTY?: boolean;
@@ -23,15 +25,16 @@ type HandlerInput = {
   target: string | undefined;
   extra: string[];
   options: string[];
-  values: { force: boolean; install: boolean; revoke: boolean };
+  inputJson?: string;
+  values: { force: boolean; install: boolean; revoke: boolean; withRevision: boolean };
   invocation: Invocation;
   json: boolean;
 };
 
-async function prompt(message: string): Promise<boolean> {
+async function prompt(message: string, output: NodeJS.WriteStream = process.stdout): Promise<boolean> {
   const terminal = createInterface({
     input: process.stdin,
-    output: process.stdout,
+    output,
   });
   try {
     return (
@@ -43,19 +46,62 @@ async function prompt(message: string): Promise<boolean> {
   }
 }
 
-function spendingScope(invocation: Invocation) {
+function confirmInTerminal(invocation: Invocation, defaultPrompt: Confirm = prompt) {
   const terminal = invocation.terminal ?? {
     stdinIsTTY: process.stdin.isTTY,
     stdoutIsTTY: process.stdout.isTTY,
-    confirm: prompt,
+    confirm: defaultPrompt,
   };
+  return terminal.stdinIsTTY && terminal.stdoutIsTTY ? terminal.confirm : undefined;
+}
+
+function spendingScope(invocation: Invocation) {
   return {
     project: invocation.project ?? process.cwd(),
     configuration: invocation.configuration,
-    confirm:
-      terminal.stdinIsTTY && terminal.stdoutIsTTY
-        ? terminal.confirm
-        : undefined,
+    confirm: confirmInTerminal(invocation),
+  };
+}
+
+function documentWriteHandler(command: (typeof commands)["theme-write" | "script-write"]) {
+  const invalidArgumentsMessage = `Provide one JSON object with ${command.name} --input-json.`;
+  return {
+    invalidInputExitCode: 2,
+    invalidArgumentsMessage,
+    async run({ inputJson, target, options, invocation, json }: HandlerInput) {
+      if (target !== undefined || inputJson === undefined || new Set(options).size !== options.length) {
+        throw new CommandError("invalid-input", invalidArgumentsMessage);
+      }
+      const inputLimit = maxDocumentBytes + 1024;
+      let document: unknown;
+      try {
+        let source = inputJson;
+        if (inputJson === "-") {
+          if (invocation.terminal?.stdinIsTTY ?? process.stdin.isTTY) {
+            throw new CommandError("invalid-input", "Redirect a JSON request to stdin.");
+          }
+          const chunks: Buffer[] = [];
+          let size = 0;
+          for await (const chunk of invocation.stdin ?? process.stdin) {
+            const bytes = Buffer.from(chunk);
+            size += bytes.length;
+            if (size > inputLimit) throw new RangeError();
+            chunks.push(bytes);
+          }
+          source = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+        }
+        if (Buffer.byteLength(source) > inputLimit) throw new RangeError();
+        document = JSON.parse(source);
+      } catch (error) {
+        if (error instanceof CommandError) throw error;
+        throw new CommandError("invalid-input", "Provide a valid UTF-8 JSON request of at most 1 MiB plus 1 KiB.");
+      }
+      const result = await command.run(document, {
+        projectRoot: invocation.project ?? process.cwd(),
+        confirm: confirmInTerminal(invocation, (message) => prompt(message, process.stderr)),
+      });
+      return json ? JSON.stringify(result) : `Wrote ${result.path} at revision ${result.revision}.`;
+    },
   };
 }
 
@@ -63,21 +109,36 @@ const invalidSpendingArguments = (name: string) =>
   `Invalid arguments. Run motion-design-studio ${name} --help.`;
 
 const handlers = {
+  "script-write": documentWriteHandler(commands["script-write"]),
+  "theme-write": documentWriteHandler(commands["theme-write"]),
+  theme: {
+    invalidInputExitCode: 2,
+    invalidArgumentsMessage: "Provide one theme document: tokens or sounds.",
+    async run({ input, extra, options, invocation, json }: HandlerInput) {
+      if (extra.length > 0 || new Set(options).size !== options.length) {
+        throw new CommandError("invalid-input", "Provide one theme document: tokens or sounds.");
+      }
+      const result = await commands.theme.run(input, { projectRoot: invocation.project ?? process.cwd() });
+      return json ? JSON.stringify(result) : `${result.path} at revision ${result.revision}.`;
+    },
+  },
   script: {
     invalidInputExitCode: 2,
     invalidArgumentsMessage:
       "Invalid script command arguments. See script --help.",
-    async run({ input, extra, options, invocation, json }: HandlerInput) {
+    async run({ input, extra, options, invocation, json, values }: HandlerInput) {
       if (extra.length > 0 || new Set(options).size !== options.length) {
         throw new CommandError(
           "invalid-input",
-          "Provide one video slug and at most one --json flag.",
+          "Provide one video slug and use each flag at most once.",
         );
       }
-      const result = await commands.script.run(input, {
+      const result = await commands.script.run({ ...input, withRevision: values.withRevision }, {
         projectRoot: invocation.project ?? process.cwd(),
       });
-      return json ? JSON.stringify(result) : commands.script.summarize(result);
+      if (json) return JSON.stringify(result);
+      if ("revision" in result) return `${result.path} at revision ${result.revision}.`;
+      return commands.script.summarize(result);
     },
   },
   init: {
@@ -228,6 +289,7 @@ export async function runCli(
         "positional" in command.cli ? { [command.cli.positional]: target } : {},
       target,
       extra,
+      inputJson: typeof values["input-json"] === "string" ? values["input-json"] : undefined,
       options: tokens
         .filter((token) => token.kind === "option")
         .map(({ name }) => name),
@@ -235,6 +297,7 @@ export async function runCli(
         force: values.force === true,
         install: values.install !== false,
         revoke: values.revoke === true,
+        withRevision: values["with-revision"] === true,
       },
       invocation: scope,
       json,
@@ -242,14 +305,19 @@ export async function runCli(
     output.log(message);
     return 0;
   } catch (error) {
-    const { code, message } =
+    const failure =
       error instanceof CommandError || error instanceof SpendingError
         ? error
         : new CommandError(
             "internal",
             `Could not run the ${command.name} command.`,
           );
-    output.error(json ? JSON.stringify({ code, message }) : message);
+    const { code, message } = failure;
+    const details = failure instanceof CommandError ? failure.details : undefined;
+    output.error(
+      json ? JSON.stringify({ code, message, details }) :
+        details ? `${message} Current revision: ${details.currentRevision ?? "missing"}.` : message,
+    );
     return code === "invalid-input" ? handler.invalidInputExitCode : 1;
   }
 }

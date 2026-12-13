@@ -6,7 +6,7 @@ import { NodeDependencyInstaller } from "../project/infrastructure/node-dependen
 import { NodeProjectDirectory } from "../project/infrastructure/node-project-directory.js";
 import { PrepareVideoCompositionsUseCase } from "../render/index.js";
 import { NodeVideoFiles } from "../render/infrastructure/node-video-files.js";
-import { CheckScriptUseCase, scriptCommand } from "../script/index.js";
+import { CheckScriptUseCase, scriptCommand, scriptWriteCommand } from "../script/index.js";
 import { NodeScriptReader } from "../script/infrastructure/node-script-reader.js";
 import {
   costsCommand,
@@ -16,6 +16,9 @@ import {
   spendingGrantCommand,
 } from "../spending/index.js";
 import { FileSpendingStore } from "../spending/infrastructure/file-spending-store.js";
+import { themeCommand, themeWriteCommand } from "../theme/index.js";
+import { WriteProjectDocumentUseCase } from "./application/use-cases/write-project-document.js";
+import { NodeDocumentWriter } from "./infrastructure/node-document-writer.js";
 
 export function composeSpending(
   project: string,
@@ -29,13 +32,18 @@ export function composeSpending(
 const openSpending = (scope: { project: string; configuration?: string }) =>
   composeSpending(scope.project, scope.configuration);
 
+const documents = new NodeDocumentWriter();
+const writeDocument = new WriteProjectDocumentUseCase(documents);
 const checkScript = new CheckScriptUseCase(new NodeScriptReader());
 
 export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"] = (input) =>
   new PrepareVideoCompositionsUseCase(new NodeVideoFiles(), checkScript).execute(input);
 
 export const commands = {
-  script: scriptCommand(checkScript),
+  script: scriptCommand(checkScript, documents),
+  "script-write": scriptWriteCommand(writeDocument),
+  theme: themeCommand(documents),
+  "theme-write": themeWriteCommand(writeDocument),
   init: initCommand(
     new CreateProjectUseCase(
       new NodeProjectDirectory(),

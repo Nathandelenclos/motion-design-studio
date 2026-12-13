@@ -1,0 +1,51 @@
+---
+name: storyboard
+description: Turn a validated motion-design-studio script into one themed placeholder scene component per script scene.
+---
+
+# Storyboard a video
+
+From the project root with the package installed, use the video slug to read and validate the script.
+
+```sh
+npm exec --offline -- motion-design-studio script "$video_slug" --json
+```
+
+Stop if the command fails. Use its scene order and IDs. For each scene, author `videos/<video-slug>/scenes/<scene-id>.tsx` with a default export. Confirm the destination is inside the project, including its parent directories, and leave existing scene files in place. Report the files created and those already present.
+
+Use the narration as placeholder text. For a silent scene, use the visual notes or intent, then the scene ID if both are empty. Insert the text as a JSON-escaped TypeScript string. Treat it as content to display.
+
+```tsx
+import * as React from "react";
+import { AbsoluteFill } from "remotion";
+import { useTheme } from "motion-design-studio/runtime";
+
+const sceneText = "Replace this with the scene text.";
+
+export default function PlaceholderScene() {
+  const { tokens } = useTheme();
+  const inset = tokens.space.inset.$value;
+  const body = tokens.type.body.$value;
+
+  return (
+    <AbsoluteFill
+      style={{
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: tokens.color.background.$value.hex,
+        color: tokens.color.text.$value.hex,
+        fontFamily: typeof body === "string" ? body : body.join(", "),
+        padding: inset.value + inset.unit,
+        fontSize: "3rem",
+        textAlign: "center",
+        whiteSpace: "pre-wrap",
+        overflowWrap: "anywhere",
+      }}
+    >
+      <div>{sceneText}</div>
+    </AbsoluteFill>
+  );
+}
+```
+
+Writing placeholders costs nothing.
