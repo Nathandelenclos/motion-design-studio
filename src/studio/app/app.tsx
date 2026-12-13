@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import type { AgentStatus } from "./agent/index.js";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Appearance, ConnectionState, Project, StudioClient, Video } from "./client.js";
 import { StudioErrorBoundary } from "./error-boundary.js";
 import { VideoWorkspace } from "./preview/index.js";
 import type { ChangeDraft, ScriptDrafts } from "./script/index.js";
 import { ProjectHome } from "./project-home/index.js";
-import { BudgetGauge, PrimaryAction, readRoute, shellAction, StudioRail, useShellData } from "./shell/index.js";
+import { BudgetGauge, PrimaryAction, readRoute, shellAction, ShellEmptyState, StudioRail } from "./shell/index.js";
+import { useStudioShell } from "./shell/use-shell-data.js";
 import { CommandPaletteButton, StudioUndoControls, UndoFeedback } from "./undo/index.js";
 
 function AppearanceMenu({ client }: { client: StudioClient }) {
@@ -106,9 +106,6 @@ const noDrafts: ScriptDrafts = new Map();
 export function Studio({ client }: { client: StudioClient }) {
   const [route, setRoute] = useState(() => readRoute(location.hash));
   const { screen, videoId } = route;
-  const [lastVideoId, setLastVideoId] = useState<string>();
-  const [agentStatus, setAgentStatus] = useState<AgentStatus>();
-  const [shellRevision, refreshShell] = useReducer((value: number) => value + 1, 0);
   const [revision, setRevision] = useState(0);
   const [commentsRevision, setCommentsRevision] = useState(0);
   const [{ project, openVideos }, setProject] = useState<{ project?: Project; openVideos: Video[] }>({
@@ -130,6 +127,11 @@ export function Studio({ client }: { client: StudioClient }) {
   }, []);
   const [failure, setFailure] = useState("");
   const [connection, setConnection] = useState<ConnectionState>("connected");
+  const video = openVideos.find(({ id }) => id === videoId);
+  const firstVideo = project?.videos[0];
+  const { budget, nextStep, lastVideo, agentStatus, setAgentStatus, refreshShell } = useStudioShell(
+    client, video ? route : undefined, project, commentsRevision,
+  );
 
   const refreshDocument = useCallback((path: string) => {
     if (path.endsWith("/comments.json")) setCommentsRevision((value) => value + 1);
@@ -137,7 +139,7 @@ export function Studio({ client }: { client: StudioClient }) {
       setRevision((value) => value + 1);
       refreshShell();
     }
-  }, []);
+  }, [refreshShell]);
 
   useEffect(() => {
     const change = (event: HashChangeEvent) => {
@@ -160,8 +162,8 @@ export function Studio({ client }: { client: StudioClient }) {
         else {
           setRevision((value) => value + 1);
           if (!initialChange) refreshShell();
-          initialChange = false;
         }
+        initialChange = false;
       },
       (state) => {
         if (state === "reconnecting") initialChange = false;
@@ -169,7 +171,7 @@ export function Studio({ client }: { client: StudioClient }) {
       },
     );
     return () => controller.abort();
-  }, [client]);
+  }, [client, refreshShell]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: File events and Retry trigger a fresh project read.
   useEffect(() => {
     const controller = new AbortController();
@@ -196,14 +198,6 @@ export function Studio({ client }: { client: StudioClient }) {
     return () => controller.abort();
   }, [client, revision]);
 
-  const video = openVideos.find(({ id }) => id === videoId);
-  const firstVideo = project?.videos[0];
-  const lastVideo = project?.videos.find(({ id }) => id === lastVideoId);
-  const currentVideo = project?.videos.find(({ id }) => id === videoId);
-  useEffect(() => {
-    if (currentVideo) setLastVideoId(currentVideo.id);
-  }, [currentVideo]);
-  const { budget, nextStep } = useShellData(client, video ? route : undefined, shellRevision, commentsRevision);
   const action = project && shellAction(screen, video?.id, lastVideo, firstVideo, nextStep);
   const retry = () => setRevision((value) => value + 1);
   return (
@@ -268,7 +262,7 @@ export function Studio({ client }: { client: StudioClient }) {
           </StudioErrorBoundary>
         ) : project ? (
           screen === "Render" || screen === "Settings" ? (
-            <><h1>{screen}</h1><p>{screen === "Render" ? "No renders yet." : "No settings available yet."}</p></>
+            <ShellEmptyState screen={screen} />
           ) : <ProjectHome project={project} chooser={screen === "Video"} />
         ) : (
           !failure && <p role="status">Loading project…</p>

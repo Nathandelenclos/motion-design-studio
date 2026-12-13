@@ -1,50 +1,9 @@
-import { useEffect, useRef, useState } from "react";
 import type { StudioClient } from "../client.js";
-import { budgetDisplay, currentStep, type Route, type ShellAction, type StatusRead, videoHref } from "./model.js";
+import { budgetDisplay, type Route, type ShellAction, videoHref } from "./model.js";
 
 export { readRoute, shellAction } from "./model.js";
 
 type Budget = Awaited<ReturnType<StudioClient["readBudget"]>>;
-
-export function useShellData(client: StudioClient, route: Route | undefined, budgetRevision: number, commentsRevision: number) {
-  const [budget, setBudget] = useState<Budget | null>();
-  const [status, setStatus] = useState<StatusRead>();
-  const revision = budgetRevision + commentsRevision;
-  const budgetRequests = useRef(Promise.resolve());
-  const budgetScope = useRef<AbortController>(null);
-
-  useEffect(() => {
-    const scope = new AbortController();
-    budgetScope.current = scope;
-    return () => scope.abort();
-  }, []);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Revisions queue reads behind the current spending-lock request.
-  useEffect(() => {
-    const signal = budgetScope.current?.signal;
-    let superseded = false;
-    budgetRequests.current = budgetRequests.current.then(async () => {
-      if (superseded || signal?.aborted) return;
-      const result = await client.readBudget(signal).catch(() => null);
-      if (!superseded && !signal?.aborted) setBudget(result);
-    });
-    return () => { superseded = true; };
-  }, [client, budgetRevision]);
-
-  useEffect(() => {
-    if (!route?.videoId) return;
-    const controller = new AbortController();
-    void client.readVideoStatus(route.videoId, controller.signal).then(
-      ({ nextStep: step }) => {
-        if (!controller.signal.aborted) setStatus({ route, revision, step });
-      },
-      () => undefined,
-    );
-    return () => controller.abort();
-  }, [client, route, revision]);
-
-  return { budget, nextStep: currentStep(status, route, revision) };
-}
 
 export function StudioRail({ screen, lastVideo }: { screen: Route["screen"]; lastVideo?: string }) {
   const links = { Home: "#project", Video: lastVideo ? videoHref(lastVideo) : "#video", Render: "#render", Settings: "#settings" };
@@ -58,12 +17,31 @@ export function StudioRail({ screen, lastVideo }: { screen: Route["screen"]; las
 }
 
 export function BudgetGauge({ budget }: { budget: Budget | null | undefined }) {
+  if (budget === null) return <span className="budget-gauge" role="status">Budget unavailable</span>;
   const display = budget && budgetDisplay(budget);
   return (
     <span className="budget-gauge">
-      {display ? display.text : budget === null ? "Budget unavailable" : "Loading budget…"}
+      {display?.text ?? "Loading budget…"}
       {display?.fill != null && <meter value={display.fill} aria-label="Budget used" />}
     </span>
+  );
+}
+
+export function ShellEmptyState({ screen }: { screen: "Render" | "Settings" }) {
+  return (
+    <>
+      <h1>{screen}</h1>
+      <section className="empty" aria-labelledby="shell-empty-title">
+        <h2 id="shell-empty-title">{screen === "Render" ? "No renders yet" : "No project settings yet"}</h2>
+        {screen === "Render" ? (
+          <a className="button" href="#video">Choose a video to render</a>
+        ) : (
+          <button type="button" onClick={() => document.getElementById("appearance")?.focus()}>
+            Go to Appearance
+          </button>
+        )}
+      </section>
+    </>
   );
 }
 

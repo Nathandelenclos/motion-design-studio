@@ -38,13 +38,13 @@ export function ProjectHome({ project, chooser = false }: { project: Project; ch
               </li>
             ))}
           </ul>
-        ) : !chooser ? (
+        ) : project.errors.length === 0 ? (
           <div className="empty">
             <h3>No videos yet</h3>
             <p>Create the first video with your agent.</p>
             <button
               type="button"
-              className="primary"
+              className={chooser ? undefined : "primary"}
               onClick={async () => {
                 try {
                   await navigator.clipboard.writeText(

@@ -31,13 +31,13 @@ describe("Studio shell", () => {
     expect(shellAction("Settings", undefined, undefined, undefined)).toEqual({ label: "Back to Home", href: "#project" });
   });
 
-  it("uses only the status for the current video visit and source revision", () => {
+  it("keeps the previous status while refreshing the current video visit", () => {
     const visit = readRoute("#video/demo");
-    const status = { route: visit, revision: 1, step: "voice" } as const;
-    expect(currentStep(status, visit, 1)).toBe("voice");
-    expect(currentStep(status, readRoute("#video/other"), 1)).toBeNull();
-    expect(currentStep(status, readRoute("#video/demo"), 1)).toBeNull();
-    expect(currentStep(status, visit, 2)).toBeNull();
+    const status = { route: visit, step: "voice" } as const;
+    expect(currentStep(status, visit)).toBe("voice");
+    expect(currentStep(status, readRoute("#video/other"))).toBeNull();
+    expect(currentStep(status, readRoute("#video/demo"))).toBeNull();
+    expect(currentStep({ route: visit, step: "music" }, visit)).toBe("music");
   });
 
   it.each([

@@ -3,7 +3,7 @@ import type { Video, VideoStatus } from "../client.js";
 type Screen = "Home" | "Video" | "Render" | "Settings";
 export type Route = { screen: Screen; videoId?: string };
 type NextStep = VideoStatus["nextStep"];
-export type StatusRead = { route: Route; revision: number; step: NextStep };
+export type StatusRead = { route: Route; step: NextStep };
 export type ShellAction = { label: string } & ({ href: string } | { focus: string });
 type VideoLink = Pick<Video, "id" | "title">;
 
@@ -19,8 +19,8 @@ export function readRoute(hash: string): Route {
   }
 }
 
-export function currentStep(status: StatusRead | undefined, route: Route | undefined, revision: number) {
-  return status?.route === route && status?.revision === revision ? status.step : null;
+export function currentStep(status: StatusRead | undefined, route: Route | undefined) {
+  return status && status.route === route ? status.step : null;
 }
 
 export const videoHref = (id: string) => `#video/${encodeURIComponent(id)}`;

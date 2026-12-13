@@ -266,6 +266,8 @@ for (const appearance of ["Dark", "Light"]) {
     const project = await fixture(page);
     try {
       const rail = page.getByRole("navigation", { name: "Studio" });
+      const banner = page.getByRole("banner");
+      const primaries = page.locator(".primary:visible");
       await page.keyboard.press("Tab");
       await expect(page.getByRole("link", { name: "Skip to main content" })).toBeFocused();
       await page.keyboard.press("Tab");
@@ -281,9 +283,9 @@ for (const appearance of ["Dark", "Light"]) {
       expect((await new AxeBuilder({ page }).withTags(wcag).analyze()).violations).toEqual([]);
       await page.keyboard.press("Escape");
       await expect(page.getByRole("button", { name: "Shortcuts" })).toBeFocused();
-      await expect(page.locator(".project-bar .primary")).toHaveCount(1);
-      await page.getByRole("link", { name: "Choose a video" }).click();
-      await page.getByRole("button", { name: "Choose a video" }).click();
+      await expect(primaries).toHaveCount(1);
+      await banner.getByRole("link", { name: "Choose a video" }).click();
+      await banner.getByRole("button", { name: "Choose a video" }).click();
       await expect(page.getByRole("heading", { name: "Videos", exact: true })).toBeFocused();
       await page.getByRole("link", { name: "Open video Hello, motion" }).click();
       const skip = page.getByRole("link", { name: "Skip to main content" });
@@ -298,15 +300,19 @@ for (const appearance of ["Dark", "Light"]) {
       for (const screen of ["Render", "Settings"]) {
         await rail.getByRole("link", { name: screen }).click();
         await expect(rail.getByRole("link", { name: screen })).toHaveAttribute("aria-current", "page");
-        await expect(page.locator(".project-bar .primary")).toHaveText("Back to video");
+        await expect(banner.getByRole("link", { name: "Back to video", exact: true })).toHaveClass(/\bprimary\b/);
+        await expect(primaries).toHaveCount(1);
         expect((await new AxeBuilder({ page }).withTags(wcag).analyze()).violations).toEqual([]);
       }
+      await page.getByRole("button", { name: "Go to Appearance" }).click();
+      await expect(page.getByLabel("Appearance")).toBeFocused();
       await page.goBack();
       await expect(page.getByRole("heading", { name: "Render", exact: true })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Choose a video to render" })).toHaveAttribute("href", "#video");
       await page.goForward();
       await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
       await rail.getByRole("link", { name: "Home" }).click();
-      await expect(page.locator(".project-bar .primary")).toHaveText("Continue Hello, motion");
+      await expect(banner.getByRole("link", { name: "Continue Hello, motion", exact: true })).toHaveClass(/\bprimary\b/);
     } finally {
       await project.close();
     }
@@ -403,10 +409,15 @@ for (const appearance of ["Dark", "Light"]) {
       await expect(page.locator("html")).toHaveAttribute("data-appearance", appearance.toLowerCase());
       await expect(page.getByRole("heading", { name: "No videos yet" })).toBeVisible();
       expect((await new AxeBuilder({ page }).withTags(wcag).analyze()).violations).toEqual([]);
-      await expect(page.locator("main .primary")).toHaveText("Copy prompt");
+      await expect(page.getByRole("main").getByRole("button", { name: "Copy prompt", exact: true })).toHaveClass(/\bprimary\b/);
+      await expect(page.locator(".primary:visible")).toHaveCount(1);
+      await page.getByRole("navigation", { name: "Studio" }).getByRole("link", { name: "Video" }).click();
+      await expect(page.getByRole("heading", { name: "No videos yet" })).toBeVisible();
+      await expect(page.getByRole("main").getByRole("button", { name: "Copy prompt", exact: true })).toBeVisible();
+      await expect(page.locator(".primary:visible")).toHaveCount(1);
       await page.route("**/api/commands/studio-project", (route) => route.fulfill({ status: 503 }));
       await page.reload();
-      await expect(page.locator(".project-bar .primary")).toHaveText("Retry");
+      await expect(page.getByRole("banner").getByRole("button", { name: "Retry", exact: true })).toHaveClass(/\bprimary\b/);
       expect((await new AxeBuilder({ page }).withTags(wcag).analyze()).violations).toEqual([]);
     } finally {
       await project.close();
@@ -882,24 +893,26 @@ test("keeps a second Studio scene draft saveable after saving the first", async 
 });
 
 test("undoes a script edit and preserves an already stale narration clip", async ({ page }) => {
-  const project = await fixture(page);
-  try {
-    const script = JSON.parse(await readFile(project.script, "utf8"));
+  const project = await fixture(page, false, async (root) => {
+    const scriptPath = join(root, "videos/example/script.json");
+    const configuration = join(await realpath(dirname(root)), "config");
+    const script = JSON.parse(await readFile(scriptPath, "utf8"));
     script.scenes[0].narration = "Original";
     script.scenes[1].narration = "Recorded ending";
-    await writeFile(project.script, JSON.stringify(script));
-    const manifest = join(project.directory, "motion.json");
+    await writeFile(scriptPath, JSON.stringify(script));
+    const manifest = join(root, "motion.json");
     const motion = JSON.parse(await readFile(manifest, "utf8"));
     await writeFile(manifest, JSON.stringify({ ...motion, budget: { usdMicros: 1000 } }));
     const provider = new FakeSpeechSynthesizer();
-    await composeSpending(project.directory, project.configuration).grant.execute(1000);
+    await composeSpending(root, configuration).grant.execute(1000);
     await composeVoice(provider).run({ videoSlug: "example", maxCost: 100 }, {
-      project: project.directory, configuration: project.configuration,
+      project: root, configuration,
     });
     script.scenes[1].narration = "Already edited ending";
-    const original = JSON.stringify(script, null, 2) + "\n";
-    await writeFile(project.script, original);
-
+    await writeFile(scriptPath, JSON.stringify(script, null, 2) + "\n");
+  });
+  try {
+    const original = await readFile(project.script, "utf8");
     await page.getByRole("link", { name: "Open video Hello, motion" }).click();
     const scene = page.getByRole("region", { name: "Script", exact: true }).getByRole("listitem").filter({
       has: page.getByRole("heading", { name: "intro", exact: true }),
@@ -997,7 +1010,7 @@ test("agent panel confirms a fake session, shows its changes and passes axe", as
       await page.getByRole("link", { name: "Open video Hello, motion" }).click();
       const panel = page.getByRole("region", { name: "Agent", exact: true });
       await panel.getByLabel("Agent request").fill("Review this video's edits.");
-      await expect(page.locator(".agent-pill")).toHaveText("Ready");
+      await expect(page.getByRole("banner").getByRole("status", { name: "Agent", exact: true })).toHaveText("Ready");
       await expect(page.getByText("Reconnecting to project changes…")).toBeHidden();
       await expect.poll(() => budgetReads).toBe(2);
       await panel.getByRole("button", { name: "Review launch" }).press("Enter");

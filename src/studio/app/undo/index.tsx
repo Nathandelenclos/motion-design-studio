@@ -104,7 +104,7 @@ export function StudioUndoControls({
       aria-keyshortcuts="Control+K Meta+K"
       onClick={palette.open}
     >
-      Ask the agent or run a command… <kbd>⌘K</kbd>
+      Ask the agent or run a command… <kbd>{navigator.platform.startsWith("Mac") ? "⌘K" : "Ctrl K"}</kbd>
     </button>
   );
   const failure = state.kind === "failure" ? state : undefined;
