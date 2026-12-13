@@ -55,12 +55,16 @@ const metadataSchema = z.strictObject({
 	}),
 	usage: z.strictObject({
 		cost: z.int().nonnegative(),
-		units: z.strictObject({
-			characters: z.int().nonnegative().optional(),
-			seconds: z.number().nonnegative().optional(),
-			inputTokens: z.int().nonnegative().optional(),
-			outputTokens: z.int().nonnegative().optional(),
-		}),
+		units: z
+			.strictObject({
+				characters: z.int().nonnegative().optional(),
+				seconds: z.number().nonnegative().optional(),
+				inputTokens: z.int().nonnegative().optional(),
+				outputTokens: z.int().nonnegative().optional(),
+			})
+			.refine((units) =>
+				Object.values(units).some((amount) => amount !== undefined),
+			),
 	}),
 	wordTimings: z.tuple([]),
 	size: z.int().positive(),

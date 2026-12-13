@@ -191,6 +191,22 @@ describe("voice command", () => {
 		);
 	});
 
+	it("quotes a replacement when cached metadata has no reported usage", async () => {
+		await script("First line");
+		const fake = new FakeSpeechSynthesizer();
+		const voice = composeVoice(fake);
+		const scope = { project, configuration, confirm: async () => true };
+		await voice.run(input, scope);
+		const path = join(audio, "narration-scene-0.json");
+		const metadata = JSON.parse(await readFile(path, "utf8"));
+		metadata.usage.units = {};
+		await writeFile(path, JSON.stringify(metadata));
+		await expect(
+			voice.run({ ...input, estimateOnly: true }, scope),
+		).resolves.toEqual({ estimate: 20 });
+		expect(fake.attempts).toBe(1);
+	});
+
 	it("refuses an escaped audio directory before any paid call", async () => {
 		const fake = new FakeSpeechSynthesizer();
 		await symlink(root, audio, "dir");
