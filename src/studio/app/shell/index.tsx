@@ -37,7 +37,12 @@ export function ShellEmptyState({ screen }: { screen: "Render" | "Settings" }) {
         {screen === "Render" ? (
           <a className="button" href="#video">Choose a video to render</a>
         ) : (
-          <button type="button" onClick={() => document.getElementById("appearance")?.focus()}>
+          <button type="button" onClick={() => {
+            const appearance = document.getElementById("appearance");
+            const options = appearance?.closest("details");
+            if (options) options.open = true;
+            appearance?.focus();
+          }}>
             Go to Appearance
           </button>
         )}

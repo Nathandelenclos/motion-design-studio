@@ -4,7 +4,11 @@ Brackets mark controls. The bold action described below each wireframe gets the 
 
 Use coral for the active view's primary action or the confirmation action in an open dialog. Blue marks current navigation, the selected scene, the scrubber and the playhead. Pair current items with an outline or marker. Violet identifies labelled agent content. The panel, row and clip lines shown below are structural dividers. Buttons and fields retain contrasting outlines.
 
-Home, Video, Render and Settings share a navigation rail and top bar. The bar shows the breadcrumb, **Ask the agent or run a command… ⌘K**, agent state and the budget. A spend of 240,000 USD millionths against a limit of 1,000,000 displays **$0.24 / $1.00** with a meter. The Render and Settings placeholders offer **Back to video** or **Back to Home**.
+Home, Video, Render and Settings share a navigation rail and top bar. The bar shows the breadcrumb, **Ask the agent or run a command… ⌘K**, agent state, the budget and a connection pill labeled Connected, Reconnecting, Expired, or Disconnected. A spend of 240,000 USD millionths against a limit of 1,000,000 displays **$0.24 / $1.00** with a meter. The Render and Settings placeholders offer **Back to video** or **Back to Home**.
+
+**Studio options** opens over the page and contains the Appearance selector and the Shortcuts button. **Go to Appearance** opens the same disclosure and focuses the selector. The Shortcuts dialog returns focus to its button on Close or Escape, leaving the disclosure open.
+
+Project feedback stacks at the bottom right without moving the content. Reconnect and recovery are polite. Expiry, disconnect and command failures are assertive. Actions wrap at narrow widths and stay keyboard accessible in the scrollable stack. Dismiss or recover from a persistent error using **Retry** for failed refreshes or **Review latest version** for undo conflicts. The top bar owns **Retry** while the project has never loaded.
 
 Use Geist for the Studio UI, with 20 px page titles, 16 px section headings, 14 px body text and controls, 13 px secondary labels and 11 px captions at the default root size. Use weight 400 for regular text and 600 for emphasis. Use Geist Mono with tabular figures for frame, time and cost readouts. The project Theme controls typography inside the preview.
 
@@ -69,7 +73,7 @@ The preview bar wraps in reading order. Its icons shuttle backward, step back, p
 
 ```text
 +------------------------------------------------------------------------------------+
-| [Project Home] [Back to video]  Launch Teaser  [Render Queue] [Dark v] [Shortcuts] |
+| [Project Home] [Back to video]  Launch Teaser  [Render Queue] [Studio options v] |
 +---------------+----------------------------------+---------------------------------+
 | Scenes        | Script                           | Preview                         |
 | [Intro]       | Product                          | +---------------------+         |
@@ -88,7 +92,7 @@ The preview bar wraps in reading order. Its icons shuttle backward, step back, p
 
 ```text
 +-----------------------------------------------------------------------------+
-| [Project Home]  Render Queue                           [Dark v] [Shortcuts] |
+| [Project Home]  Render Queue                           [Studio options v] |
 +-----------------------------------------------------------------------------+
 | Video [Launch Teaser v]  File type [MP4 v]  [Advanced >]  [Start render]    |
 |                                                                             |
