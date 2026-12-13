@@ -40,7 +40,7 @@ const alignmentSchema = z.object({
 });
 const responseSchema = z.object({
 	audio_base64: z.string().min(1),
-	alignment: z.unknown(),
+	alignment: z.unknown().optional(),
 });
 
 function toWordTimings(

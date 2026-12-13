@@ -256,6 +256,7 @@ export class GenerateNarrationUseCase {
 			await this.generate(
 				batch,
 				input.videoSlug,
+				plan,
 				spending,
 				ceiling ?? estimate,
 				{ ...scope, confirm },
@@ -300,6 +301,7 @@ export class GenerateNarrationUseCase {
 	private async generate(
 		jobs: readonly Job[],
 		videoSlug: string,
+		plan: readonly ScenePlan[],
 		spending: Spending,
 		maxCost: Cost,
 		scope: VoiceScope,
@@ -348,6 +350,17 @@ export class GenerateNarrationUseCase {
 				}
 				if (scope.signal?.aborted) throw providerError("cancelled");
 				const permit = pending.get(job.key);
+				if (permit && !source) {
+					// Another scene may have published this generation before we reserved it.
+					for (const { scene, ref, work } of plan) {
+						if (work || scene.narration !== job.request.narration) continue;
+						source = reusableClip(this.clips.read(ref).clip, job.key, job.estimate);
+						if (source) {
+							completed.set(scene.id, source);
+							break;
+						}
+					}
+				}
 				if (source) {
 					if (permit) {
 						await spending.release.execute(permit.callId);

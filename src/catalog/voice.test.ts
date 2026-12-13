@@ -113,7 +113,7 @@ describe("voice command", () => {
 		expect(ledgerFile.trim().split("\n").map((line) => JSON.parse(line).usage.credits)).toEqual([5, 5]);
 	});
 
-	it("reuses paid audio while ignoring timing words that were edited out of the narration", async () => {
+	it.each(["incorrect", "missing"])("reuses paid audio when the sidecar timings are %s", async (timings) => {
 		const fixture = elevenLabsSpeechFixture(async () => Response.json({
 			audio_base64: elevenLabsWaveBase64(),
 			alignment: {
@@ -129,13 +129,72 @@ describe("voice command", () => {
 		await voice.run(options, scope);
 		const sidecar = join(audio, "narration-scene-0.json");
 		const metadata = JSON.parse(await readFile(sidecar, "utf8"));
-		metadata.wordTimings[0].word = "Bye";
+		if (timings === "missing") delete metadata.wordTimings;
+		else metadata.wordTimings[0].word = "Bye";
 		await writeFile(sidecar, JSON.stringify(metadata));
 		await expect(voice.run(options, scope)).resolves.toMatchObject({
 			estimate: 0,
 			result: { clips: [{ sceneId: "scene-0", timingWarning: "unavailable" }] },
 		});
 		expect(fixture.fetcher).toHaveBeenCalledTimes(1);
+	});
+
+	it("reuses a paid WAV when ElevenLabs omits alignment", async () => {
+		const fixture = elevenLabsSpeechFixture(async () => Response.json({
+			audio_base64: elevenLabsWaveBase64(),
+		}, { headers: { "character-cost": "2" } }));
+		const voice = composeVoice(undefined, fixture.open);
+		const options = { ...input, elevenlabsVoice: "6WwXjDDEMyNmFG95zycZ" };
+		const scope = { project, configuration, confirm: async () => true };
+		await script("Hi");
+
+		await expect(voice.run(options, scope)).resolves.toMatchObject({
+			estimate: 160,
+			result: { clips: [{ timingWarning: "unavailable" }] },
+		});
+		expect((await readFile(join(audio, "narration-scene-0.wav"))).toString("base64"))
+			.toBe(elevenLabsWaveBase64());
+		await expect(voice.run(options, scope)).resolves.toMatchObject({
+			estimate: 0,
+			result: { clips: [{ timingWarning: "unavailable" }] },
+		});
+		expect(fixture.fetcher).toHaveBeenCalledTimes(1);
+		const lines = (await readFile(join(project, ".mds/costs.jsonl"), "utf8")).trim().split("\n");
+		expect(lines.map((line) => JSON.parse(line))).toMatchObject([
+			{ outcome: "succeeded", actualCost: 160 },
+		]);
+	});
+
+	it("reuses a matching scene completed by another run during confirmation", async () => {
+		const fixture = elevenLabsSpeechFixture(async () => Response.json({
+			audio_base64: elevenLabsWaveBase64(),
+			alignment: null,
+		}, { headers: { "character-cost": "2" } }));
+		const voice = composeVoice(undefined, fixture.open);
+		const options = { ...input, elevenlabsVoice: "6WwXjDDEMyNmFG95zycZ" };
+		await script("Hi", "Hi");
+
+		const result = await voice.run({ ...options, sceneId: "scene-1" }, {
+			project,
+			configuration,
+			confirm: async () => {
+				await voice.run({ ...options, sceneId: "scene-0" }, {
+					project, configuration, confirm: async () => true,
+				});
+				return true;
+			},
+		});
+		expect(fixture.fetcher).toHaveBeenCalledTimes(1);
+		expect(result.result?.clips).toMatchObject([{ sceneId: "scene-1", startSeconds: 1 }]);
+		const first = JSON.parse(await readFile(join(audio, "narration-scene-0.json"), "utf8"));
+		const second = JSON.parse(await readFile(join(audio, "narration-scene-1.json"), "utf8"));
+		expect(second).toEqual(first);
+		const lines = (await readFile(join(project, ".mds/costs.jsonl"), "utf8")).trim().split("\n");
+		expect(lines.map((line) => JSON.parse(line))).toMatchObject([
+			{ outcome: "succeeded", actualCost: 160, callId: first.callId },
+		]);
+		expect(await composeSpending(project, configuration).costs.execute())
+			.toMatchObject({ total: 160, reserved: 0, openCalls: [] });
 	});
 
 	it("rejects oversized ElevenLabs narration before reserving any scene", async () => {

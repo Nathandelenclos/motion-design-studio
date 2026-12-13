@@ -66,7 +66,7 @@ const metadataSchema = z.strictObject({
 				Object.values(units).some((amount) => amount !== undefined),
 			),
 	}),
-	wordTimings: z.unknown(),
+	wordTimings: z.unknown().optional(),
 	timingWarning: z.enum(["adjusted", "unavailable"]).optional(),
 	size: z.int().positive(),
 	sha256: z.string(),
