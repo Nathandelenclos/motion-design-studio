@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CommandError } from "../../catalog/command.js";
+import { NarrationError } from "../application/narration-error.js";
 import { NarrationRequestError } from "../application/ports/speech-synthesizer.js";
 import type { GenerateNarrationUseCase } from "../application/use-cases/generate-narration.js";
 
@@ -39,7 +40,9 @@ function parseInput(input: unknown) {
 	return parsed.data;
 }
 
-function mapRequestError(error: unknown): never {
+function mapNarrationError(error: unknown): never {
+	if (error instanceof NarrationError)
+		throw new CommandError(error.code, error.message);
 	if (error instanceof NarrationRequestError)
 		throw new CommandError("invalid-input", error.message);
 	throw error;
@@ -76,7 +79,7 @@ export function voiceCommand(
 			const { videoSlug } = parseInput(input);
 			const { plan, estimate } = await openNarration(scope)
 				.prepare(videoSlug, scope)
-				.catch(mapRequestError);
+				.catch(mapNarrationError);
 			const overwrites = plan.flatMap(({ target, work }) =>
 				work && target && target.revision !== null
 					? [
@@ -94,7 +97,7 @@ export function voiceCommand(
 			return outputSchema.parse(
 				await openNarration(scope)
 					.execute(parseInput(input), scope)
-					.catch(mapRequestError),
+					.catch(mapNarrationError),
 			);
 		},
 	};

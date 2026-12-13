@@ -62,7 +62,7 @@ describe("the project spending guard", () => {
 		const dispatch = async (call: ReturnType<typeof request>) => {
 			const [permit] = await guard.reserve.execute([call], confirmed);
 			await permit.consume();
-			await guard.settle.execute(permit.callId, "succeeded", await send());
+			await guard.settle.execute(permit.callId, "succeeded", { usage: await send() });
 		};
 
 		await dispatch(request());
@@ -134,8 +134,8 @@ describe("the project spending guard", () => {
 		const before = await guard.costs.execute();
 		await expect(
 			guard.settle.execute(permit.callId, "succeeded", {
-				characters: -1,
-			} as Usage),
+				usage: { characters: -1 } as Usage,
+			}),
 		).rejects.toMatchObject({ code: "internal" });
 		expect(await guard.costs.execute()).toEqual(before);
 	});
@@ -243,9 +243,9 @@ describe("the project spending guard", () => {
 			await guard.settle.execute(
 				permit.callId,
 				"succeeded",
-				readUsage({
+				{ usage: readUsage({
 					characters: 12,
-				}),
+				}) },
 			);
 			const ledger = await readFile(
 				join(project, ".mds", "costs.jsonl"),
@@ -463,7 +463,7 @@ describe("claim boundaries", () => {
 		await guard.settle.execute(
 			permit.callId,
 			"succeeded",
-			readUsage({ seconds: 0.5 }),
+			{ usage: readUsage({ seconds: 0.5 }) },
 		);
 		expect((await guard.costs.execute()).reserved).toBe(0);
 	});

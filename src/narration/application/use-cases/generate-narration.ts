@@ -1,4 +1,3 @@
-import { CommandError } from "../../../catalog/command.js";
 import type { Permit, ProviderFailureKind } from "../../../providers/index.js";
 import {
 	type CheckScriptUseCase,
@@ -17,6 +16,7 @@ import {
 	readUsage,
 	type Spending,
 } from "../../../spending/index.js";
+import { NarrationError } from "../narration-error.js";
 import { wavDurationSeconds } from "../../domain/wav-duration.js";
 import type {
 	NarrationClip,
@@ -57,6 +57,10 @@ type ScenePlan = Readonly<{
 }>;
 type Job = Work & { scenes: ScenePlan[]; cached?: NarrationClip };
 
+function reusableClip(clip: NarrationClip | undefined, key: GenerationKey, estimate: Cost) {
+	return clip?.generationKey === key && clip.usage.cost <= estimate ? clip : undefined;
+}
+
 const failureMessages: Record<ProviderFailureKind, string> = {
 	"missing-key": "The narration provider credential is missing.",
 	"key-rejected": "The narration provider rejected its credential.",
@@ -72,7 +76,7 @@ const failureMessages: Record<ProviderFailureKind, string> = {
 function providerError(
 	kind: ProviderFailureKind,
 	provider?: ProviderId,
-): CommandError {
+): NarrationError {
 	const code =
 		kind === "uncertain"
 			? "provider-outcome-uncertain"
@@ -83,7 +87,18 @@ function providerError(
 		kind === "missing-key" && provider === "openai"
 			? "Set OPENAI_API_KEY to generate OpenAI narration."
 			: failureMessages[kind];
-	return new CommandError(code, message);
+	return new NarrationError(code, message);
+}
+
+async function rejectOverruns(
+	spending: Spending,
+	jobs: readonly Job[],
+	clips: Iterable<NarrationClip>,
+) {
+	const keys = new Set(jobs.map((job) => job.key));
+	for (const clip of clips) keys.add(clip.generationKey);
+	const overruns = await spending.recover.execute();
+	if (overruns.some((key) => keys.has(key))) throw providerError("refused-request");
 }
 
 export class GenerateNarrationUseCase {
@@ -104,7 +119,7 @@ export class GenerateNarrationUseCase {
 			).scenes;
 		} catch (error) {
 			if (error instanceof ScriptError) {
-				throw new CommandError(
+				throw new NarrationError(
 					error.code,
 					"Could not validate the video's script. Run the script command for details.",
 				);
@@ -122,7 +137,7 @@ export class GenerateNarrationUseCase {
 			if (!this.synth) {
 				if (target.clip?.request.narration === scene.narration)
 					return { scene, ref, target };
-				throw new CommandError(
+				throw new NarrationError(
 					"provider-failed",
 					"No narration provider is configured.",
 				);
@@ -135,10 +150,7 @@ export class GenerateNarrationUseCase {
 			};
 			const key = narrationKey(this.synth, request);
 			const estimate = cost(this.synth.estimate(request));
-			if (
-				target.clip?.generationKey === key &&
-				target.clip.usage.cost <= estimate
-			)
+			if (reusableClip(target.clip, key, estimate))
 				return { scene, ref, target };
 			return { scene, ref, target, work: { request, key, estimate } };
 		});
@@ -185,7 +197,7 @@ export class GenerateNarrationUseCase {
 			const ceiling =
 				input.maxCost === undefined ? undefined : cost(input.maxCost);
 			if (ceiling !== undefined && estimate > ceiling) {
-				throw new CommandError(
+				throw new NarrationError(
 					"confirmation-required",
 					"The narration estimate exceeds --max-cost.",
 				);
@@ -198,7 +210,7 @@ export class GenerateNarrationUseCase {
 					: [],
 			);
 			if (replacements.length && (!confirm || entryPoint !== "cli")) {
-				throw new CommandError(
+				throw new NarrationError(
 					"confirmation-required",
 					"Replacing paid narration requires confirmation in a terminal.",
 				);
@@ -209,12 +221,12 @@ export class GenerateNarrationUseCase {
 					? `${quote} Replace ${replacements.join(", ")}?`
 					: quote;
 				if (!(await confirm(message)))
-					throw new CommandError(
+					throw new NarrationError(
 						"confirmation-required",
 						"Narration generation was declined.",
 					);
 			} else if (needsPayment && ceiling === undefined) {
-				throw new CommandError(
+				throw new NarrationError(
 					"confirmation-required",
 					"Set --max-cost for unattended narration.",
 				);
@@ -224,23 +236,14 @@ export class GenerateNarrationUseCase {
 				JSON.stringify(refreshed) !==
 				JSON.stringify(plan.map(({ scene }) => scene))
 			) {
-				throw new CommandError(
+				throw new NarrationError(
 					"conflict",
 					"The script changed. Run voice again to review the new estimate.",
 				);
 			}
 			if (scope.signal?.aborted) throw providerError("cancelled");
 			const spending = this.openSpending();
-			const overruns = await spending.recover.execute();
-			if (
-				overruns.some(
-					(key) =>
-						batch.some((job) => job.key === key) ||
-						[...completed.values()].some((clip) => clip.generationKey === key),
-				)
-			) {
-				throw providerError("refused-request");
-			}
+			await rejectOverruns(spending, batch, completed.values());
 			await this.generate(
 				batch,
 				input.videoSlug,
@@ -250,14 +253,7 @@ export class GenerateNarrationUseCase {
 				completed,
 			);
 		} else if (completed.size > 0) {
-			const overruns = await this.openSpending().recover.execute();
-			if (
-				[...completed.values()].some((clip) =>
-					overruns.includes(clip.generationKey),
-				)
-			) {
-				throw providerError("refused-request");
-			}
+			await rejectOverruns(this.openSpending(), [], completed.values());
 		}
 
 		for (const clip of completed.values()) {
@@ -266,7 +262,7 @@ export class GenerateNarrationUseCase {
 				observed?.callId !== clip.callId ||
 				observed.generationKey !== clip.generationKey
 			) {
-				throw new CommandError(
+				throw new NarrationError(
 					"conflict",
 					"A narration artifact changed. Run voice again to check the clips.",
 				);
@@ -329,14 +325,12 @@ export class GenerateNarrationUseCase {
 				const targets: { ref: NarrationScene; revision: string | null }[] = [];
 				for (const { scene, ref, target } of job.scenes) {
 					const current = this.clips.read(ref);
-					if (
-						current.clip?.generationKey === job.key &&
-						current.clip.usage.cost <= job.estimate
-					) {
-						source = current.clip;
-						completed.set(scene.id, current.clip);
+					const cached = reusableClip(current.clip, job.key, job.estimate);
+					if (cached) {
+						source = cached;
+						completed.set(scene.id, cached);
 					} else if (current.revision !== target?.revision) {
-						throw new CommandError(
+						throw new NarrationError(
 							"conflict",
 							"A narration artifact changed. Run voice again to review the new targets.",
 						);
@@ -414,9 +408,7 @@ export class GenerateNarrationUseCase {
 			await spending.settle.execute(
 				permit.callId,
 				result.kind,
-				undefined,
-				undefined,
-				result.kind !== "uncertain",
+				{ beforeGeneration: result.kind !== "uncertain" },
 			);
 			throw providerError(result.kind, synth.provider);
 		}
@@ -437,8 +429,7 @@ export class GenerateNarrationUseCase {
 			await spending.settle.execute(
 				permit.callId,
 				"refused-request",
-				usage,
-				actualCost,
+				{ usage, actualCost },
 			);
 			throw providerError("refused-request");
 		}
@@ -448,10 +439,9 @@ export class GenerateNarrationUseCase {
 			await spending.settle.execute(
 				permit.callId,
 				"refused-request",
-				usage,
-				actualCost,
+				{ usage, actualCost },
 			);
-			throw new CommandError(
+			throw new NarrationError(
 				"provider-failed",
 				"The provider charged for narration but returned invalid audio.",
 			);
@@ -474,8 +464,8 @@ export class GenerateNarrationUseCase {
 				completed.set(ref.sceneId, clip);
 			}
 		} catch (error) {
-			if (error instanceof CommandError) throw error;
-			throw new CommandError(
+			if (error instanceof NarrationError) throw error;
+			throw new NarrationError(
 				"check-failed",
 				"The provider charged for narration but the clip could not be published.",
 			);
@@ -483,8 +473,7 @@ export class GenerateNarrationUseCase {
 			await spending.settle.execute(
 				permit.callId,
 				"succeeded",
-				usage,
-				actualCost,
+				{ usage, actualCost },
 			);
 		}
 	}

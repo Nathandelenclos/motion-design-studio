@@ -21,9 +21,11 @@ export class SettlePaidCallUseCase {
 	execute(
 		id: string,
 		outcome: Outcome,
-		usage?: Usage,
-		actualCost?: Cost,
-		beforeGeneration = false,
+		{ usage, actualCost, beforeGeneration = false }: Readonly<{
+			usage?: Usage;
+			actualCost?: Cost;
+			beforeGeneration?: boolean;
+		}> = {},
 	) {
 		const { store, process } = this.#claims;
 		return store.withProjectLock(() => {

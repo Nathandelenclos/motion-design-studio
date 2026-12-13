@@ -1,7 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { CommandError } from "./command.js";
 import {
   GenerateNarrationUseCase,
   type SpeechSynthesizer,
@@ -47,11 +46,18 @@ const documents = new NodeDocumentWriter();
 const writeDocument = new WriteProjectDocumentUseCase(documents);
 const checkScript = new CheckScriptUseCase(new NodeScriptReader());
 
+function narrationFiles(project: string, configuration = join(homedir(), ".motion-design-studio")) {
+  let store: FileSpendingStore | undefined;
+  const projectStore = () => (store ??= new FileSpendingStore(project, configuration));
+  const clips = new NodeNarrationClips(project, (operation) =>
+    projectStore().withProjectLock(operation),
+  );
+  return { clips, projectStore };
+}
+
 export function composeVoice(synthesizer?: SpeechSynthesizer) {
-  return voiceCommand(({ project, configuration = join(homedir(), ".motion-design-studio") }) => {
-    const clips = new NodeNarrationClips(project);
-    let store: FileSpendingStore | undefined;
-    const projectStore = () => (store ??= new FileSpendingStore(project, configuration));
+  return voiceCommand(({ project, configuration }) => {
+    const { clips, projectStore } = narrationFiles(project, configuration);
     const lookup: PaidOutputLookup = async ({
       provider,
       command,
@@ -68,30 +74,21 @@ export function composeVoice(synthesizer?: SpeechSynthesizer) {
     };
     return new GenerateNarrationUseCase(
       checkScript,
-      {
-        read: clips.read,
-        async publish(clip, audio, revision) {
-          const published = await projectStore().withProjectLock(() =>
-            clips.publish(clip, audio, revision),
-          );
-          if (!published)
-            throw new CommandError("conflict", "A narration artifact changed before publication.");
-          return published;
-        },
-      },
+      clips,
       synthesizer,
       () => createSpending(projectStore(), projectStore(), lookup),
     );
   });
 }
 
-export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"] = (input) =>
-  new PrepareVideoCompositionsUseCase(
+export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"] = (input) => {
+  const { clips } = narrationFiles(input.projectDirectory);
+  return new PrepareVideoCompositionsUseCase(
     new NodeVideoFiles(),
     checkScript,
     (videoSlug, sceneId, narration) => {
       try {
-        const { clip } = new NodeNarrationClips(input.projectDirectory).read({
+        const { clip } = clips.read({
           videoSlug,
           sceneId,
         });
@@ -101,6 +98,7 @@ export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"
       }
     },
   ).execute(input);
+};
 
 export const commands = {
   render: renderCommand(new RenderVideoUseCase(prepareVideoCompositions, new RemotionVideoRenderer())),

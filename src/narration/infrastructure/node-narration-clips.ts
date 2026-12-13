@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { CommandError } from "../../catalog/command.js";
+import { NarrationError } from "../application/narration-error.js";
 import { cost, readGenerationKey, readProviderId } from "../../shared/index.js";
 import { readUsage } from "../../spending/index.js";
 import type {
@@ -72,7 +72,7 @@ const metadataSchema = z.strictObject({
 
 type Artifact = { revision: string; bytes?: Buffer };
 const blocked = () =>
-	new CommandError(
+	new NarrationError(
 		"forbidden",
 		"Narration artifacts must be ordinary files inside the project.",
 	);
@@ -101,7 +101,7 @@ function readArtifact(path: string, limit: number): Artifact | undefined {
 			offset += read;
 		}
 		if (offset !== current.size)
-			throw new CommandError(
+			throw new NarrationError(
 				"conflict",
 				"A narration artifact changed while being read.",
 			);
@@ -163,8 +163,11 @@ function readClip(
 	}
 }
 
-export class NodeNarrationClips implements Pick<NarrationClips, "read"> {
-	constructor(private readonly project: string) {}
+export class NodeNarrationClips implements NarrationClips {
+	constructor(
+		private readonly project: string,
+		private readonly withProjectLock: <T>(operation: () => T) => Promise<T>,
+	) {}
 
 	#directory(videoSlug: string): string {
 		if (!safeVideoSlug.test(videoSlug) || /\s/.test(videoSlug)) throw blocked();
@@ -206,7 +209,15 @@ export class NodeNarrationClips implements Pick<NarrationClips, "read"> {
 		};
 	}
 
-	publish(
+	publish: NarrationClips["publish"] = async (clip, audio, revision) => {
+		const published = await this.withProjectLock(() => this.#replace(clip, audio, revision));
+		if (!published) {
+			throw new NarrationError("conflict", "A narration artifact changed before publication.");
+		}
+		return published;
+	};
+
+	#replace(
 		clip: Omit<NarrationClip, "path" | "durationSeconds">,
 		source: Uint8Array | NarrationClip,
 		revision: string | null,
