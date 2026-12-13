@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { composeStudio } from "../../catalog/compose.js";
+import { studioRenderQueueSchema } from "../../render/interface/render-queue-wire.js";
 
 type Commands = ReturnType<typeof composeStudio>["commands"];
 type Input<Name extends keyof Commands> = z.input<Commands[Name]["inputSchema"]>;
@@ -14,6 +15,7 @@ export type ScriptSnapshot = Result<"studio-script">;
 export type EditScene = Input<"script-write">;
 export type Comments = Result<"comments">;
 export type AddComment = Input<"comments-add">;
+export type RenderQueue = Result<"render-queue">;
 
 export class StudioCommandFailure extends Error {}
 
@@ -101,6 +103,15 @@ export function studioClient(token: string) {
     ): Promise<VideoStatus> {
       return this.command("studio-video-status", { videoSlug }, signal);
     },
+    startRender(videoSlug: string, signal?: AbortSignal, approval?: string) {
+      return this.command("render-start", { videoSlug }, signal, approval);
+    },
+    cancelRender(id: Input<"render-cancel">["id"], signal?: AbortSignal) {
+      return this.command("render-cancel", { id }, signal);
+    },
+    async readRenderQueue(signal?: AbortSignal): Promise<RenderQueue> {
+      return studioRenderQueueSchema.parse(await this.command("render-queue", {}, signal));
+    },
     async watchAgent(signal: AbortSignal, receive: (data: unknown) => void) {
       const response = await fetch("/api/events?agent=1", { headers: authorization, signal });
       if (response.status === 401) throw new StudioCommandFailure(expiredMessage);
@@ -113,13 +124,22 @@ export function studioClient(token: string) {
       signal: AbortSignal,
       refresh: (event: "change" | "comments") => void,
       status: (state: ConnectionState) => void,
+      receiveQueue?: (snapshot: RenderQueue) => void,
     ) {
       let failures = 0;
+      let revision = -1;
       while (!signal.aborted) {
+        const connection = new AbortController();
+        const connectionSignal = AbortSignal.any([signal, connection.signal]);
+        const receiveSnapshot = (snapshot: RenderQueue) => {
+          if (connectionSignal.aborted || snapshot.revision <= revision) return;
+          revision = snapshot.revision;
+          receiveQueue?.(snapshot);
+        };
         try {
           const response = await fetch("/api/events", {
             headers: authorization,
-            signal,
+            signal: connectionSignal,
           });
           if (response.status === 401) return status("expired");
           if (
@@ -129,7 +149,14 @@ export function studioClient(token: string) {
           ) {
             return status("disconnected");
           }
-          await readEvents(response, (event) => {
+          if (response.ok && receiveQueue) {
+            void this.readRenderQueue(connectionSignal).then(receiveSnapshot).catch(() => connection.abort());
+          }
+          await readEvents(response, (event, data) => {
+            if (event === "render-queue" && receiveQueue) {
+              const snapshot = studioRenderQueueSchema.safeParse(JSON.parse(data));
+              if (snapshot.success) receiveSnapshot(snapshot.data);
+            }
             if (event !== "change" && event !== "comments") return;
             failures = 0;
             status("connected");
@@ -137,6 +164,8 @@ export function studioClient(token: string) {
           });
         } catch {
           if (signal.aborted) return;
+        } finally {
+          connection.abort();
         }
         if (signal.aborted) return;
         if (++failures > 3) return status("disconnected");

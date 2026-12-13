@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve, type ServerType } from "@hono/node-server";
-import { composeStudio, previewBundler } from "../../catalog/compose.js";
+import { composeStudio, previewBundler, type GuardedRenderJobRenderer } from "../../catalog/compose.js";
 import { createPreviewApp, createStudioApp } from "./apps.js";
 import { PreviewBundles } from "./preview-bundles.js";
 import { createStartFile } from "./start-file.js";
@@ -56,6 +56,7 @@ export async function listenOnLoopback() {
 export async function startStudio(
   project: string,
   configuration = join(homedir(), ".motion-design-studio"),
+  renderer?: GuardedRenderJobRenderer,
 ) {
   const root = await realpath(project);
   if (!(await stat(join(root, "motion.json")).catch(() => undefined))?.isFile()) {
@@ -72,6 +73,7 @@ export async function startStudio(
   let start: Awaited<ReturnType<typeof createStartFile>> | undefined;
   let bundles: PreviewBundles | undefined;
   let agent: ReturnType<typeof composeStudio>["agent"] | undefined;
+  let renderQueue: ReturnType<typeof composeStudio>["renderQueue"];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closing: Promise<void> | undefined;
 
@@ -79,7 +81,7 @@ export async function startStudio(
     (closing ??= (async () => {
       clearTimeout(timer);
       controller.abort();
-      await Promise.all([agent?.close(), studio?.close(), preview?.close()]);
+      await Promise.all([renderQueue?.shutdown(), agent?.close(), studio?.close(), preview?.close()]);
       await bundles?.settled();
       await Promise.all([start?.remove(), rm(work, { recursive: true, force: true })]);
     })());
@@ -96,7 +98,7 @@ export async function startStudio(
         await copyFile(beside("./preview.css"), join(directory, "public", "preview.css"));
       },
     );
-    const { commands, watch, record, agent: studioAgent } = composeStudio(
+    const { commands, watch, record, agent: studioAgent, renderQueue: launchQueue, renderEvents } = composeStudio(
       root,
       configuration,
       bundles.prepare.bind(bundles),
@@ -106,8 +108,11 @@ export async function startStudio(
           time: new Date().toISOString(), entryPoint: "studio-agent", session, decision,
         })),
       },
+      undefined,
+      renderer && { renderer },
     );
     agent = studioAgent;
+    renderQueue = launchQueue;
     start = await createStartFile(studio.origin, token);
     const { Internals } = await import("remotion");
     // Match the exact stylesheet injected by the pinned Player.
@@ -135,8 +140,12 @@ export async function startStudio(
         authenticated: start.remove,
         subscribeAgent: agent.subscribe.bind(agent),
         signal: controller.signal,
-        trace: (command, decision, outcome, invocationId) =>
-          record({ invocation: invocationId ?? invocation, command, decision, outcome }),
+        renderEvents,
+        async trace(command, decision, outcome, invocationId) {
+          if (launchQueue || command !== "render-start") {
+            await record({ invocation: invocationId ?? invocation, command, decision, outcome });
+          }
+        },
       }).fetch,
     );
     watch((change) => {

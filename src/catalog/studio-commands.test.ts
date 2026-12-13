@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPreviewMessage, receiveMessage, studioMessage } from "../studio/protocol.js";
+import { studioAgentReads } from "../mcp/project-scope.js";
 import { commands as cliCommands, composeInit, composeMcpCatalog, composeRenderJobQueue, composeSpending, composeStudio, readPaidCall } from "./compose.js";
 
 const temporary: string[] = [];
@@ -123,7 +124,20 @@ describe("Studio project commands", () => {
     const { commands } = composeStudio("/missing/project", "/missing/config", vi.fn());
     expect(commands).not.toHaveProperty("check");
     expect(commands).not.toHaveProperty("render");
-    expect(commands).not.toHaveProperty("render-start");
+    const queueCommands = ["render-start", "render-cancel", "render-queue"];
+    const mcp = composeMcpCatalog("/missing/project").tools.map(({ name }) => name);
+    for (const name of queueCommands) {
+      expect(commands).toHaveProperty(name);
+      expect(cliCommands).not.toHaveProperty(name);
+      expect(mcp).not.toContain(name);
+      expect(studioAgentReads).not.toContain(name);
+    }
+    expect(mcp).not.toContain("render");
+    expect(mcp).not.toContain("check");
+    expect(studioAgentReads).not.toContain("render");
+    expect(studioAgentReads).not.toContain("check");
+    expect(cliCommands).toHaveProperty("render");
+    expect(cliCommands).toHaveProperty("check");
   });
 
   it("uses the registered video metadata and keeps exact scene boundaries", async () => {

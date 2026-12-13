@@ -15,6 +15,40 @@ import {
   type VideoComposition,
 } from "../application/use-cases/prepare-video-compositions.js";
 import type { RenderVideoUseCase } from "../application/use-cases/render-video.js";
+import type { CancelRenderJobUseCase } from "../application/use-cases/cancel-render-job.js";
+import type { ReadRenderQueueUseCase } from "../application/use-cases/read-render-queue.js";
+import { studioRenderJobId, studioRenderQueueSchema } from "./render-queue-wire.js";
+
+export { studioRenderQueueLimits } from "./render-queue-wire.js";
+
+export function studioRenderQueueCommands(cancel: CancelRenderJobUseCase, read: ReadRenderQueueUseCase) {
+  const empty = z.strictObject({});
+  return {
+    "render-cancel": {
+      requiresOrigin: true,
+      ...studioCommand(
+        "Cancel a render job from this launch", ["runs-code"], z.strictObject({ id: studioRenderJobId }),
+        z.strictObject({ status: z.enum(["canceled", "cancel-requested", "unchanged"]) }),
+        async (input) => {
+          const status = cancel.execute(input);
+          if (status === "unknown-job") throw new CommandError("not-found", "Render job not found.");
+          return { status };
+        },
+      ),
+    },
+    "render-queue": {
+      requiresOrigin: true,
+      description: "Read the render queue",
+      effects: ["read"] as const,
+      inputSchema: empty,
+      outputSchema: studioRenderQueueSchema,
+      async run(input: unknown) {
+        if (!empty.safeParse(input).success) throw new CommandError("invalid-input", "Invalid command input.");
+        return studioRenderQueueSchema.parse({ schemaVersion: 1, ...read.execute() });
+      },
+    },
+  };
+}
 
 const inputSchema = z.strictObject({
   videoSlug: z.string().max(255).regex(compositionIdPattern),

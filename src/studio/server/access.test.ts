@@ -1,11 +1,11 @@
-import { copyFile, link, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { copyFile, link, lstat, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { type RequestOptions, request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStudioApp, createPreviewApp } from "./apps.js";
-import { commands as cliCommands, composeInit, composeRenderJobQueue, composeRenderStart, composeStudio, composeVoice, previewBundler, type GuardedRenderJobRenderer } from "../../catalog/compose.js";
+import { commands as cliCommands, composeInit, composeStudio, composeVoice, previewBundler, type GuardedRenderJobRenderer } from "../../catalog/compose.js";
 import { studioSettingsCommand } from "../../catalog/studio-settings.js";
 import { FakeSpeechSynthesizer } from "../../../test/fixtures/fake-speech-synthesizer.js";
 import { writeRenderReceiptFixture } from "../../../test/fixtures/render-receipt.js";
@@ -13,6 +13,11 @@ import { PreviewBundles } from "./preview-bundles.js";
 import { listenOnLoopback, startStudio } from "./start.js";
 import { createStartFile } from "./start-file.js";
 import { z } from "zod";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, lstat: vi.fn(actual.lstat) };
+});
 
 const studio = "http://127.0.0.1:3100";
 const preview = "http://127.0.0.1:3101";
@@ -53,7 +58,6 @@ describe("Studio render start approval", () => {
   const receipt = "videos/demo/render-receipts/demo.mp4.json";
   const original = Buffer.of(0, 13, 10, 4);
   const replacement = Buffer.of(9, 0, 13, 10);
-  const limits = { queued: 1, recent: 1 };
   const issued = 1_000;
   let time: number;
   let project: string;
@@ -62,25 +66,23 @@ describe("Studio render start approval", () => {
   let renderer: GuardedRenderJobRenderer;
 
   function launch() {
-    const queue = composeRenderJobQueue(project, renderer, limits);
     const now = () => time;
-    const command = composeRenderStart(queue, now);
+    const { commands, renderQueue: queue, renderEvents } = composeStudio(project, project, vi.fn(), undefined, undefined, { renderer, now });
+    if (!queue || !renderEvents) throw new Error("Render queue unavailable in fixture.");
     const server = createStudioApp({
       origin: studio, previewOrigin: preview, token, appDirectory: project,
       changes: new EventTarget(), authenticated: async () => {},
-      commands: { "render-start": command, "other-render-command": command },
-      now,
+      commands: { ...commands, "other-render-command": commands["render-start"] },
+      now, renderEvents,
     });
+    const headers = { Host: new URL(studio).host, Origin: studio, Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+    const request = (path: string, input?: unknown, overrides: HeadersInit = headers) =>
+      server.request(`${studio}/api/${path}`, input === undefined
+        ? { headers: overrides }
+        : { method: "POST", headers: overrides, body: JSON.stringify(input) });
     const post = (approval?: string, videoSlug = "demo", commandName = "render-start") =>
-      server.request(`${studio}/api/commands/${commandName}`, {
-        method: "POST",
-        headers: {
-          Host: "127.0.0.1:3100", Origin: studio, Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json", ...(approval && { "X-Studio-Approval": approval }),
-        },
-        body: JSON.stringify({ videoSlug }),
-      });
-    return { post, queue };
+      request(`commands/${commandName}`, { videoSlug }, { ...headers, ...(approval && { "X-Studio-Approval": approval }) });
+    return { post, queue, request, headers, renderEvents };
   }
 
   async function write(path: string, contents: string | Buffer = original) {
@@ -242,6 +244,94 @@ describe("Studio render start approval", () => {
     expect((await app.post(undefined, "../demo")).status).toBe(400);
     expect(app.queue.snapshot().rendering).toBeNull();
     expect(renderer.render).not.toHaveBeenCalled();
+  });
+
+  it("uses the saved GIF target and cancels only jobs from this launch", async () => {
+    const path = "videos/demo/video.json";
+    await write(path, (await readFile(join(project, path), "utf8")).replace("h264", "gif"));
+    const start = await app.post();
+    expect(start.status).toBe(200);
+    const { id } = await start.json();
+    const fresh = launch();
+    const foreign = await fresh.request("commands/render-cancel", { id });
+    const unknown = await app.request("commands/render-cancel", { id: id.replace(/:1$/, ":2") });
+    expect([foreign.status, await foreign.json()]).toEqual([404, await unknown.json()]);
+    expect(unknown.status).toBe(404);
+    expect(await (await fresh.request("commands/render-queue", {})).json()).toEqual({
+      schemaVersion: 1, revision: 0, available: true, queued: [], rendering: null, recent: [],
+    });
+    await vi.waitFor(() => expect(renderer.render).toHaveBeenCalledOnce());
+    const snapshot = await (await app.request("commands/render-queue", {})).json();
+    expect(snapshot.rendering).toMatchObject({ id, target: "videos/demo/out/demo.gif", state: "rendering" });
+    expect(await (await app.request("commands/render-cancel", { id })).json()).toEqual({ status: "cancel-requested" });
+    release();
+    await vi.waitFor(() => expect(app.queue.snapshot().recent[0]?.state).toBe("canceled"));
+    expect(await readdir(join(project, "videos/demo"))).toEqual(["video.json"]);
+  });
+
+  it.each(["render-start", "render-cancel", "render-queue"])("requires exact Origin, Host and bearer on %s", async (name) => {
+    const { Origin: _origin, ...withoutOrigin } = app.headers;
+    for (const [headers, status] of [
+      [withoutOrigin, 403], [{ ...app.headers, Origin: preview }, 403],
+      [{ ...app.headers, Host: "localhost:3100" }, 403], [{ ...app.headers, Authorization: "Bearer foreign" }, 401],
+    ] as const) {
+      expect((await app.request(`commands/${name}`, {}, headers)).status).toBe(status);
+    }
+    expect(app.queue.revision).toBe(0);
+    expect(renderer.render).not.toHaveBeenCalled();
+  });
+
+  it("rejects caller-supplied paths and escaping target links before admission", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "mds-outside-"));
+    directories.push(outside);
+    await symlink(outside, join(project, "videos/demo/out"));
+    expect((await app.request("commands/render-start", { videoSlug: "demo", path: outside })).status).toBe(400);
+    expect((await app.request("commands/render-queue", { path: outside })).status).toBe(400);
+    expect((await app.request("commands/render-cancel", { id: "../demo:1" })).status).toBe(400);
+    expect((await app.post()).status).toBe(409);
+    expect(app.queue.revision).toBe(0);
+    expect(renderer.render).not.toHaveBeenCalled();
+    expect(await readdir(outside)).toEqual([]);
+  });
+
+  it("coalesces authenticated progress and releases the subscription on disconnect", async () => {
+    const subscribe = app.renderEvents.subscribe;
+    const unsubscribe = vi.fn();
+    using subscription = vi.spyOn(app.renderEvents, "subscribe").mockImplementation((listener) => {
+      const stop = subscribe(listener);
+      return () => { stop(); unsubscribe(); };
+    });
+    expect((await app.request("events", undefined, { ...app.headers, Authorization: "" })).status).toBe(401);
+    expect(subscription).not.toHaveBeenCalled();
+    let stream = (await app.request("events")).body?.getReader();
+    if (!stream) throw new Error("Expected event stream.");
+    const next = async () => Buffer.from((await stream?.read())?.value ?? []).toString();
+    try {
+      expect(await next()).toContain("event: change");
+      expect((await app.post()).status).toBe(200);
+      const fake = vi.mocked(renderer.render);
+      await vi.waitFor(() => expect(fake).toHaveBeenCalledOnce(), { interval: 1 });
+      const { reportProgress } = fake.mock.calls[0][0];
+      reportProgress({ phase: "rendering", percentage: 20 });
+      reportProgress({ phase: "rendering", percentage: 80 });
+      expect(await next()).toContain('"percentage":80');
+      await stream.cancel();
+      await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledOnce());
+      stream = (await app.request("events")).body?.getReader();
+      expect(await next()).toContain("event: change");
+      const reconnected = await app.request("commands/render-queue", {});
+      expect(await reconnected.json()).toMatchObject({ schemaVersion: 1, rendering: { progress: { percentage: 80 } } });
+      await settled("complete");
+      const terminal = await next();
+      expect(terminal).toContain("event: render-queue");
+      expect(terminal).toContain('"state":"complete"');
+      expect(terminal).toContain(`"path":"${media}"`);
+      expect(terminal).not.toContain(project);
+    } finally {
+      release();
+      await stream?.cancel();
+    }
+    await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(2));
   });
 });
 
@@ -835,6 +925,9 @@ describe("Studio loopback access", () => {
         "comments",
         "comments-add",
         "comments-resolve",
+        "render-cancel",
+        "render-queue",
+        "render-start",
         "script-write",
         "studio-budget",
         "studio-preview",
@@ -846,6 +939,20 @@ describe("Studio loopback access", () => {
         "studio-video-status",
         "voice",
       ]);
+      const send = (name: string, input: unknown) =>
+        loopbackRequest(new URL(`/api/commands/${name}`, session.origin), {
+          method: "POST",
+          headers: { Origin: session.origin, Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
+        }, JSON.stringify(input));
+      vi.mocked(lstat).mockClear();
+      const unavailable = await send("render-start", { videoSlug: "demo" });
+      expect(unavailable.status).toBe(409);
+      expect(JSON.parse(unavailable.body)).toEqual({ code: "conflict", message: "Studio rendering is unavailable." });
+      expect(lstat).not.toHaveBeenCalled();
+      expect(await readdir(project)).toEqual(["motion.json"]);
+      expect(JSON.parse((await send("render-queue", {})).body)).toEqual({
+        schemaVersion: 1, revision: 0, available: false, queued: [], rendering: null, recent: [],
+      });
       const render = await loopbackRequest(
         new URL("/api/commands/render", session.origin),
         {
@@ -861,6 +968,46 @@ describe("Studio loopback access", () => {
       ).toBe(200);
     } finally {
       await session.close();
+    }
+  });
+
+  it("cancels the launch's active job and waits for worker cleanup during shutdown", async () => {
+    const project = await realpath(await mkdtemp(join(tmpdir(), "mds-render-shutdown-")));
+    directories.push(project);
+    await writeFile(join(project, "motion.json"), "{}");
+    await mkdir(join(project, "videos/demo"), { recursive: true });
+    await writeFile(join(project, "videos/demo/video.json"), JSON.stringify({
+      $schema: "video", title: "Demo", render: { codec: "h264" }, format: { width: 1920, height: 1080 }, fps: 30,
+    }));
+    const cleanup = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<AbortSignal>();
+    const { close, origin, startFile } = await startStudio(project, project, {
+      async render({ signal, projectDirectory }) {
+        expect(projectDirectory).toBe(project);
+        entered.resolve(signal);
+        await cleanup.promise;
+        signal.throwIfAborted();
+      },
+    });
+    try {
+      const url = /url=([^"]+)/.exec(await readFile(startFile, "utf8"))?.[1];
+      if (!url) throw new Error("Missing Studio launch URL");
+      const response = await loopbackRequest(`${origin}/api/commands/render-start`, {
+        method: "POST",
+        headers: { Origin: origin, Authorization: `Bearer ${new URL(url).hash.slice(1)}`, "Content-Type": "application/json" },
+      }, '{"videoSlug":"demo"}');
+      expect(response.status).toBe(200);
+      const signal = await entered.promise;
+      const closed = vi.fn();
+      const closing = close().then(closed);
+      expect(signal.aborted).toBe(true);
+      await setImmediate();
+      expect(closed).not.toHaveBeenCalled();
+      cleanup.resolve();
+      await closing;
+    } finally {
+      cleanup.resolve();
+      await close();
     }
   });
 

@@ -53,6 +53,73 @@ describe("Studio connection", () => {
       "Could not reach Studio. Check that the project dev server is still running.",
     );
   });
+
+  it("refreshes the queue on reconnect and discards an older snapshot after a newer event", async () => {
+    const snapshot = (revision: number) => ({
+      schemaVersion: 1, revision, available: true, queued: [], rendering: null, recent: [],
+    });
+    const encoder = new TextEncoder();
+    const connection = () => {
+      let stream!: ReadableStreamDefaultController<Uint8Array>;
+      const response = new Response(new ReadableStream({ start(controller) { stream = controller; } }));
+      return {
+        response,
+        send: (revision: number) => stream.enqueue(encoder.encode(
+          `event: render-queue\ndata: ${JSON.stringify(snapshot(revision))}\n\n`,
+        )),
+        close: () => stream.close(),
+      };
+    };
+    const first = connection();
+    const second = connection();
+    const delayed = Promise.withResolvers<Response>();
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(first.response)
+      .mockResolvedValueOnce(Response.json(snapshot(1)))
+      .mockResolvedValueOnce(second.response)
+      .mockReturnValueOnce(delayed.promise);
+    vi.stubGlobal("fetch", fetch);
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const receive = vi.fn();
+    const watch = studioClient("fixture").watch(controller.signal, vi.fn(), vi.fn(), receive);
+    await vi.waitFor(() => expect(receive).toHaveBeenCalledExactlyOnceWith(snapshot(1)));
+    first.send(2);
+    first.close();
+    await vi.waitFor(() => expect(receive).toHaveBeenLastCalledWith(snapshot(2)));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "/api/events", "/api/commands/render-queue", "/api/events", "/api/commands/render-queue",
+    ]);
+    second.send(4);
+    await vi.waitFor(() => expect(receive).toHaveBeenLastCalledWith(snapshot(4)));
+    delayed.resolve(Response.json(snapshot(3)));
+    await vi.advanceTimersByTimeAsync(0);
+    second.send(5);
+    await vi.waitFor(() => expect(receive).toHaveBeenLastCalledWith(snapshot(5)));
+    controller.abort();
+    second.close();
+    await watch;
+    expect(receive.mock.calls).toEqual([1, 2, 4, 5].map((revision) => [snapshot(revision)]));
+  });
+});
+
+it("sends typed render requests using saved settings, launch IDs and approval headers", async () => {
+  const id = "4354b768-a156-4712-a20c-eb88590e4634:1";
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ id }))
+    .mockResolvedValueOnce(Response.json({ status: "cancel-requested" }));
+  vi.stubGlobal("fetch", fetch);
+  const client = studioClient("fixture");
+  await expect(client.startRender("demo", undefined, "one-use")).resolves.toEqual({ id });
+  await expect(client.cancelRender(id)).resolves.toEqual({ status: "cancel-requested" });
+  expect(fetch.mock.calls.map(([url, request]) => [url, request?.body])).toEqual([
+    ["/api/commands/render-start", '{"videoSlug":"demo"}'],
+    ["/api/commands/render-cancel", JSON.stringify({ id })],
+  ]);
+  expect(fetch.mock.calls[0][1]?.headers).toMatchObject({
+    Authorization: "Bearer fixture", "X-Studio-Approval": "one-use",
+  });
 });
 
 it("reads the typed budget through the authenticated Studio command client", async () => {
