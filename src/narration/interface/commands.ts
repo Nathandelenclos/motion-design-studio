@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { maxProjectSlugLength, projectSlugPattern } from "../../shared/index.js";
 import { CommandError } from "../../catalog/command.js";
 import { NarrationError } from "../application/narration-error.js";
 import { NarrationRequestError } from "../application/ports/speech-synthesizer.js";
+import { SpendingError } from "../../spending/index.js";
 import { ScriptError } from "../../script/index.js";
 import type { AlignNarrationUseCase } from "../application/use-cases/align-narration.js";
 import type { GenerateNarrationUseCase } from "../application/use-cases/generate-narration.js";
@@ -18,6 +20,7 @@ const inputSchema = z.strictObject({
 	elevenlabsVoice: z.string().regex(/^[A-Za-z0-9]{20}$/).optional(),
 	sceneId: z.string().regex(/^[a-z0-9-]+$/).optional(),
 });
+const studioInputSchema = inputSchema.omit({ elevenlabsVoice: true });
 const outputSchema = z.strictObject({
 	estimate: usdMicros,
 	result: z
@@ -114,6 +117,55 @@ export function voiceCommand(
 					: [],
 			);
 			return { estimate, overwrites };
+		},
+		studioInputSchema,
+		async runStudio(input: unknown, scope: Scope, approval?: {
+			approvedRevision?: string;
+			confirm?: (message: string, preview?: unknown) => Promise<boolean>;
+			signal?: AbortSignal;
+			started?: () => void;
+		}) {
+			const parsed = studioInputSchema.safeParse(input);
+			if (!parsed.success) throw new CommandError("invalid-input", "Invalid Studio voice input.");
+			let reviewed = false;
+			try {
+				return await open(scope).execute(parsed.data, {
+					...scope, entryPoint: "studio", signal: approval?.signal,
+					studio: {
+						async approve(binding, quote, required) {
+							reviewed = true;
+							const revision = createHash("sha256").update(binding).digest("hex");
+							if (approval?.approvedRevision && approval.approvedRevision !== revision)
+								throw new CommandError("conflict", "The narration plan changed. Request a new quote.");
+							if (!quote.canExecute)
+								throw new CommandError("budget-exceeded", "A sufficient project budget is required.");
+							if (required && (quote.maxCost === null || quote.maxCost < quote.estimate))
+								throw new CommandError("confirmation-required", "Provide a cost ceiling that covers the estimate.");
+							if (required && !approval?.approvedRevision) {
+								const message = "Confirm narration generation.";
+								await approval?.confirm?.(message, quote);
+								throw new CommandError("confirmation-required", message, { currentRevision: revision });
+							}
+							approval?.started?.();
+						},
+					},
+				});
+			} catch (error) {
+				if (approval?.approvedRevision && !reviewed)
+					throw new CommandError("conflict", "The narration plan changed. Request a new quote.");
+				if (error instanceof SpendingError) {
+					if (error.code === "confirmation-required" && approval?.signal?.aborted)
+						throw new CommandError("cancelled", "Narration generation was cancelled.");
+					const code = error.code === "invalid-input" ? "budget-exceeded" : error.code;
+					throw new CommandError(code, code === "budget-exceeded"
+						? "A sufficient project budget is required." : "Could not reserve or settle Studio narration.");
+				}
+				if (error instanceof NarrationRequestError)
+					throw new CommandError("check-failed", "The narration estimate is unavailable.");
+				if (error instanceof ScriptError)
+					throw new CommandError(error.code, "Could not validate the video's script.");
+				return mapNarrationError(error);
+			}
 		},
 		async run(input: unknown, scope: Scope) {
 			const parsed = parseInput(input);

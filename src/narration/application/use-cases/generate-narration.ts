@@ -31,12 +31,24 @@ import {
 } from "../ports/speech-synthesizer.js";
 import { currentNarration, hasNarration } from "../../domain/current-narration.js";
 
+type StudioQuote = Readonly<{
+	operation: "generate-narration";
+	provider: ProviderId | null;
+	scenes: readonly string[];
+	replacements: readonly { path: string; metadataPath: string }[];
+	estimate: Cost;
+	maxCost: number | null;
+	remainingBudget: Cost | null;
+	canExecute: boolean;
+}>;
+
 type VoiceScope = Readonly<{
 	project: string;
 	configuration?: string;
 	signal?: AbortSignal;
 	entryPoint?: "cli" | "mcp" | "studio" | "agent-bridge" | "assistant";
 	confirm?: (message: string) => Promise<boolean>;
+	studio?: { approve(binding: string, quote: StudioQuote, required: boolean): Promise<void> };
 }>;
 
 type VoiceInput = Readonly<{
@@ -57,7 +69,7 @@ type ScenePlan = Readonly<{
 	target?: Target;
 	work?: Work;
 }>;
-type Job = Work & { scenes: ScenePlan[]; cached?: NarrationClip };
+type Job = Work & { scenes: ScenePlan[]; cached?: NarrationClip; cacheRevision?: string | null };
 
 function reusableClip(clip: NarrationClip | undefined, key: GenerationKey, estimate: Cost) {
 	return clip?.generationKey === key && clip.usage.cost <= estimate ? clip : undefined;
@@ -110,6 +122,10 @@ export class GenerateNarrationUseCase {
 		private readonly clips: NarrationClips,
 		private readonly synth: SpeechSynthesizer | undefined,
 		private readonly openSpending: () => Spending,
+		private readonly readStudioScript: (projectRoot: string, videoSlug: string) => Promise<{
+			scenes: readonly Scene[];
+			revision: string;
+		}>,
 	) {}
 
 	private async readScenes(
@@ -132,7 +148,9 @@ export class GenerateNarrationUseCase {
 	}
 
 	async prepare(videoSlug: string, scope: VoiceScope, sceneId?: string) {
-		const scenes = await this.readScenes(videoSlug, scope);
+		const { scenes, revision } = scope.studio
+			? await this.readStudioScript(scope.project, videoSlug)
+			: { scenes: await this.readScenes(videoSlug, scope), revision: undefined };
 		if (sceneId && !scenes.some(({ id }) => id === sceneId))
 			throw new NarrationError("not-found", "The requested narration scene does not exist.");
 		const plan = scenes.map((scene): ScenePlan => {
@@ -163,7 +181,7 @@ export class GenerateNarrationUseCase {
 				return { scene, ref, target };
 			return { scene, ref, target, work: { request, key, estimate } };
 		});
-		const cached = new Map<GenerationKey, NarrationClip>();
+		const cached = new Map<GenerationKey, Target>();
 		const jobs = new Map<GenerationKey, Job>();
 		for (const item of plan) {
 			if (item.work) {
@@ -171,25 +189,67 @@ export class GenerateNarrationUseCase {
 				if (job) job.scenes.push(item);
 				else jobs.set(item.work.key, { ...item.work, scenes: [item] });
 			} else if (item.target?.clip) {
-				cached.set(item.target.clip.generationKey, item.target.clip);
+				cached.set(item.target.clip.generationKey, item.target);
 			}
 		}
-		const batch = [...jobs.values()].map((job) => ({
-			...job,
-			cached: reusableClip(cached.get(job.key), job.key, job.estimate),
-		}));
+		const batch = [...jobs.values()].map((job) => {
+			const source = cached.get(job.key);
+			return {
+				...job,
+				cached: reusableClip(source?.clip, job.key, job.estimate),
+				cacheRevision: source?.revision,
+			};
+		});
 		const estimate = cost(
 			batch.reduce((sum, job) => sum + (job.cached ? 0 : job.estimate), 0),
 		);
-		return { plan, batch, estimate };
+		return { plan, batch, estimate, revision };
+	}
+
+	private binding(input: VoiceInput, scope: VoiceScope, prepared: Awaited<ReturnType<GenerateNarrationUseCase["prepare"]>>) {
+		return JSON.stringify([
+			scope.project, "voice", input, this.synth?.provider, this.synth?.voice,
+			prepared.revision, prepared.estimate,
+			prepared.plan.map(({ scene, target, work }) => [
+				scene.id, target?.path, target?.metadataPath, target?.revision, work?.key ?? target?.clip?.generationKey,
+			]),
+			prepared.batch.map(({ key, estimate, cached, cacheRevision }) => [key, estimate, cached?.path, cacheRevision]),
+		]);
 	}
 
 	async execute(input: VoiceInput, scope: VoiceScope) {
-		const { plan, batch, estimate } = await this.prepare(
+		if (scope.entryPoint === "studio" && !scope.studio)
+			throw new NarrationError("confirmation-required", "Use the Studio narration confirmation.");
+		const prepared = await this.prepare(
 			input.videoSlug,
 			scope,
 			input.sceneId,
 		);
+		const { plan, batch, estimate } = prepared;
+		let checkPlan: (() => Promise<boolean>) | undefined;
+		if (scope.studio) {
+			const needsPayment = batch.some((job) => !job.cached);
+			const remainingBudget = this.openSpending().budget.available();
+			const replacements = plan.flatMap(({ target, work }) => target && target.revision !== null && work
+				? [{ path: target.path, metadataPath: target.metadataPath }] : []);
+			const quote: StudioQuote = {
+				operation: "generate-narration", provider: this.synth?.provider ?? null,
+				scenes: plan.filter(({ work }) => work).map(({ scene }) => scene.id),
+				replacements, estimate, maxCost: input.maxCost ?? null, remainingBudget,
+				canExecute: !needsPayment || (remainingBudget !== null && estimate <= remainingBudget),
+			};
+			if (input.estimateOnly) return quote;
+			const binding = this.binding(input, scope, prepared);
+			await scope.studio.approve(binding, quote, needsPayment || replacements.length > 0);
+			checkPlan = async () => {
+				try {
+					const current = await this.prepare(input.videoSlug, scope, input.sceneId);
+					return this.binding(input, scope, current) === binding;
+				} catch {
+					return false;
+				}
+			};
+		}
 		if (input.estimateOnly) return { estimate };
 		const completed = new Map<string, NarrationClip>();
 		for (const { scene, target, work } of plan) {
@@ -197,12 +257,9 @@ export class GenerateNarrationUseCase {
 		}
 		if (scope.signal?.aborted) throw providerError("cancelled");
 
-		if (batch.length > 0) {
+		if (batch.length > 0 && !scope.studio) {
 			const entryPoint = scope.entryPoint ?? "cli";
-			const confirm =
-				entryPoint === "cli" || entryPoint === "studio"
-					? scope.confirm
-					: undefined;
+			const confirm = entryPoint === "cli" ? scope.confirm : undefined;
 			const needsPayment = batch.some((job) => !job.cached);
 			const ceiling =
 				input.maxCost === undefined ? undefined : cost(input.maxCost);
@@ -263,7 +320,9 @@ export class GenerateNarrationUseCase {
 				{ ...scope, confirm },
 				completed,
 			);
-		} else if (completed.size > 0) {
+		} else if (scope.studio && batch.length > 0) {
+			await this.generate(batch, input.videoSlug, plan, this.openSpending(), cost(input.maxCost ?? 0), scope, completed, checkPlan);
+		} else if (!scope.studio && completed.size > 0) {
 			await rejectOverruns(this.openSpending(), [], completed.values());
 		}
 
@@ -307,11 +366,12 @@ export class GenerateNarrationUseCase {
 		maxCost: Cost,
 		scope: VoiceScope,
 		completed: Map<string, NarrationClip>,
+		checkPlan?: () => Promise<boolean>,
 	) {
 		const synth = this.synth;
 		if (!synth) throw new Error("Missing speech synthesizer.");
 		const calls = jobs.filter((job) => !job.cached);
-		const permits = calls.length
+		const permits = calls.length || checkPlan
 			? await spending.reserve.execute(
 					calls.map(({ key, estimate }) =>
 						readPaidCall({
@@ -324,8 +384,10 @@ export class GenerateNarrationUseCase {
 							video: videoSlug,
 						}),
 					),
-					{ kind: scope.confirm ? "confirmed" : "unattended", maxCost },
+					{ kind: scope.confirm || scope.studio ? "confirmed" : "unattended", maxCost },
 					scope.signal,
+					false,
+					checkPlan,
 				)
 			: [];
 		const pending = new Map(
@@ -338,7 +400,7 @@ export class GenerateNarrationUseCase {
 				const targets: { ref: NarrationScene; revision: string | null }[] = [];
 				for (const { scene, ref, target } of job.scenes) {
 					const current = this.clips.read(ref);
-					const cached = reusableClip(current.clip, job.key, job.estimate);
+					const cached = !scope.studio && reusableClip(current.clip, job.key, job.estimate);
 					if (cached) {
 						source = cached;
 						completed.set(scene.id, cached);
@@ -351,7 +413,7 @@ export class GenerateNarrationUseCase {
 				}
 				if (scope.signal?.aborted) throw providerError("cancelled");
 				const permit = pending.get(job.key);
-				if (permit && !source) {
+				if (permit && !source && !scope.studio) {
 					// Another scene may have published this generation before we reserved it.
 					for (const { scene, ref, work } of plan) {
 						if (work || scene.narration !== job.request.narration) continue;
@@ -369,12 +431,14 @@ export class GenerateNarrationUseCase {
 					}
 					const { path: _path, durationSeconds: _duration, ...record } = source;
 					for (const { ref, revision } of targets) {
+						if (scope.studio && scope.signal?.aborted) throw providerError("cancelled");
 						completed.set(
 							ref.sceneId,
 							await this.clips.publish(
 								{ ...record, scene: ref },
 								source,
 								revision,
+								scope.studio ? { sourceRevision: job.cacheRevision, signal: scope.signal } : undefined,
 							),
 						);
 					}
@@ -387,6 +451,7 @@ export class GenerateNarrationUseCase {
 						job,
 						targets,
 						completed,
+						scope.studio ? scope.signal : undefined,
 					);
 				}
 			}
@@ -403,6 +468,7 @@ export class GenerateNarrationUseCase {
 		{ request, key, estimate }: Work,
 		targets: readonly { ref: NarrationScene; revision: string | null }[],
 		completed: Map<string, NarrationClip>,
+		signal?: AbortSignal,
 	) {
 		const tracked = trackPermitConsumption(permit);
 		let result: Synthesis;
@@ -463,6 +529,7 @@ export class GenerateNarrationUseCase {
 		}
 		try {
 			for (const { ref, revision } of targets) {
+				if (signal?.aborted) throw providerError("cancelled");
 				const clip = await this.clips.publish(
 					{
 						scene: ref,
@@ -477,6 +544,7 @@ export class GenerateNarrationUseCase {
 					},
 					result.audio,
 					revision,
+					signal ? { signal } : undefined,
 				);
 				completed.set(ref.sceneId, clip);
 			}

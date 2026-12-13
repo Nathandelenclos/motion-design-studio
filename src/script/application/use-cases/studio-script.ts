@@ -12,7 +12,7 @@ type SceneEdit = ScriptLocation & {
   expectedRevision: string;
 };
 
-async function readScriptSnapshot(
+export async function readScriptSnapshot(
   reader: Pick<DocumentWriter, "read">,
   checkScript: CheckScriptUseCase,
   scope: ScriptLocation,

@@ -70,7 +70,7 @@ import { NodeVideoFiles } from "../render/infrastructure/node-video-files.js";
 import { RemotionVideoRenderer } from "../render/infrastructure/remotion-video-renderer.js";
 import { runRenderWorker } from "../render/infrastructure/render-worker.js";
 import { ReviewComments, reviewCommands } from "../review/index.js";
-import { CheckScriptUseCase, EditScriptSceneUseCase, ReadStudioScriptUseCase, scriptCommand, scriptWriteCommand, studioScriptCommand, studioScriptWriteCommand } from "../script/index.js";
+import { CheckScriptUseCase, EditScriptSceneUseCase, ReadStudioScriptUseCase, readScriptSnapshot, scriptCommand, scriptWriteCommand, studioScriptCommand, studioScriptWriteCommand } from "../script/index.js";
 import { NodeScriptReader } from "../script/infrastructure/node-script-reader.js";
 import { GenerateSoundEffectUseCase, soundEffectGenerateCommand, type SoundEffectGenerator } from "../sound-effects/index.js";
 import { ElevenLabsSoundEffectGenerator } from "../sound-effects/infrastructure/elevenlabs-sound-effect-generator.js";
@@ -164,6 +164,10 @@ export function composeVoice(
       checkScript, files.clips,
       elevenlabsVoice ? openElevenLabs(elevenlabsVoice) : synthesizer,
       narrationSpending(files),
+      async (projectRoot, videoSlug) => {
+        const { file, script } = await readScriptSnapshot(documents, checkScript, { projectRoot, videoSlug });
+        return { scenes: script.scenes, revision: file.revision };
+      },
     );
   });
 }
@@ -408,6 +412,7 @@ export function composeStudio(
   configuration: string,
   prepareBundle: (video: PreviewVideo) => Promise<string>,
   agentOptions?: StudioAgentOptions,
+  voice = commands.voice,
 ) {
   const files = new NodeStudioProjectFiles(projectDirectory);
   const appearance = new FileAppearanceSettings(configuration);
@@ -476,6 +481,13 @@ export function composeStudio(
     "script-write": bindStudioCommand(studioScriptWrite, projectDirectory, undo),
     comments,
     ...agentCommands(agent),
+    voice: {
+      inputSchema: voice.studioInputSchema,
+      description: voice.description,
+      effects: voice.effects,
+      run: (input: unknown, approval?: StudioApproval) =>
+        voice.runStudio(input, { project: projectDirectory, configuration }, approval),
+    },
     "comments-add": bindStudioCommand(studioReview["comments-add"], projectDirectory, undo),
     "comments-resolve": bindStudioCommand(studioReview["comments-resolve"], projectDirectory, undo),
     "studio-video-status": studioVideoStatusCommand(new ReadVideoStatusSummaryUseCase(videoStatus), projectDirectory),

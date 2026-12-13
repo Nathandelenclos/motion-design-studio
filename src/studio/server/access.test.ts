@@ -844,6 +844,7 @@ describe("Studio loopback access", () => {
         "studio-undo",
         "studio-undo-state",
         "studio-video-status",
+        "voice",
       ]);
       const render = await loopbackRequest(
         new URL("/api/commands/render", session.origin),

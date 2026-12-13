@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import { stat } from "node:fs/promises";
 import { Hono } from "hono";
@@ -8,12 +8,13 @@ import { z } from "zod";
 import { maxDocumentBytes } from "../../catalog/application/ports/document-writer.js";
 import { CommandError } from "../../catalog/command.js";
 import type { AgentEvent, StudioApproval } from "../../catalog/compose.js";
+import { type VoiceEvent, voiceEvent } from "../protocol.js";
 import { publicFile, sendFile } from "./files.js";
 
 type StudioCommand = {
   inputSchema: z.ZodType;
   description: string;
-  effects: readonly ("read" | "runs-code" | "write-project-files")[];
+  effects: readonly ("read" | "runs-code" | "write-project-files" | "paid-call")[];
   run(input: unknown, approval?: StudioApproval): Promise<unknown>;
   requiresApproval?: boolean;
 };
@@ -25,7 +26,7 @@ function matches(candidate: string | undefined, expected: string) {
 }
 
 function loopbackApp(origin: string) {
-  const app = new Hono();
+  const app = new Hono<{ Variables: { voiceInvocation: string } }>();
   app.onError((_error, c) =>
     c.json({ code: "internal", message: "Studio could not process the request." }, 500),
   );
@@ -51,6 +52,7 @@ export function createStudioApp({
   trace,
   subscribeAgent,
   now = () => Date.now(),
+  signal,
 }: {
   origin: string;
   previewOrigin: string;
@@ -60,8 +62,9 @@ export function createStudioApp({
   changes: EventTarget;
   authenticated(): Promise<void>;
   subscribeAgent?(send: (event: AgentEvent) => void): (() => void) | undefined;
-  trace?(command: string, decision: "accepted" | "refused", outcome: number): Promise<void>;
   now?: () => number;
+  trace?(command: string, decision: "accepted" | "refused", outcome: number, invocationId?: string): Promise<void>;
+  signal?: AbortSignal;
 }) {
   const app = loopbackApp(origin);
   app.use("*", async (c, next) => {
@@ -91,12 +94,20 @@ export function createStudioApp({
       [400, 401, 403, 409, 413, 415].includes(status) || !Object.hasOwn(commands, name)
         ? "refused"
         : "accepted";
-    await trace(Object.hasOwn(commands, name) ? name : "unknown-command", decision, status);
+    const invocationId = c.get("voiceInvocation");
+    try {
+      if (name === "voice") await trace(name, decision, status, invocationId);
+      else await trace(Object.hasOwn(commands, name) ? name : "unknown-command", decision, status);
+    } catch (error) {
+      // A trace write failure must not change the result of a paid invocation.
+      if (name !== "voice") throw error;
+    }
   });
   app.use("/api/*", async (c, next) => {
     const requestOrigin = c.req.header("Origin");
-    const agentPost = c.req.method === "POST" && c.req.path.startsWith("/api/commands/agent-");
-    if ((agentPost || requestOrigin !== undefined) && requestOrigin !== origin) return c.body(null, 403);
+    const requiresOrigin = c.req.method === "POST" &&
+      (c.req.path.startsWith("/api/commands/agent-") || c.req.path === "/api/commands/voice");
+    if ((requiresOrigin || requestOrigin !== undefined) && requestOrigin !== origin) return c.body(null, 403);
     if (!matches(c.req.header("Authorization"), `Bearer ${token}`)) return c.body(null, 401);
     if (
       c.req.method === "POST" &&
@@ -123,6 +134,19 @@ export function createStudioApp({
       })),
     ),
   );
+  const activeVoice = new Map<string, VoiceEvent>();
+  const recentVoice = new Map<string, VoiceEvent>();
+  function voiceUpdate(invocationId: string, phase: VoiceEvent["phase"]) {
+    const event = voiceEvent.parse({ invocationId, phase });
+    if (phase === "running") activeVoice.set(invocationId, event);
+    else {
+      if (!activeVoice.delete(invocationId)) return;
+      recentVoice.set(invocationId, event);
+      const oldest = recentVoice.keys().next().value;
+      if (recentVoice.size > 16 && oldest) recentVoice.delete(oldest);
+    }
+    changes.dispatchEvent(new CustomEvent("voice", { detail: event }));
+  }
   const approvals = new Map<string, { request: string; revision: string; expires: number }>();
   for (const [name, command] of Object.entries(commands)) {
     app.post(`/api/commands/${name}`, async (c) => {
@@ -143,18 +167,33 @@ export function createStudioApp({
       }
       let summary: string | undefined;
       let preview: unknown;
+      let invocationId: string | undefined;
       try {
         if (!confirms) return Response.json(await command.run(input.data));
-        return Response.json(await command.run(input.data, {
+        const result = await command.run(input.data, {
           approvedRevision: pending?.revision,
           expiresAt: pending?.expires,
+          signal: signal ? AbortSignal.any([signal, c.req.raw.signal]) : c.req.raw.signal,
+          started: name === "voice" ? () => {
+            if (activeVoice.size >= 8) throw new CommandError("conflict", "Studio is busy generating narration.");
+            invocationId = randomUUID();
+            c.set("voiceInvocation", invocationId);
+            voiceUpdate(invocationId, "running");
+          } : undefined,
           confirm: async (message, details) => {
             summary = message;
             preview = details;
             return pending !== undefined;
           },
-        }));
+        });
+        if (!invocationId) return Response.json(result);
+        voiceUpdate(invocationId, "succeeded");
+        return Response.json({ ...(result as object), invocationId });
       } catch (error) {
+        if (invocationId) {
+          const code = error instanceof CommandError ? error.code : "internal";
+          voiceUpdate(invocationId, code === "provider-outcome-uncertain" ? "uncertain" : code === "cancelled" ? "cancelled" : "failed");
+        }
         if (error instanceof CommandError) {
           const status = {
             "invalid-input": 400,
@@ -166,6 +205,7 @@ export function createStudioApp({
             "oversized-bake": 422,
             "stale-bake": 422,
             "confirmation-required": 409,
+            "budget-exceeded": 409,
             conflict: 409,
             "provider-failed": 502,
             "provider-outcome-uncertain": 502,
@@ -173,19 +213,20 @@ export function createStudioApp({
             internal: 500,
           } as const;
           const revision = error.details?.currentRevision;
-          if (error.code === "confirmation-required" && summary && revision) {
+          if (error.code === "confirmation-required" && !pending && summary && revision) {
             const approval = randomBytes(32).toString("base64url");
             const oldest = approvals.keys().next().value;
             if (approvals.size >= 32 && oldest) approvals.delete(oldest);
             approvals.set(approval, { request, revision, expires: now() + 120_000 });
             return c.json({ code: error.code, message: summary, approval, preview }, 409);
           }
-          return c.json({ code: error.code, message: error.message }, status[error.code]);
+          return c.json({ code: error.code, message: error.message, invocationId }, status[error.code]);
         }
         return c.json(
           {
             code: "internal",
             message: "Studio could not complete the command.",
+            invocationId,
           },
           500,
         );
@@ -243,6 +284,15 @@ export function createStudioApp({
         return;
       }
       const pending = new Set<string>();
+      const voice = new Map<string, VoiceEvent>();
+      const wantsVoice = c.req.query("voice") === "1";
+      const changedVoice = (event: Event) => {
+        if (stream.aborted) return;
+        const { detail } = event as CustomEvent<VoiceEvent>;
+        voice.set(detail.invocationId, detail);
+        if (voice.size > 32) stream.abort();
+        notify?.();
+      };
       let notify: (() => void) | undefined;
       const changed = (event: Event) => {
         pending.add(event.type);
@@ -250,11 +300,15 @@ export function createStudioApp({
       };
       changes.addEventListener("change", changed);
       changes.addEventListener("comments", changed);
+      if (wantsVoice) changes.addEventListener("voice", changedVoice);
       stream.onAbort(() => notify?.());
       try {
+        if (wantsVoice) await stream.writeSSE({
+          event: "voice-snapshot", data: JSON.stringify([...activeVoice.values(), ...recentVoice.values()]),
+        });
         await stream.writeSSE({ event: "change", data: "{}" });
         while (!stream.aborted) {
-          if (!pending.size)
+          if (!pending.size && !voice.size)
             await new Promise<void>((resolve) => {
               notify = resolve;
             });
@@ -262,11 +316,15 @@ export function createStudioApp({
           if (stream.aborted) break;
           const events = [...pending];
           pending.clear();
+          const updates = [...voice.values()];
+          voice.clear();
           for (const event of events) await stream.writeSSE({ event, data: "{}" });
+          for (const event of updates) await stream.writeSSE({ event: "voice", data: JSON.stringify(event) });
         }
       } finally {
         changes.removeEventListener("change", changed);
         changes.removeEventListener("comments", changed);
+        changes.removeEventListener("voice", changedVoice);
       }
     }),
   );
