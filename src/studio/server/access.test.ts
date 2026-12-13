@@ -50,9 +50,6 @@ describe("Studio loopback access", () => {
     directories.push(appDirectory);
     await writeFile(join(appDirectory, "index.html"), "<!doctype html><title>Studio</title>");
     await mkdir(join(appDirectory, "assets"));
-    const font = "Geist-Variable.woff2";
-    const source = new URL(`../app/fonts/${font}`, import.meta.url);
-    await copyFile(source, join(appDirectory, "assets", font));
     const app = createStudioApp({
       origin: studio,
       previewOrigin: preview,
@@ -69,10 +66,15 @@ describe("Studio loopback access", () => {
     expect(document.headers.get("content-security-policy")?.split("; "))
       .toContain("font-src 'self'");
     await document.text();
-    const asset = await app.request(`${studio}/assets/${font}`, { headers });
-    expect(asset.status).toBe(200);
-    expect(asset.headers.get("content-type")).toBe("font/woff2");
-    expect(Buffer.from(await asset.arrayBuffer())).toEqual(await readFile(source));
+    for (const font of ["Geist-Variable.woff2", "GeistMono-Variable.woff2"]) {
+      const source = new URL(`../app/fonts/${font}`, import.meta.url);
+      await copyFile(source, join(appDirectory, "assets", font));
+
+      const asset = await app.request(`${studio}/assets/${font}`, { headers });
+      expect(asset.status).toBe(200);
+      expect(asset.headers.get("content-type")).toBe("font/woff2");
+      expect(Buffer.from(await asset.arrayBuffer())).toEqual(await readFile(source));
+    }
   });
 
   it("waits for an in-flight handler after closing its socket", async () => {
