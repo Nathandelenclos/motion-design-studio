@@ -47,6 +47,10 @@ function hasCode(error: unknown, code: string): boolean {
 	return error instanceof Error && "code" in error && error.code === code;
 }
 
+function invalidBudget() {
+	return new SpendingError("invalid-input", "Set a valid project budget in motion.json.");
+}
+
 function read(path: string): string | undefined {
 	try {
 		if (!lstatSync(path).isFile())
@@ -227,16 +231,20 @@ export class FileSpendingStore implements SpendingStore, SpendingProcess {
 	}
 
 	budget() {
+		const budget = this.configuredBudget();
+		if (budget === undefined) throw invalidBudget();
+		return budget;
+	}
+
+	configuredBudget() {
 		try {
 			const manifest = record(
 				JSON.parse(read(join(this.project, "motion.json")) ?? ""),
 			);
+			if (manifest.budget === undefined) return undefined;
 			return cost(record(manifest.budget).usdMicros);
 		} catch {
-			throw new SpendingError(
-				"invalid-input",
-				"Set a valid project budget in motion.json.",
-			);
+			throw invalidBudget();
 		}
 	}
 

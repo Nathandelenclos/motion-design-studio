@@ -90,6 +90,9 @@ export function studioClient(token: string) {
       }
       return response.json();
     },
+    readBudget(signal?: AbortSignal) {
+      return this.command("studio-budget", {}, signal);
+    },
     async watchAgent(signal: AbortSignal, receive: (data: unknown) => void) {
       const response = await fetch("/api/events?agent=1", { headers: authorization, signal });
       if (response.status === 401) throw new StudioCommandFailure(expiredMessage);

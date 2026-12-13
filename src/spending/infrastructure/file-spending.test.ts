@@ -229,6 +229,56 @@ describe("the spending audit journal", () => {
 	});
 });
 
+describe("the project budget summary", () => {
+	it.each([
+		{ limit: undefined, budget: null },
+		{ limit: 0, budget: 0 },
+		{ limit: 1_000_000, budget: 1_000_000 },
+		{ limit: 300_000, budget: 300_000 },
+	])("reads recorded spend against a budget of $budget", async ({ limit, budget }) => {
+		const guard = spending();
+		const [permit] = await guard.reserve.execute([request()], confirmed);
+		await permit.consume();
+		await guard.settle.execute(permit.callId, "succeeded", {
+			usage: readUsage({ characters: 123 }),
+			actualCost: cost(300_000),
+		});
+		await writeFile(join(project, "motion.json"), JSON.stringify({
+			budget: limit === undefined ? undefined : { usdMicros: limit },
+		}));
+		await expect(guard.costs.readBudget()).resolves.toEqual({ spent: 300_000, budget, currency: "USD" });
+	});
+
+	it.each(["{}", '{"budget":null}', '{"budget":{"usdMicros":"private"}}'])(
+		"requires a valid budget for paid calls and grants (%s)",
+		async (manifest) => {
+			const guard = spending();
+			await writeFile(join(project, "motion.json"), manifest);
+			const error = { code: "invalid-input", message: "Set a valid project budget in motion.json." };
+			if (manifest === "{}") {
+				await expect(guard.costs.readBudget()).resolves.toEqual({ spent: 0, budget: null, currency: "USD" });
+			} else {
+				await expect(guard.costs.readBudget()).rejects.toMatchObject(error);
+			}
+			await expect(guard.reserve.execute([request()], confirmed)).rejects.toMatchObject(error);
+			await expect(guard.grant.execute(500_000)).rejects.toMatchObject(error);
+		},
+	);
+
+	it("excludes open claims from recorded spend and counts them for paid authorization", async () => {
+		const guard = spending();
+		const [permit] = await guard.reserve.execute([request()], confirmed);
+		await expect(guard.costs.readBudget()).resolves.toEqual({ spent: 0, budget: 1_000_000, currency: "USD" });
+		await expect(guard.costs.execute()).resolves.toEqual({
+			total: 0, reserved: 800_000, byVideo: [], byProvider: [],
+			openCalls: [{ callId: permit.callId, provider: "openai", estimate: 800_000, status: "reserved" }],
+		});
+		await expect(guard.reserve.execute([request("b")], confirmed)).rejects.toMatchObject({
+			code: "budget-exceeded", remaining: 200_000,
+		});
+	});
+});
+
 describe("the project spending guard", () => {
 	it("reports the remaining budget without calling the fake provider after a refusal", async () => {
 		const guard = spending();

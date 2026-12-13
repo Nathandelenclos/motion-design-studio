@@ -12,6 +12,8 @@ Use this guide for the studio shell, preview, timeline, comments, script and ren
 
 A project bar links to Project Home and Render Queue and holds the appearance and shortcut controls. On the video workspace, video navigation sits left, the preview and its transport sit in the center, the timeline sits below the preview and the inspector sits right. The inspector hosts details and frame comments. Keep timeline labels visible while the time axis scrolls. Preserve the video's aspect ratio with letterboxing and put controls on solid studio surfaces.
 
+For the MDS-66 project bar budget gauge, call `readBudget()` on the Studio client. The authenticated `studio-budget` command returns `spent` and `budget` as integer USD millionths and `currency` as `"USD"`. Format the amounts as dollars. Show **No budget set** when `budget` is `null` and display a configured zero budget as $0. The spent amount comes from recorded costs. Open reservations count toward spending authorization separately.
+
 Use grid columns above `--layout-wide`. Under that width, stack navigation, preview and transport, timeline, then inspector in reading order. Give the preview the flexible width and let panels and controls wrap. At 320 CSS px, keep page controls within the viewport and confine horizontal scrolling to inherently two-dimensional content such as the timeline. Keep keyboard focus clear of sticky headers and tracks.
 
 Give each screen one accent-filled action for the next available step. Place secondary actions close to the objects they affect. Use type weight and spacing to group content and keep advanced settings in a labeled disclosure.

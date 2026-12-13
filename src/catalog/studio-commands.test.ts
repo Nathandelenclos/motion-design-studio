@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPreviewMessage, receiveMessage, studioMessage } from "../studio/protocol.js";
-import { composeStudio } from "./compose.js";
+import { commands as cliCommands, composeMcpCatalog, composeSpending, composeStudio, readPaidCall } from "./compose.js";
 
 const temporary: string[] = [];
 afterEach(async () => {
@@ -11,6 +11,43 @@ afterEach(async () => {
 });
 
 describe("Studio project commands", () => {
+  it.each([
+    { budget: null, spent: 0 },
+    { budget: 0, spent: 0 },
+    { budget: 1_000_000, spent: 200_000 },
+    { budget: 200_000, spent: 200_000 },
+  ])("returns exactly the Studio budget amounts for $spent of $budget", async ({ budget, spent }) => {
+    const root = await mkdtemp(join(tmpdir(), "mds-studio-budget-"));
+    temporary.push(root);
+    const project = join(root, "project");
+    const configuration = join(root, "config");
+    await mkdir(project);
+    await writeFile(join(project, "motion.json"), JSON.stringify(
+      budget === null ? {} : { budget: { usdMicros: budget } },
+    ));
+    if (spent > 0) {
+      const spending = composeSpending(project, configuration);
+      const call = readPaidCall({
+        provider: "openai", port: "speech-synthesizer", command: "voice",
+        entryPoint: "cli", video: "demo", generationKey: "a".repeat(64), estimate: spent,
+      });
+      const [permit] = await spending.reserve.execute([call], { kind: "confirmed", maxCost: call.estimate });
+      await permit.consume();
+      await spending.settle.execute(permit.callId, "succeeded");
+    }
+
+    const { commands } = composeStudio(project, configuration, vi.fn());
+    const summary = commands["studio-budget"];
+    expect(summary.effects).toEqual(["read"]);
+    await expect(summary.run({})).resolves.toEqual({ spent, budget, currency: "USD" });
+    expect(summary.outputSchema.safeParse({ spent, budget, currency: "USD", provider: "openai" }).success).toBe(false);
+    expect(commands).not.toHaveProperty("costs");
+    expect(cliCommands).not.toHaveProperty("studio-budget");
+    const mcpNames = composeMcpCatalog(project).tools.map(({ name }) => name);
+    expect(mcpNames).toContain("costs");
+    expect(mcpNames).not.toContain("studio-budget");
+  });
+
   it("keeps local video checks and renders off the Studio allowlist", () => {
     const { commands } = composeStudio("/missing/project", "/missing/config", vi.fn());
     expect(commands).not.toHaveProperty("check");
