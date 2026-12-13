@@ -28,12 +28,16 @@ test("the smoke check renders using a tarball copy and lockfile-installed depend
       assert.deepEqual(process.argv.slice(3), ["fixture", "--no-install"]);
       mkdirSync("fixture/videos/example/out", { recursive: true });
       writeFileSync("fixture/package.json", "{}");
-      writeFileSync("fixture/videos/example/video.json", "{}");
+      writeFileSync("fixture/videos/example/video.json", JSON.stringify({
+        musicBeds: [{ startSeconds: 0 }, { startSeconds: 3 }],
+      }));
       writeFileSync("fixture/videos/example/script.json", '{"scenes":[{},{}]}');
     } else {
       assert.deepEqual(process.argv.slice(2), ["render", "example", "--json"]);
       const script = JSON.parse(readFileSync("videos/example/script.json", "utf8"));
       assert.deepEqual(script.scenes, [{ targetDurationSeconds: 2 }]);
+      const video = JSON.parse(readFileSync("videos/example/video.json", "utf8"));
+      assert.deepEqual(video, { format: { width: 320, height: 180 } });
       const path = "videos/example/out/example.mp4";
       writeFileSync(path, "fixture-render");
       console.log(JSON.stringify({ path, durationSeconds: 2 }));

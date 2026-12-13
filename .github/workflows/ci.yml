@@ -70,6 +70,8 @@ jobs:
           package_dir=$(mktemp -d)
           trap 'rm -rf "$package_dir"' EXIT
           archive=$(npm pack --offline --ignore-scripts --pack-destination "$package_dir")
+          digest=$(openssl dgst -sha512 -binary "$package_dir/$archive" | openssl base64 -A)
+          bash .github/scripts/smoke-release.sh "$package_dir/$archive" "sha512-$digest"
           cd "$package_dir"
           npm install --ignore-scripts "./$archive"
           usage=$(npx --offline --no -- motion-design-studio --help)

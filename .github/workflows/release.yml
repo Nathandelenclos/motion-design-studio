@@ -153,8 +153,14 @@ jobs:
     environment: npm-release
     permissions:
       actions: read
+      contents: read
       id-token: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/release-provenance.jq
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26.15.0'
@@ -179,25 +185,19 @@ jobs:
           : > "$NPM_CONFIG_GLOBALCONFIG"
 
           already_published() {
-            local package="motion-design-studio@${TAG#v}" sha512
+            local package="motion-design-studio@${TAG#v}" sha512 source_commit
             sha512=$(openssl dgst -sha512 -r package.tgz) || return
             npm view "$package" dist.integrity --json --prefer-online --fetch-retries=0 2>/dev/null |
               jq -e --arg integrity "$INTEGRITY" '. == $integrity' >/dev/null || return
             # npm verifies provenance at publication. Check the registry's statement against this run.
-            curl -fsS --max-time 15 --max-filesize 1000000 \
-              "https://registry.npmjs.org/-/npm/v1/attestations/$package" |
-              jq -e --arg subject "pkg:npm/$package" --arg digest "${sha512%% *}" \
-                --arg repo "https://github.com/$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" '
-                any(.attestations[] | select(.predicateType == "https://slsa.dev/provenance/v1")
-                  | .bundle.dsseEnvelope.payload | @base64d | fromjson;
-                  any(.subject[]; .name == $subject and .digest.sha512 == $digest)
-                  and .predicate.runDetails.builder.id == "https://github.com/actions/runner/github-hosted"
-                  and (.predicate.buildDefinition |
-                    .externalParameters.workflow == {
-                      repository: $repo, ref: "refs/heads/main", path: ".github/workflows/release.yml"
-                    }
-                    and any(.resolvedDependencies[]; .uri == ("git+" + $repo + "@refs/heads/main")
-                      and .digest.gitCommit == $sha)))' >/dev/null
+            source_commit=$(
+              curl -fsS --max-time 15 --max-filesize 1000000 \
+                "https://registry.npmjs.org/-/npm/v1/attestations/$package" |
+                jq -er --arg subject "pkg:npm/$package" --arg digest "${sha512%% *}" \
+                  --arg repo "https://github.com/$GITHUB_REPOSITORY" \
+                  -f "$GITHUB_WORKSPACE/.github/scripts/release-provenance.jq"
+            ) || return
+            [[ "$source_commit" == "$GITHUB_SHA" ]]
           }
           if already_published; then
             echo '::notice::The exact verified tarball already exists on npm with provenance.'

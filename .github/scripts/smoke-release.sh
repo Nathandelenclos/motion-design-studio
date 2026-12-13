@@ -42,7 +42,7 @@ link_dependencies package.json
 # Keep the release check short and independent of browser WebGL support.
 video=videos/example/video.json
 script=videos/example/script.json
-jq '.format = {width: 320, height: 180}' "$video" > video.tmp
+jq '.format = {width: 320, height: 180} | del(.musicBeds)' "$video" > video.tmp
 mv video.tmp "$video"
 jq '.scenes = [.scenes[0] | .targetDurationSeconds = 2]' "$script" > script.tmp
 mv script.tmp "$script"

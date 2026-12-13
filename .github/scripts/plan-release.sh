@@ -2,6 +2,12 @@
 set -euo pipefail
 
 tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+$'
+existing=$(git tag --points-at HEAD | awk -v pattern="$tag_pattern" '$0 ~ pattern && !found++ { print }')
+if [[ -n "$existing" ]]; then
+  echo "::notice::This commit already has release tag $existing. Rerun failed jobs in the original Release run if needed."
+  exit 0
+fi
+
 previous=$(git tag --sort=-version:refname | awk -v pattern="$tag_pattern" '$0 ~ pattern && !found++ { print }')
 
 if [[ -n "$previous" ]] && ! git merge-base --is-ancestor "$previous" HEAD; then
@@ -26,11 +32,45 @@ if [[ ! "$tag" =~ $tag_pattern || "$tag" == "$previous" ]]; then
   exit 1
 fi
 
-# A previous publish may have succeeded before its Git tag was created.
-published=$(jq -er '
+# Reconcile untagged npm releases before choosing a fallback version.
+published_versions=$(jq -er '
   .versions | keys | map(select(test("^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"))
-  | split(".") | map(tonumber)) | max // [] | join(".")
+  | split(".") | map(tonumber)) | sort | reverse | map(join(".")) | join("\n")
 ' "$2")
+published=${published_versions%%$'\n'*}
+head=$(git rev-parse HEAD)
+verifier="$(dirname "${BASH_SOURCE[0]}")/release-provenance.jq"
+while IFS= read -r version; do
+  if [[ -z "$version" ]]; then
+    break
+  fi
+  if [[ -n "$previous" && "$(printf '%s\n' "$previous" "v$version" | sort -V | tail -n 1)" == "$previous" ]]; then
+    break
+  fi
+
+  package="motion-design-studio@$version"
+  if ! source_commit=$(
+    curl -fsS --max-time 15 --max-filesize 1000000 "https://registry.npmjs.org/-/npm/v1/attestations/$package" |
+      jq -er --arg subject "pkg:npm/$package" --arg digest '' \
+        --arg repo "https://github.com/$GITHUB_REPOSITORY" -f "$verifier"
+  ) || [[ ! "$source_commit" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "::error::Cannot verify provenance for untagged npm version $version. Check the original Release run before retrying."
+    exit 1
+  fi
+  if [[ "$source_commit" == "$head" ]]; then
+    echo "::notice::This commit is already on npm as $version. Rerun failed jobs in the original Release run to finish tagging."
+    exit 0
+  fi
+  if ! git merge-base --is-ancestor "$source_commit" "$head"; then
+    if git merge-base --is-ancestor "$head" "$source_commit"; then
+      echo "::notice::npm version $version already releases a newer commit. Skipping this older run."
+      exit 0
+    fi
+    echo "::error::npm version $version is outside the verified main history."
+    exit 1
+  fi
+done <<< "$published_versions"
+
 if [[ -n "$published" && "$(printf '%s\n' "$tag" "v$published" | sort -V | tail -n 1)" == "v$published" ]]; then
   IFS=. read -r major minor patch <<< "$published"
   case "$bump" in
