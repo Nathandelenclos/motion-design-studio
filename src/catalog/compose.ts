@@ -4,6 +4,8 @@ import process from "node:process";
 import { CreateProjectUseCase, initCommand } from "../project/index.js";
 import { NodeDependencyInstaller } from "../project/infrastructure/node-dependency-installer.js";
 import { NodeProjectDirectory } from "../project/infrastructure/node-project-directory.js";
+import { PrepareVideoCompositionsUseCase } from "../render/index.js";
+import { NodeVideoFiles } from "../render/infrastructure/node-video-files.js";
 import { CheckScriptUseCase, scriptCommand } from "../script/index.js";
 import { NodeScriptReader } from "../script/infrastructure/node-script-reader.js";
 import {
@@ -14,6 +16,9 @@ import {
   spendingGrantCommand,
 } from "../spending/index.js";
 import { FileSpendingStore } from "../spending/infrastructure/file-spending-store.js";
+
+export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"] = (input) =>
+  new PrepareVideoCompositionsUseCase(new NodeVideoFiles()).execute(input);
 
 export function composeSpending(
   project: string,

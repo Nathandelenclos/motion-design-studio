@@ -4,22 +4,13 @@ import { scriptSchema } from "../../script/index.js";
 import { themeSoundsSchema, themeTokensSchema } from "../../theme/index.js";
 import { type ProjectManifest, projectFormatVersion } from "../domain/project-manifest.js";
 import type { ProjectContents } from "./ports/project-directory.js";
+import { videoFileSchema } from "./video-file.js";
 
 const projectSchema = z.strictObject({
   $schema: z.string(),
   name: z.string().regex(/\S/),
   formatVersion: z.literal(projectFormatVersion),
   budget: z.strictObject({ usdMicros: z.int().nonnegative() }).optional(),
-});
-const videoSchema = z.strictObject({
-  $schema: z.string(),
-  title: z.string().min(1),
-  format: z.strictObject({
-    width: z.int().positive(),
-    height: z.int().positive(),
-  }),
-  fps: z.int().positive(),
-  render: z.strictObject({ codec: z.literal("h264") }),
 });
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
@@ -91,7 +82,7 @@ export function projectTemplate(
         }),
       ),
       "videos/example/video.json": json(
-        videoSchema.parse({
+        videoFileSchema.parse({
           $schema: "../../.schemas/video.json",
           title: "Hello, motion",
           format: { width: 1920, height: 1080 },
@@ -116,7 +107,7 @@ export function projectTemplate(
       ".schemas/motion.json": json(z.toJSONSchema(projectSchema)),
       ".schemas/theme.json": json(z.toJSONSchema(themeTokensSchema)),
       ".schemas/theme-sounds.json": json(z.toJSONSchema(themeSoundsSchema)),
-      ".schemas/video.json": json(z.toJSONSchema(videoSchema)),
+      ".schemas/video.json": json(z.toJSONSchema(videoFileSchema)),
       ".schemas/script.json": json(z.toJSONSchema(scriptSchema)),
       "videos/example/scenes/intro.tsx": introScene,
       "videos/example/brief.md":

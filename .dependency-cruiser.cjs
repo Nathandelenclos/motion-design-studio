@@ -104,14 +104,24 @@ module.exports = {
       comment: 'runtime and studio/app run in the browser.',
       severity: 'error',
       from: { path: '^src/(runtime|studio/app)/' },
-      to: { dependencyTypes: ['core'] },
+      to: { dependencyTypes: ['core'], dependencyTypesNot: ['type-only'] },
     },
     {
       name: 'browser-no-infrastructure',
       comment: 'runtime and studio/app import no adapter.',
       severity: 'error',
       from: { path: '^src/(runtime|studio/app)/' },
-      to: { path: INFRASTRUCTURE },
+      to: { path: INFRASTRUCTURE, dependencyTypesNot: ['type-only'] },
+    },
+    {
+      name: 'runtime-no-node-entry-points',
+      comment: 'The browser runtime may import types from Node entry points and render application code.',
+      severity: 'error',
+      from: { path: '^src/runtime/' },
+      to: {
+        path: ['^src/(catalog|cli|mcp|studio/server)/', '^src/render/(application/|index\\.ts$)'],
+        dependencyTypesNot: ['type-only'],
+      },
     },
     {
       name: 'entry-point-through-catalog',
