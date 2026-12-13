@@ -11,6 +11,7 @@ import {
   previewMessage,
   receiveMessage,
   type StudioMessage,
+  loadPreviewMessage,
 } from "../../protocol.js";
 import type { Preview, Project, StudioClient, Video } from "../client.js";
 import { CommentsPanel, useCommentHistory } from "../comments/index.js";
@@ -161,18 +162,7 @@ function PreviewArea({
           const start = clampFrame(currentFrame.current, duration);
           currentFrame.current = start;
           setFrame(start);
-          const input: StudioMessage = {
-            type: "load",
-            ...data.video.format,
-            fps: data.video.fps,
-            durationInFrames: duration,
-            scenes: data.scenes,
-            audio: data.audio.map(({ path, duration }) => ({ path, duration })),
-            tokens: data.tokens,
-            sounds: data.sounds,
-            frame: start,
-          };
-          source?.postMessage(input, target);
+          source?.postMessage(loadPreviewMessage(data, start), target);
           break;
         }
         case "loaded":

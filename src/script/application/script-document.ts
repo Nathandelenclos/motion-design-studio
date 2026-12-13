@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { sceneIdPattern } from "../domain/script.js";
+import { cueNamePattern, sceneIdPattern } from "../domain/script.js";
 
 export const scriptSchema = z.strictObject({
   $schema: z.string(),
@@ -11,6 +11,7 @@ export const scriptSchema = z.strictObject({
         intent: z.string(),
         targetDurationSeconds: z.number().positive(),
         visualNotes: z.string(),
+        cues: z.record(z.string().regex(cueNamePattern), z.int().nonnegative()).optional(),
       }),
     )
     .min(1),

@@ -1,3 +1,4 @@
+import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
@@ -12,14 +13,16 @@ function within(root: string, path: string) {
   return suffix !== ".." && !suffix.startsWith(`..${sep}`) && !isAbsolute(suffix);
 }
 
-export async function publicFile(root: string, path: string, project = root) {
+export async function publicFile(root: string, path: string, project = root, strictlyLocal = false) {
   if (!publicPath(path)) return;
   try {
     const directory = await realpath(root);
     const boundary = await realpath(project);
     if (!within(boundary, directory)) return;
     if (directory !== boundary && !publicPath(relative(boundary, directory))) return;
-    const file = await realpath(resolve(directory, path));
+    const target = resolve(directory, path);
+    const file = await realpath(target);
+    if (strictlyLocal && (file !== target || directory !== resolve(boundary, relative(project, root)))) return;
     if (within(directory, file) && publicPath(relative(directory, file))) return file;
   } catch {
     return;
@@ -34,14 +37,14 @@ function fileRange(header: string, size: number) {
   if (start >= 0 && start <= end) return { start, end };
 }
 
-export async function sendFile(file: string | undefined, request: Request): Promise<Response> {
+export async function sendFile(file: string | undefined, request: Request, strictlyLocal = false): Promise<Response> {
   if (!file) return new Response(null, { status: 404 });
-  const handle = await open(file, "r").catch(() => undefined);
+  const handle = await open(file, strictlyLocal ? constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK : "r").catch(() => undefined);
   if (!handle) return new Response(null, { status: 404 });
   let streaming = false;
   try {
     const stats = await handle.stat();
-    if (!stats.isFile()) return new Response(null, { status: 404 });
+    if (!stats.isFile() || (strictlyLocal && stats.nlink !== 1)) return new Response(null, { status: 404 });
     const headers = new Headers({
       "Content-Type": getMimeType(file) ?? "application/octet-stream",
       "Accept-Ranges": "bytes",

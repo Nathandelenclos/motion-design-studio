@@ -1,4 +1,5 @@
 export { type Cost, cost } from "./domain/cost.js";
+export { wavDurationSeconds } from "./domain/wav-duration.js";
 export {
 	type GenerationKey,
 	type ProviderId,
@@ -6,3 +7,4 @@ export {
 	readProviderId,
 } from "./domain/provider.js";
 export { isProjectSlug, maxProjectSlugLength, projectSlugPattern } from "./domain/project-slug.js";
+export { soundEffectFilePattern } from "./domain/sound-effect-file-path.js";

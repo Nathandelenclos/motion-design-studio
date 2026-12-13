@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { musicDuckingRanges } from "../../mix/index.js";
+import { soundEffectFilePattern } from "../../shared/index.js";
 import { CommandError, studioCommand } from "../../catalog/command.js";
 import { pipelineStates } from "../../project/index.js";
 import { RenderError, type ReportRenderProgress } from "../application/ports/video-renderer.js";
@@ -142,6 +143,7 @@ const audioPlacement = {
 };
 const audioTrackItem = z.discriminatedUnion("track", [
   z.strictObject({ ...audioPlacement, track: z.literal("narration") }),
+  z.strictObject({ ...audioPlacement, path: z.string().regex(soundEffectFilePattern), track: z.literal("sound-effects") }),
   z.strictObject({
     ...audioPlacement,
     track: z.literal("music"),
@@ -233,6 +235,13 @@ export function studioVideoCommands({
               from: bed.startFrame,
               duration: bed.endFrame - bed.startFrame,
               ducking: musicDuckingRanges(bed, selected.narration ?? []),
+            })),
+            ...(selected.soundEffects ?? []).map(({ path, cue, startFrame, durationInFrames }) => ({
+              track: "sound-effects" as const,
+              label: cue ?? path.split("/").at(-1) ?? path,
+              path,
+              from: startFrame,
+              duration: durationInFrames,
             })),
           ],
           ...theme,

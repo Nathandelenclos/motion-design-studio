@@ -263,15 +263,23 @@ describe("video compositions", () => {
     expect(renderFrame(30)).not.toContain("Spoken words");
   });
 
-  it("plays the bed in the composition and ducks it under its declared narration", async () => {
+  it("mixes timed effects with narration and ducks the music only during narration", async () => {
     await writeMusicLibrary();
-    await writeVideo("landscape", videoWithMusic());
+    await mkdir(join(project, "library", "sfx"));
+    await writeFile(join(project, "library", "sfx", "click.wav"), createExampleMusic().audio);
+    await writeVideo("landscape", JSON.stringify({
+      ...JSON.parse(videoWithMusic()),
+      soundEffects: [{ path: "library/sfx/click.wav", frame: 28, durationInFrames: 15 }],
+    }));
     const { videos } = await prepareVideoCompositions({
       projectDirectory: project,
     });
     const withNarration = {
       ...videos[0],
-      narration: [{ startFrame: 28, durationInFrames: 5 }],
+      narration: [{
+        sceneId: "scene-1", path: "videos/landscape/audio/narration-scene-1.wav",
+        startFrame: 28, durationInFrames: 5,
+      }],
     };
 
     registerVideoCompositions([withNarration], () => null, {
@@ -301,6 +309,12 @@ describe("video compositions", () => {
     expect(duringNarration).toContain('data-from="15" data-duration="75"');
     expect(duringNarration).toContain(
       'src="/bundled/library/music/test-tone.wav" data-volume="0.2"',
+    );
+    expect(duringNarration).toContain(
+      'data-from="28" data-duration="5"><audio src="/bundled/videos/landscape/audio/narration-scene-1.wav"',
+    );
+    expect(duringNarration).toContain(
+      'data-from="28" data-duration="15"><audio src="/bundled/library/sfx/click.wav"',
     );
 
     vi.mocked(useCurrentFrame).mockReturnValue(18);

@@ -271,6 +271,12 @@ export function claimKey(
 	return claim.deferred ? `${claim.generationKey}.align` : claim.generationKey;
 }
 
+export function isBilledGeneration(entry: LedgerEntry, key: GenerationKey): boolean {
+	return entry.generationKey === key &&
+		entry.outcome !== "uncertain" &&
+		(entry.actualCost ?? entry.estimate) > 0;
+}
+
 export function total(
 	calls: readonly { estimate: Cost; actualCost?: Cost }[],
 ): Cost {

@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { link, mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { type RequestOptions, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -383,5 +383,26 @@ describe("Studio loopback access", () => {
     }
     await start.remove();
     await expect(stat(start.path)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("serves regular sound effects and refuses symbolic and hard links", async () => {
+    const root = await mkdtemp(join(tmpdir(), "mds-preview-sfx-"));
+    directories.push(root);
+    const project = join(root, "project");
+    const sounds = join(project, "library", "sfx");
+    await mkdir(sounds, { recursive: true });
+    const outside = join(root, "outside.wav");
+    await writeFile(outside, "private fixture");
+    await writeFile(join(sounds, "local.wav"), "audio fixture");
+    await symlink(outside, join(sounds, "symlink.wav"));
+    await link(outside, join(sounds, "hardlink.wav"));
+    const app = createPreviewApp({ origin: preview, studioOrigin: studio, capability, project, bundle: () => undefined });
+    const fetch = (name: string, collection = "sfx") => app.request(`${preview}/${capability}/library/${collection}/${name}`, {
+      headers: { host: "127.0.0.1:3101" },
+    });
+    expect(await (await fetch("local.wav")).text()).toBe("audio fixture");
+    expect((await fetch("symlink.wav")).status).toBe(404);
+    expect((await fetch("hardlink.wav")).status).toBe(404);
+    expect((await fetch("hardlink.wav", "SFX")).status).toBe(404);
   });
 });

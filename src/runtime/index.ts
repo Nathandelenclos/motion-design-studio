@@ -66,7 +66,7 @@ function ThemedScene(
   },
   props: VideoCompositionProps,
 ) {
-  const { musicBeds, narration, captions, burnSubtitles, fps } = props.video;
+  const { musicBeds, narration, soundEffects, captions, burnSubtitles, fps } = props.video;
   const scene = createElement(
     ThemeProvider,
     { theme },
@@ -84,6 +84,13 @@ function ThemedScene(
         narration: narration ?? [],
         duckingAmount: theme.musicDucking,
       }),
+    soundEffects?.map(({ path, cue, startFrame, durationInFrames }, index) =>
+      createElement(
+        Sequence,
+        { key: `sfx-${index}`, name: cue ?? path, from: startFrame, durationInFrames, layout: "none" },
+        createElement(Html5Audio, { src: staticFile(path) }),
+      ),
+    ),
     burnSubtitles && captions && createElement(SubtitleOverlay, { captions, fps, tokens: theme.tokens }),
   );
   return physicsBakes.length > 0 ? createElement(PhysicsRenderGate, { assets: physicsBakes }, scene) : scene;

@@ -1,5 +1,5 @@
-import { constants, lstat, open, readdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { constants, lstat, open, readdir, realpath } from "node:fs/promises";
+import { dirname, join, relative, sep } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { musicLibraryPath } from "../../music/index.js";
 import type { VideoFile, VideoFiles } from "../application/ports/video-files.js";
@@ -27,12 +27,13 @@ export class NodeVideoFiles implements VideoFiles {
     return readDocument(join(projectDirectory, musicLibraryPath));
   }
 
-  async hasMusicFile(projectDirectory: string, file: string): Promise<boolean> {
+  async hasLocalAudioFile(projectDirectory: string, file: string): Promise<boolean> {
     try {
-      return (
-        (await hasLocalParents(projectDirectory, file)) &&
-        (await lstat(join(projectDirectory, file))).isFile()
-      );
+      const root = await realpath(projectDirectory);
+      const target = join(root, file);
+      if (relative(root, target).split(sep).includes("..") || !(await hasLocalParents(root, file))) return false;
+      const info = await lstat(target);
+      return info.isFile() && info.nlink === 1 && await realpath(target) === target;
     } catch {
       return false;
     }

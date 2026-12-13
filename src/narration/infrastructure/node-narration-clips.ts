@@ -24,7 +24,7 @@ import type {
 	NarrationScene,
 } from "../application/ports/narration-clips.js";
 import { narrationKey } from "../application/ports/speech-synthesizer.js";
-import { wavDurationSeconds } from "../domain/wav-duration.js";
+import { wavDurationSeconds } from "../../shared/index.js";
 import { wordTimingsFitClip } from "../domain/word-timing.js";
 
 const maxAudioBytes = 64 * 1024 * 1024;

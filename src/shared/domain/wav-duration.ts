@@ -1,6 +1,6 @@
 export function wavDurationSeconds(audio: Uint8Array): number {
 	const view = new DataView(audio.buffer, audio.byteOffset, audio.byteLength);
-	const invalid = () => new Error("Invalid narration WAV.");
+	const invalid = () => new Error("Invalid PCM WAV.");
 	if (
 		view.byteLength < 12 ||
 		view.getUint32(0) !== 0x52494646 ||
