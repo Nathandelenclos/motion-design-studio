@@ -3,6 +3,7 @@ import {
   copyFile,
   lstat,
   mkdir,
+  readFile,
   readdir,
   rename,
   rm,
@@ -18,6 +19,8 @@ import type {
 } from "../application/ports/project-directory.js";
 
 export class NodeProjectDirectory implements ProjectDirectory {
+  constructor(private readonly bundledSkillsDirectory: string) {}
+
   async write(
     directory: string,
     contents: ProjectContents,
@@ -51,7 +54,11 @@ export class NodeProjectDirectory implements ProjectDirectory {
           "The project directory is not empty. Pass --force to replace generated files.",
         );
       }
-      for (const path of contents.directories) {
+      const skills = (await readdir(this.bundledSkillsDirectory, { withFileTypes: true }))
+        .filter((entry) => entry.isDirectory())
+        .map(({ name }) => ({ name, directory: join(".agents", "skills", name) }));
+      const directories = [...contents.directories, ...skills.map((skill) => skill.directory)];
+      for (const path of directories) {
         const existing = await entry(join(directory, path));
         if (existing && !existing.isDirectory()) {
           throw new Error(`Cannot create project directory: ${path}.`);
@@ -70,6 +77,13 @@ export class NodeProjectDirectory implements ProjectDirectory {
           replace: overwrite,
         })),
       ];
+      for (const skill of skills) {
+        files.push({
+          path: join(skill.directory, "SKILL.md"),
+          content: await readFile(join(this.bundledSkillsDirectory, skill.name, "SKILL.md"), "utf8"),
+          replace: overwrite,
+        });
+      }
 
       for (const [index, { path, content }] of files.entries()) {
         const existing = await entry(join(directory, path));
@@ -78,7 +92,7 @@ export class NodeProjectDirectory implements ProjectDirectory {
         }
         await writeFile(join(staging, String(index)), content);
       }
-      for (const path of contents.directories) {
+      for (const path of directories) {
         await mkdir(join(directory, path), { recursive: true });
       }
       const claudeSkills = join(directory, ".claude", "skills");

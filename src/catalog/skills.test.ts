@@ -1,6 +1,9 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
 import { createElement, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AbsoluteFill } from "remotion";
@@ -9,32 +12,97 @@ import { describe, expect, it } from "vitest";
 import { readTheme, ThemeProvider, useTheme } from "../runtime/index.js";
 import { commands } from "./compose.js";
 
-const skills = ["create-theme", "write-script", "storyboard"] as const;
+const sourceDirectory = new URL("../../skills/", import.meta.url);
+const skills = (await readdir(sourceDirectory, { withFileTypes: true }))
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => entry.name);
 const shellBlock = /^```sh\n([\s\S]*?)^```/gm;
 const cliExample = /(?:^|[\s;&|])motion-design-studio ([a-z-]+)([^\n;&|]*)/gm;
 
-function readSkill(name: (typeof skills)[number]) {
-  return readFile(new URL(`../../skills/${name}/SKILL.md`, import.meta.url), "utf8");
+function readSkill(name: string) {
+  return readFile(new URL(`${name}/SKILL.md`, sourceDirectory), "utf8");
 }
 
 describe("user-facing skill sources", () => {
-  it.each(skills)("%s declares its name and uses shipped catalog commands", async (name) => {
-    const source = await readSkill(name);
-    expect(source).toMatch(new RegExp(`^---\\nname: ${name}\\ndescription: [^\\n]+\\n---\\n`));
-    const examples = [...source.matchAll(shellBlock)].flatMap(([, shell]) => [
-      ...shell.matchAll(cliExample),
-    ]);
-    expect(examples.length).toBeGreaterThan(0);
-    for (const [, command, args] of examples) {
-      expect(Object.hasOwn(commands, command)).toBe(true);
-      const entry = commands[command as keyof typeof commands];
-      for (const flag of args.matchAll(/--([a-z-]+)/g)) {
-        expect(
-          Object.hasOwn(entry.cli.flags, flag[1]) || (flag[1] === "json" && entry.cli.json),
-        ).toBe(true);
-      }
+  it("includes each skill in the npm tarball", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "mds-pack-"));
+    try {
+      const pack = [
+        "pack",
+        "--offline",
+        "--ignore-scripts",
+        "--json",
+        "--pack-destination",
+        directory,
+      ];
+      const options = {
+        cwd: fileURLToPath(new URL("../../", import.meta.url)),
+        encoding: "utf8" as const,
+      };
+      const output =
+        process.platform === "win32"
+          ? execFileSync(
+              process.execPath,
+              [
+                join(
+                  dirname(process.execPath),
+                  "node_modules/npm/bin/npm-cli.js",
+                ),
+                ...pack,
+              ],
+              options,
+            )
+          : execFileSync("npm", pack, options);
+      const [{ files }] = JSON.parse(output) as [{ files: { path: string }[] }];
+      expect(skills).toEqual(
+        expect.arrayContaining([
+          "create-theme",
+          "write-script",
+          "storyboard",
+          "render",
+          "create-video",
+        ]),
+      );
+      expect(
+        files
+          .map(({ path }) => path)
+          .filter((path) => path.startsWith("skills/"))
+          .sort(),
+      ).toEqual(skills.map((name) => `skills/${name}/SKILL.md`).sort());
+    } finally {
+      await rm(directory, { recursive: true, force: true });
     }
   });
+
+  it.each(skills)(
+    "%s declares its name and uses shipped catalog commands",
+    async (name) => {
+      const source = await readSkill(name);
+      const frontmatter = source.match(
+        /^---\nname: ([a-z0-9]+(?:-[a-z0-9]+)*)\ndescription: ([A-Za-z][^\n]*)\n---\n/,
+      );
+      expect(frontmatter?.[1]).toBe(name);
+      expect(name.length).toBeLessThanOrEqual(64);
+      const description = frontmatter?.[2] ?? "";
+      expect(description.trim().length).toBeGreaterThan(0);
+      expect(description.length).toBeLessThanOrEqual(1024);
+      expect(description).not.toMatch(/:(?:\s|$)|\s#|\t/);
+      const examples = [...source.matchAll(shellBlock)].flatMap(([, shell]) => [
+        ...shell.matchAll(cliExample),
+      ]);
+      expect(examples.length).toBeGreaterThan(0);
+      for (const [, command, args] of examples) {
+        expect(Object.hasOwn(commands, command)).toBe(true);
+        const entry = commands[command as keyof typeof commands];
+        for (const flag of args.matchAll(/--([a-z-]+)/g)) {
+          expect(
+            Object.hasOwn(entry.cli.flags, flag[1]) ||
+              (flag[1] === "json" && entry.cli.json),
+          ).toBe(true);
+        }
+      }
+    },
+  );
 
   it.each([
     ["create-theme", "theme-write"],

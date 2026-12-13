@@ -9,6 +9,7 @@ import {
 import { OpenAiSpeechSynthesizer } from "../narration/infrastructure/openai-speech-synthesizer.js";
 import { openAiRealtimeTransport } from "../providers/infrastructure/guarded-openai-realtime.js";
 import { NodeNarrationClips } from "../narration/infrastructure/node-narration-clips.js";
+import { bundledSkillsDirectory } from "../package-assets.js";
 import {
   appearanceCommand,
   CreateProjectUseCase,
@@ -127,7 +128,7 @@ export const commands = {
   voice: composeVoice(new OpenAiSpeechSynthesizer(openAiRealtimeTransport)),
   init: initCommand(
     new CreateProjectUseCase(
-      new NodeProjectDirectory(),
+      new NodeProjectDirectory(bundledSkillsDirectory),
       new NodeDependencyInstaller(process.env.npm_config_user_agent),
     ),
   ),
