@@ -4,7 +4,7 @@ Date: 2026-12-13
 
 ## Status
 
-Proposed
+Accepted (Nathan Delenclos, maintainer decision on MDS-80, 2026-12-13)
 
 This proposal amends [ADR-0018](0018-queue-local-renders-per-studio-launch.md) only to define when a Studio render worker has finished cleaning up.
 
