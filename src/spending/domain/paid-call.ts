@@ -223,6 +223,17 @@ export function readUsage(input: unknown): Usage {
 	return Object.freeze(usage) as Usage;
 }
 
+export function mayRefundBeforeGeneration(outcome: Outcome): boolean {
+	return (
+		outcome === "missing-key" ||
+		outcome === "key-rejected" ||
+		outcome === "rate-limited" ||
+		outcome === "unreachable" ||
+		outcome === "refused-request" ||
+		outcome === "quota-exhausted"
+	);
+}
+
 export function readLedgerEntry(input: unknown): LedgerEntry {
 	const value = record(input);
 	const call = readRecordedCall(value);
@@ -230,12 +241,18 @@ export function readLedgerEntry(input: unknown): LedgerEntry {
 	const usage = value.usage === undefined ? undefined : readUsage(value.usage);
 	const actualCost =
 		value.actualCost === undefined ? undefined : cost(value.actualCost);
+	const zeroBeforeGeneration =
+		usage === undefined &&
+		actualCost === 0 &&
+		mayRefundBeforeGeneration(outcome);
 	if (
 		actualCost !== undefined &&
-		(actualCost > call.estimate ||
-			!usage ||
+		!zeroBeforeGeneration &&
+		(!usage ||
 			Object.keys(usage).length === 0 ||
-			(outcome !== "succeeded" && outcome !== "incomplete"))
+			(outcome !== "succeeded" &&
+				outcome !== "incomplete" &&
+				outcome !== "refused-request"))
 	) {
 		throw new Error("Invalid settled cost.");
 	}

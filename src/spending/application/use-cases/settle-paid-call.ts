@@ -4,7 +4,11 @@ import {
 	paidCallSettlement,
 	requireOwnedClaim,
 } from "../../domain/claim.js";
-import type { Outcome, Usage } from "../../domain/paid-call.js";
+import {
+	mayRefundBeforeGeneration,
+	type Outcome,
+	type Usage,
+} from "../../domain/paid-call.js";
 import type { PaidCallClaims } from "../paid-call-claims.js";
 
 export class SettlePaidCallUseCase {
@@ -14,7 +18,13 @@ export class SettlePaidCallUseCase {
 		this.#claims = claims;
 	}
 
-	execute(id: string, outcome: Outcome, usage?: Usage, actualCost?: Cost) {
+	execute(
+		id: string,
+		outcome: Outcome,
+		usage?: Usage,
+		actualCost?: Cost,
+		beforeGeneration = false,
+	) {
 		const { store, process } = this.#claims;
 		return store.withProjectLock(() => {
 			const claim = this.#claims.find(id);
@@ -29,10 +39,19 @@ export class SettlePaidCallUseCase {
 					store.replaceClaim(owned, markUncertain(owned));
 					break;
 				case "release":
-					this.#claims.releaseUnsent(owned);
+					this.#claims.releaseUnsent(owned, beforeGeneration);
 					break;
 				case "record":
-					this.#claims.recordOutcome(owned, outcome, usage, actualCost);
+					this.#claims.recordOutcome(
+						owned,
+						outcome,
+						usage,
+						actualCost,
+						beforeGeneration &&
+							mayRefundBeforeGeneration(outcome) &&
+							usage === undefined &&
+							actualCost === undefined,
+					);
 					break;
 			}
 		});
