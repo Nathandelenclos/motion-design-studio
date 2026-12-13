@@ -1,0 +1,267 @@
+import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { type RequestOptions, request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createStudioApp, createPreviewApp } from "./apps.js";
+import { composeStudio } from "../../catalog/compose.js";
+import { listenOnLoopback, startStudio } from "./start.js";
+import { createStartFile } from "./start-file.js";
+import { z } from "zod";
+
+const studio = "http://127.0.0.1:3100";
+const preview = "http://127.0.0.1:3101";
+const token = "test-studio-token";
+const capability = "test-preview-capability";
+const directories: string[] = [];
+
+function loopbackRequest(url: URL | string, options: RequestOptions = {}, body?: string) {
+  return new Promise<{ status: number | undefined; headers: Headers; body: string }>(
+    (resolve, reject) => {
+      const incoming = request(url, options, (response) => {
+        const headers = new Headers();
+        for (let i = 0; i < response.rawHeaders.length; i += 2) {
+          headers.append(response.rawHeaders[i], response.rawHeaders[i + 1]);
+        }
+        response.setEncoding("utf8");
+        let text = "";
+        response.on("data", (chunk: string) => {
+          text += chunk;
+        });
+        response.on("end", () => resolve({ status: response.statusCode, headers, body: text }));
+        response.on("error", reject);
+      });
+      incoming.on("error", reject);
+      incoming.end(body);
+    },
+  );
+}
+
+afterEach(async () => {
+  for (const directory of directories.splice(0)) {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+describe("Studio loopback access", () => {
+  it("authenticates command discovery and dispatch through the same allowlist", async () => {
+    const run = vi.fn(async () => ({ appearance: "dark" }));
+    const authenticated = vi.fn(async () => {});
+    const trace = vi.fn(async () => {});
+    const app = createStudioApp({
+      origin: studio,
+      previewOrigin: preview,
+      token,
+      authenticated,
+      trace,
+      appDirectory: "/missing",
+      changes: new EventTarget(),
+      commands: {
+        appearance: {
+          inputSchema: z.strictObject({}),
+          description: "Save appearance",
+          effects: [],
+          run,
+        },
+      },
+    });
+    const authorization = `Bearer ${token}`;
+    const fetch = (path: string, headers: HeadersInit, body?: string) =>
+      app.request(studio + path, {
+        method: body === undefined ? "GET" : "POST",
+        headers,
+        body,
+      });
+    expect((await fetch("/api/commands", { host: "localhost:3100", authorization })).status).toBe(
+      403,
+    );
+    expect((await fetch("/api/commands", { host: "127.0.0.1:3100" })).status).toBe(401);
+    expect(
+      (
+        await fetch("/api/commands", {
+          host: "127.0.0.1:3100",
+          authorization,
+          origin: preview,
+        })
+      ).status,
+    ).toBe(403);
+    const headers = { host: "127.0.0.1:3100", authorization };
+    const catalog = await fetch("/api/commands", headers);
+    expect(await catalog.json()).toMatchObject([{ name: "appearance" }]);
+    expect(catalog.headers.get("access-control-allow-origin")).toBeNull();
+    expect((await fetch("/api/commands/appearance", headers, "{}")).status).toBe(415);
+    const json = { ...headers, "content-type": "application/json" };
+    expect((await fetch("/api/commands/render", json, "{}")).status).toBe(404);
+    expect((await fetch("/api/commands/appearance", json, '{"appearance":"dark"}')).status).toBe(
+      400,
+    );
+    expect(run).not.toHaveBeenCalled();
+    expect(await (await fetch("/api/commands/appearance", json, "{}")).json()).toEqual({
+      appearance: "dark",
+    });
+    expect(run).toHaveBeenCalledExactlyOnceWith({});
+    expect(authenticated).toHaveBeenCalled();
+    expect(trace).toHaveBeenCalledWith("unknown-command", "refused", 404);
+    expect(trace).toHaveBeenCalledWith("appearance", "accepted", 200);
+  });
+
+  it("blocks embedding the Studio document and binds the real listener to IPv4 loopback", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "mds-loopback-"));
+    directories.push(directory);
+    await writeFile(join(directory, "index.html"), "<title>Studio</title>");
+    const listener = await listenOnLoopback();
+    try {
+      expect(listener.address).toBe("127.0.0.1");
+      listener.route(
+        createStudioApp({
+          origin: listener.origin,
+          previewOrigin: preview,
+          token,
+          appDirectory: directory,
+          changes: new EventTarget(),
+          commands: {},
+          authenticated: async () => {},
+        }).fetch,
+      );
+      const response = await loopbackRequest(listener.origin);
+      expect(response.body).toContain("<title>Studio</title>");
+      const policy = response.headers.get("content-security-policy");
+      expect(policy).toContain("frame-ancestors 'none'");
+      expect(policy).toContain("form-action 'none'");
+    } finally {
+      await listener.close();
+    }
+  });
+
+  it("records the command decision without preserving a token or request fields", async () => {
+    const project = await mkdtemp(join(tmpdir(), "mds-audit-"));
+    directories.push(project);
+    const { record } = composeStudio(project, project, vi.fn());
+    const app = createStudioApp({
+      origin: studio,
+      previewOrigin: preview,
+      token,
+      appDirectory: project,
+      changes: new EventTarget(),
+      commands: {
+        appearance: {
+          inputSchema: z.strictObject({ appearance: z.literal("light") }),
+          description: "Save appearance",
+          effects: [],
+          run: async () => ({ appearance: "light" }),
+        },
+      },
+      authenticated: async () => {},
+      trace: (command, decision, outcome) =>
+        record({ invocation: "fixture", command, decision, outcome }),
+    });
+    const response = await app.request(`${studio}/api/commands/appearance`, {
+      method: "POST",
+      headers: {
+        Host: "127.0.0.1:3100",
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ appearance: "light" }),
+    });
+    expect(response.status).toBe(200);
+    const trace = await readFile(join(project, ".mds", "studio-commands.jsonl"), "utf8");
+    expect(JSON.parse(trace)).toEqual({
+      time: expect.any(String),
+      entryPoint: "studio",
+      invocation: "fixture",
+      command: "appearance",
+      decision: "accepted",
+      outcome: 200,
+    });
+    expect(trace).not.toContain(token);
+    expect(trace).not.toContain("light");
+  });
+
+  it("removes the real launch file only after an authenticated request", async () => {
+    const project = await mkdtemp(join(tmpdir(), "mds-launch-"));
+    directories.push(project);
+    await writeFile(join(project, "motion.json"), "{}");
+    const session = await startStudio(project, project);
+    try {
+      const file = await readFile(session.startFile, "utf8");
+      const launch = /url=([^"]+)/.exec(file)?.[1];
+      if (!launch) throw new Error("Missing Studio launch URL");
+      const bearer = new URL(launch).hash.slice(1);
+      const catalog = new URL("/api/commands", session.origin);
+      expect((await loopbackRequest(catalog)).status).toBe(401);
+      expect((await stat(session.startFile)).mode & 0o777).toBe(0o600);
+      const response = await loopbackRequest(catalog, {
+        headers: { Authorization: `Bearer ${bearer}` },
+      });
+      expect(response.status).toBe(200);
+      const commands: { name: string }[] = JSON.parse(response.body);
+      expect(commands.map(({ name }) => name).sort()).toEqual([
+        "appearance",
+        "studio-preview",
+        "studio-project",
+      ]);
+      const render = await loopbackRequest(
+        new URL("/api/commands/render", session.origin),
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
+        },
+        "{}",
+      );
+      expect(render.status).toBe(404);
+      await expect(stat(session.startFile)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(
+        (await loopbackRequest(catalog, { headers: { Authorization: `Bearer ${bearer}` } })).status,
+      ).toBe(200);
+    } finally {
+      await session.close();
+    }
+  });
+
+  it("serves only capable preview files in the chosen origin with restrictive headers", async () => {
+    const project = await mkdtemp(join(tmpdir(), "mds-access-"));
+    directories.push(project);
+    await mkdir(join(project, "assets"));
+    await mkdir(join(project, "bundle"));
+    await writeFile(join(project, "bundle", "entry.js"), "export {};");
+    await writeFile(join(project, "assets", "asset.txt"), "asset");
+    await writeFile(join(project, "private.txt"), "private");
+    await symlink(join(project, "private.txt"), join(project, "assets", "outside.txt"));
+    const app = createPreviewApp({
+      origin: preview,
+      studioOrigin: studio,
+      capability,
+      project,
+      bundle: (id) => (id === "1" ? join(project, "bundle") : undefined),
+    });
+    const fetch = (path: string, host = "127.0.0.1:3101") =>
+      app.request(preview + path, { headers: { host } });
+    expect((await fetch(`/${capability}/bundle/1/entry.js`, "localhost:3101")).status).toBe(403);
+    expect((await fetch("/bundle/1/entry.js")).status).toBe(404);
+    expect((await fetch(`/${capability}/assets/outside.txt`)).status).toBe(404);
+    expect((await fetch(`/${capability}/private.txt`)).status).toBe(404);
+    expect((await fetch(`/${capability}/api/commands`)).status).toBe(404);
+    expect(await (await fetch(`/${capability}/assets/asset.txt`)).text()).toBe("asset");
+    const page = await fetch(`/${capability}/bundle/1/`);
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-security-policy")).toContain(`frame-ancestors ${studio}`);
+    expect(page.headers.get("content-security-policy")).not.toContain("unsafe-inline");
+    expect(page.headers.get("referrer-policy")).toBe("no-referrer");
+    const script = await fetch(`/${capability}/bundle/1/entry.js`);
+    expect(script.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+    expect(script.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("creates an owner-only launch file that can be removed repeatedly", async () => {
+    const start = await createStartFile(studio, token);
+    try {
+      expect((await stat(start.path)).mode & 0o777).toBe(0o600);
+      expect(await readFile(start.path, "utf8")).toContain(`${studio}/#${token}`);
+    } finally {
+      await start.remove();
+    }
+    await start.remove();
+    await expect(stat(start.path)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});

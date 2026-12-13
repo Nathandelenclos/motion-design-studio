@@ -1,0 +1,105 @@
+import type { z } from "zod";
+import type { composeStudio } from "../../catalog/compose.js";
+
+type Commands = ReturnType<typeof composeStudio>["commands"];
+type Input<Name extends keyof Commands> = z.input<Commands[Name]["inputSchema"]>;
+type Result<Name extends keyof Commands> = Awaited<ReturnType<Commands[Name]["run"]>>;
+
+export type Project = Result<"studio-project">;
+export type Video = Project["videos"][number];
+export type Preview = Result<"studio-preview">;
+export type Appearance = Result<"appearance">["appearance"];
+
+export type ConnectionState = "connected" | "reconnecting" | "expired" | "disconnected";
+const expiredMessage = "Studio session expired. Run pnpm dev again to reopen it.";
+
+export function studioClient(token: string) {
+  const authorization = { Authorization: `Bearer ${token}` };
+  return {
+    async command<Name extends keyof Commands>(
+      name: Name,
+      input: Input<Name>,
+      signal?: AbortSignal,
+    ): Promise<Result<Name>> {
+      const response = await fetch(`/api/commands/${name}`, {
+        method: "POST",
+        headers: { ...authorization, "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+        signal,
+      }).catch(() => {
+        throw new Error(
+          "Could not reach Studio. Check that the project dev server is still running.",
+        );
+      });
+      if (response.status === 401) throw new Error(expiredMessage);
+      if (!response.ok) {
+        const error = await response.json().catch(() => undefined);
+        throw new Error(
+          typeof error?.message === "string"
+            ? error.message
+            : "Studio could not load project data.",
+        );
+      }
+      return response.json();
+    },
+    async watch(
+      signal: AbortSignal,
+      refresh: () => void,
+      status: (state: ConnectionState) => void,
+    ) {
+      let failures = 0;
+      while (!signal.aborted) {
+        try {
+          const response = await fetch("/api/events", {
+            headers: authorization,
+            signal,
+          });
+          if (response.status === 401) return status("expired");
+          if (
+            response.status >= 400 &&
+            response.status < 500 &&
+            ![408, 429].includes(response.status)
+          ) {
+            return status("disconnected");
+          }
+          if (!response.ok || !response.body) throw new Error("File events unavailable");
+          const stream = response.body.pipeThrough(new TextDecoderStream()).getReader();
+          let pending = "";
+          try {
+            for (;;) {
+              const { done, value } = await stream.read();
+              if (done) break;
+              const events = (pending + value).split("\n\n");
+              pending = events.pop() ?? "";
+              for (const event of events) {
+                if (!event.startsWith("event: change\n")) continue;
+                failures = 0;
+                status("connected");
+                refresh();
+              }
+            }
+          } finally {
+            stream.releaseLock();
+          }
+        } catch {
+          if (signal.aborted) return;
+        }
+        if (signal.aborted) return;
+        if (++failures > 3) return status("disconnected");
+        status("reconnecting");
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+      }
+    },
+  };
+}
+
+export type StudioClient = ReturnType<typeof studioClient>;
+
+export function takeLaunchToken() {
+  const fragment = location.hash.slice(1);
+  if (/^[A-Za-z0-9_-]{43}$/.test(fragment)) {
+    sessionStorage.setItem("studio-token", fragment);
+    history.replaceState(null, "", "/");
+  }
+  return sessionStorage.getItem("studio-token");
+}

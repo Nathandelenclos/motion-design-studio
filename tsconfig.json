@@ -2,9 +2,10 @@
   "compilerOptions": {
     "module": "NodeNext",
     "strict": true,
+    "jsx": "react-jsx",
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "*.config.ts"],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "e2e/**/*.ts", "*.config.ts"],
   "exclude": ["test/architecture/fixtures/**", "dist"]
 }

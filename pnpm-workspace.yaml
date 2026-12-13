@@ -3,3 +3,4 @@ allowBuilds:
   # Remotion uses esbuild's platform package for the binary.
   esbuild@0.28.1: false
   lefthook: false
+  esbuild: false

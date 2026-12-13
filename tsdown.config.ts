@@ -20,7 +20,11 @@ async function checkBundleImports(
 
 export default defineConfig([
   {
-    entry: ["src/cli/main.ts"],
+    entry: {
+      main: "src/cli/main.ts",
+      "studio-server": "src/studio/server/start.ts",
+    },
+    deps: { alwaysBundle: [/^hono(?:\/|$)/, "@hono/node-server"] },
     platform: "node",
     format: "esm",
     target: "node22.12",
@@ -45,5 +49,15 @@ export default defineConfig([
       const allowed = new Set(["react", "react/jsx-runtime", "remotion"]);
       return checkBundleImports(outDir, "runtime.mjs", (name) => allowed.has(name));
     },
+  },
+  {
+    entry: { preview: "src/studio/preview/entry.tsx" },
+    platform: "browser",
+    format: "esm",
+    target: "es2022",
+    fixedExtension: true,
+    clean: false,
+    dts: false,
+    copy: "src/studio/preview/preview.css",
   },
 ]);

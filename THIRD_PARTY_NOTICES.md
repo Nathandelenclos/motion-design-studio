@@ -1,10 +1,13 @@
 # Third-party notices
 
-## Zod
+## MIT-licensed components
+
+- Zod · Copyright (c) 2025 Colin McDonnell
+- Hono · Copyright (c) 2021 - present, Yusuke Wada and Hono contributors
+- @hono/node-server · Copyright (c) 2022 - present, Yusuke Wada and Hono contributors
+- React and React DOM · Copyright (c) Meta Platforms, Inc. and affiliates.
 
 MIT License
-
-Copyright (c) 2025 Colin McDonnell
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
