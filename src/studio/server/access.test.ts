@@ -2,6 +2,7 @@ import { link, mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from "no
 import { type RequestOptions, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStudioApp, createPreviewApp } from "./apps.js";
 import { composeStudio } from "../../catalog/compose.js";
@@ -44,6 +45,30 @@ afterEach(async () => {
 });
 
 describe("Studio loopback access", () => {
+  it("waits for an in-flight handler after closing its socket", async () => {
+    const listener = await listenOnLoopback();
+    const started = Promise.withResolvers<void>();
+    const finishWrite = Promise.withResolvers<void>();
+    listener.route(async () => {
+      started.resolve();
+      await finishWrite.promise;
+      return new Response(null, { status: 204 });
+    });
+
+    const request = loopbackRequest(listener.origin, { method: "POST" }).catch(() => undefined);
+    await started.promise;
+    let closed = false;
+    const closing = listener.close().then(() => { closed = true; });
+    try {
+      await request;
+      await setImmediate();
+      expect(closed).toBe(false);
+    } finally {
+      finishWrite.resolve();
+      await closing;
+    }
+  });
+
   it("authenticates command discovery and dispatch through the same allowlist", async () => {
     const run = vi.fn(async () => ({ appearance: "dark" }));
     const authenticated = vi.fn(async () => {});
