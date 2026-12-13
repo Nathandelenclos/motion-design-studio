@@ -43,10 +43,12 @@ export function narrationKey(
 	synthesizer: Pick<SpeechSynthesizer, "provider" | "requestVersion">,
 	request: NarrationRequest,
 ) {
+	const { narration, language, model, voiceId, settings, take, format } =
+		request;
 	return generationKey(
 		"speech-synthesizer",
 		synthesizer.provider,
 		synthesizer.requestVersion,
-		request,
+		{ narration, language, model, voiceId, settings, take, format },
 	);
 }

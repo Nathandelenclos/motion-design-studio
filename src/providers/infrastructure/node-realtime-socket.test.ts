@@ -63,7 +63,7 @@ it("uses native handshake headers, refuses redirects, and exits when a loopback 
 			process.env.MDS_REALTIME_TEST_NODE ?? process.execPath,
 			["--experimental-strip-types", "--input-type=module", "-e", code, origin],
 			{
-				env: { ...process.env, MDS_SYNTHETIC_KEY: `Bearer ${canary}` },
+				env: { MDS_SYNTHETIC_KEY: `Bearer ${canary}` },
 				timeout: 3000,
 			},
 		);

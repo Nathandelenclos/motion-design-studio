@@ -16,8 +16,6 @@ export function speechSynthesizerContract(
 		const request = (synthesizer: SpeechSynthesizer) => ({
 			...synthesizer.voice,
 			narration: "The sun rises.",
-			videoSlug: "intro",
-			sceneId: "first",
 			format: "wav" as const,
 			take: 1,
 		});
@@ -33,6 +31,26 @@ export function speechSynthesizerContract(
 				.fn()
 				.mockResolvedValueOnce(undefined)
 				.mockRejectedValue(new Error()),
+		});
+
+		it("keys generation on speech inputs independently of clip placement", () => {
+			const { synthesizer } = setup();
+			const input = request(synthesizer);
+			const key = narrationKey(synthesizer, input);
+			const placed = { ...input, videoSlug: "renamed", sceneId: "another" };
+			expect(narrationKey(synthesizer, placed)).toBe(key);
+			for (const change of [
+				{ narration: "Different words" },
+				{ language: "fr" },
+				{ model: "different-model" },
+				{ voiceId: "another-voice" },
+				{ settings: { delivery: "Calmly" } },
+				{ take: 2 },
+			]) {
+				expect(narrationKey(synthesizer, { ...input, ...change })).not.toBe(
+					key,
+				);
+			}
 		});
 
 		it("quotes the same upper bound without opening a session", () => {
