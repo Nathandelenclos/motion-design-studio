@@ -311,17 +311,20 @@ describe("render command", () => {
 		);
 	});
 
-	it("passes scene-local word timings to the scene when rendering", async () => {
+	it("passes local word timings and the scene start frame when rendering", async () => {
 		const scriptPath = join(directory, "script.json");
 		const script = JSON.parse(await readFile(scriptPath, "utf8"));
 		script.scenes[0].narration = "Follow me.";
+		script.scenes.push({ ...script.scenes[0], id: "ending", narration: "" });
+		await writeFile(join(directory, "scenes", "ending.tsx"), "export default () => null;");
 		await writeFile(scriptPath, JSON.stringify(script));
 
 		const scene = vi.fn(() => null);
 		const registerVideoCompositions = vi.fn(([video], renderVideo) => {
 			const root = renderVideo({ video });
-			const sequence = root.props.children;
-			sequence.props.children.type(sequence.props.children.props);
+			for (const sequence of root.props.children) {
+				sequence.props.children.type(sequence.props.children.props);
+			}
 		});
 		vi.mocked(bundle).mockImplementation(async (...[options]) => {
 			const entry = await readFile(typeof options === "string" ? options : options.entryPoint, "utf8");
@@ -345,11 +348,13 @@ describe("render command", () => {
 
 		expect(await runCli(["render", "example"], output, project)).toBe(0);
 		expect(scene).toHaveBeenCalledWith(expect.objectContaining({
+			sceneStartFrame: 0,
 			wordTimings: [
 				{ word: "Follow", startSeconds: 0, endSeconds: 1.5 },
 				{ word: "me", startSeconds: 1.5, endSeconds: 3 },
 			],
 		}));
+		expect(scene).toHaveBeenCalledWith(expect.objectContaining({ sceneStartFrame: 90 }));
 	});
 
 	it.each(["burn", "srt", "both"] as const)("renders with --subtitles %s", async (mode) => {

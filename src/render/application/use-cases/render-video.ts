@@ -24,7 +24,7 @@ export class RenderVideoUseCase {
 	}) {
 		const { projectDirectory, videoSlug, subtitles, loudnessPreset, reportProgress } = input;
 		const fingerprint = await this.artifacts.fingerprint(projectDirectory, videoSlug);
-		const video = await requireVideoComposition(this.prepareVideoCompositions, { projectDirectory, videoSlug });
+		const video = await requireVideoComposition(this.prepareVideoCompositions, { projectDirectory, videoSlug, analyzeMusic: true });
 		const configuredPreset = video.loudnessPreset ?? defaultLoudnessPreset;
 		const effectivePreset = loudnessPreset ?? configuredPreset;
 		const { sources, warnings: renderWarnings, ...output } = await this.renderer.render({
@@ -49,13 +49,14 @@ export class RenderVideoUseCase {
 
 export async function requireVideoComposition(
 	prepare: PrepareVideoCompositionsUseCase["execute"],
-	{ projectDirectory, videoSlug, includeScriptDiagnostic }: {
+	{ projectDirectory, videoSlug, includeScriptDiagnostic, analyzeMusic }: {
 		projectDirectory: string;
 		videoSlug: string;
 		includeScriptDiagnostic?: boolean;
+		analyzeMusic?: boolean;
 	},
 ) {
-	const { videos, errors } = await prepare({ projectDirectory, videoSlug });
+	const { videos, errors } = await prepare({ projectDirectory, videoSlug, ...(analyzeMusic && { analyzeMusic }) });
 	const video = videos.find(({ id }) => id === videoSlug);
 	if (video) return video;
 	const videoPrefix = `videos/${videoSlug}/`;

@@ -50,3 +50,17 @@ Include any timing warnings. If the render fails, report the diagnostic and the
 relevant scene or setting when the command identifies one. For Remotion rendering
 and troubleshooting, follow [Remotion Render](../remotion-render/SKILL.md)
 when the skill is installed.
+
+## Fit a music bed
+
+Run `motion-design-studio music-fit <video> --track <track-id> --mode loop --boundary bar --json`.
+Use the returned object in `musicBeds` in the video's `video.json`, replacing the previous
+placement for that track. Copy its volume and extra fade settings if you want to keep them. Keep the generated WAV under `library/music/`. Use
+`--mode trim` to end an excerpt at a beat or bar, or `--boundary beat` for shorter loop
+intervals. Fits use the library BPM when supplied and estimate a steady tempo otherwise.
+Optional `beatOffsetSeconds` is the first downbeat and `beatsPerBar` defaults to four.
+If no beat is found, the command warns and uses trim and fade, padding a short track with silence.
+Sources and fitted videos can be up to ten minutes long. Source files can be up to 256 MiB.
+A duration or FPS change makes the fit
+stale. Run `status <video> --json` to see which fit needs regeneration and apply the new bed.
+Refit after changing the source or its beat metadata.

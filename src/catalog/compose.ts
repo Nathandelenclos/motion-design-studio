@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { FitMusicUseCase, musicCommands } from "../music/index.js";
+import { RemotionMusicAudioFiles } from "../music/infrastructure/remotion-music-audio-files.js";
 import { z } from "zod";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -154,6 +156,8 @@ export function composeSoundEffectGeneration(
   });
 }
 
+const musicFiles = new RemotionMusicAudioFiles();
+
 export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"] = (input) => {
   const { clips } = narrationFiles(input.projectDirectory);
   return new PrepareVideoCompositionsUseCase(
@@ -169,6 +173,10 @@ export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"
       } catch {
         return undefined;
       }
+    },
+    async (root, track) => {
+      const timing = await musicFiles.estimate(root, track.file);
+      return timing && { ...timing, offsetSeconds: track.beatOffsetSeconds ?? timing.offsetSeconds };
     },
   ).execute(input);
 };
@@ -212,6 +220,13 @@ const renderer = composeVideoRenderer();
 
 export const commands = {
   ...review,
+  ...musicCommands({
+    videoSlugSchema,
+    fitMusic: new FitMusicUseCase(musicFiles),
+    prepareVideo: async (projectDirectory, videoSlug, analyzeMusic) =>
+      (await prepareVideoCompositions({ projectDirectory, videoSlug, analyzeMusic })).videos[0],
+    readLibrary: (projectRoot) => videoFiles.readMusicLibrary(projectRoot),
+  }),
   bake: bakeCommand(new BakePhysicsUseCase(physicsBakes, new RapierPhysicsSimulator())),
   render: renderCommand(
     new RenderVideoUseCase(prepareVideoCompositions, renderer, renderArtifacts),
@@ -346,7 +361,7 @@ export function composeStudio(
     "comments-add": bindStudioCommand(studioReview["comments-add"], projectDirectory, undo),
     "comments-resolve": bindStudioCommand(studioReview["comments-resolve"], projectDirectory, undo),
     ...studioVideoCommands({
-      prepare: () => prepareVideoCompositions({ projectDirectory }),
+      prepare: (videoSlug) => prepareVideoCompositions({ projectDirectory, videoSlug, analyzeMusic: videoSlug !== undefined }),
       readManifest: () => files.read("motion.json"),
       async readThemeFiles() {
         const load = (path: "theme/tokens.json" | "theme/sounds.json") =>

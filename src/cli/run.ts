@@ -43,6 +43,10 @@ type HandlerInput = {
     expectedRevision?: string;
     subtitles?: string;
     loudnessPreset?: string;
+    frame?: string;
+    track?: string;
+    mode?: string;
+    boundary?: string;
   };
   invocation: Invocation;
   json: boolean;
@@ -161,7 +165,31 @@ function checkHandler() {
   };
 }
 
+function musicHandler(command: typeof commands["beat-grid" | "music-fit"]) {
+  const invalidArgumentsMessage = `Invalid arguments. See ${command.name} --help.`;
+  return {
+    invalidInputExitCode: 2,
+    invalidArgumentsMessage,
+    async run({ input, extra, options, invocation, json, values, output }: HandlerInput) {
+      if (extra.length > 0 || new Set(options).size !== options.length) {
+        throw new CommandError("invalid-input", invalidArgumentsMessage);
+      }
+      const musicInput = command.name === "beat-grid" ? { frame: values.frame }
+        : { trackId: values.track, mode: values.mode, boundary: values.boundary };
+      const result = await command.run({ ...input, ...musicInput }, {
+        projectRoot: invocation.project ?? process.cwd(),
+      });
+      if ("fit" in result && result.fit?.bpm === undefined) {
+        output.error("No beat found. Music was fitted with plain trim and fade.");
+      }
+      return JSON.stringify(result, null, json ? undefined : 2);
+    },
+  };
+}
+
 const handlers = {
+  "beat-grid": musicHandler(commands["beat-grid"]),
+  "music-fit": musicHandler(commands["music-fit"]),
   bake: {
     invalidInputExitCode: 2,
     invalidArgumentsMessage: "Invalid bake arguments. See bake --help.",
@@ -524,6 +552,10 @@ export async function runCli(
         duration: typeof values.duration === "string" ? values.duration : undefined,
         take: typeof values.take === "string" ? values.take : undefined,
         elevenlabsVoice: typeof values["elevenlabs-voice"] === "string" ? values["elevenlabs-voice"] : undefined,
+        frame: typeof values.frame === "string" ? values.frame : undefined,
+        track: typeof values.track === "string" ? values.track : undefined,
+        mode: typeof values.mode === "string" ? values.mode : undefined,
+        boundary: typeof values.boundary === "string" ? values.boundary : undefined,
         subtitles: typeof values.subtitles === "string" ? values.subtitles : undefined,
         loudnessPreset: typeof values["loudness-preset"] === "string" ? values["loudness-preset"] : undefined,
         sceneId: typeof values.scene === "string" ? values.scene : undefined,

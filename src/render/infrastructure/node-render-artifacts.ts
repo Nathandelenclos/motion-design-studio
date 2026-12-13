@@ -3,6 +3,8 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { z } from "zod";
+import { musicFitFilePattern } from "../../music/index.js";
+import { videoFileSchema } from "../../project/index.js";
 import type { RenderArtifacts } from "../application/ports/render-artifacts.js";
 import { renderAssetPaths, renderOutputIndex, renderReceiptDirectory, renderReceiptPath } from "../domain/render-fingerprint.js";
 import { maxDocumentBytes, readDocument } from "./node-video-files.js";
@@ -111,10 +113,13 @@ export class NodeRenderArtifacts implements RenderArtifacts {
     try {
       const root = await realpath(projectDirectory);
       const video = `videos/${videoSlug}`;
+      const document = videoFileSchema.safeParse(JSON.parse(await readDocument(join(root, video, "video.json")) ?? "null"));
+      const fits = new Set(document.data?.musicBeds?.flatMap((bed) => bed.fit ? [bed.fit.file] : []) ?? []);
       const hash = createHash("sha256").update("motion-design-studio/render-inputs/v1\n");
       let entries = 0;
       let bytes = 0;
       async function add(path: string): Promise<void> {
+        if (document.success && musicFitFilePattern.test(path) && !fits.has(path)) return;
         const absolute = join(root, path);
         const entry = await localEntry(absolute);
         if (!entry) return;

@@ -5,30 +5,9 @@ import {
   synthesizeExampleLoop,
 } from "../domain/example-loop.js";
 
+import { encodeWave } from "./encode-wave.js";
+
 export function createExampleMusic() {
-  const samples = synthesizeExampleLoop();
-  const headerBytes = 44;
-  const audio = new Uint8Array(headerBytes + samples.byteLength);
-  const wav = new DataView(audio.buffer);
-  const text = new TextEncoder();
-  const bytesPerSample = Int16Array.BYTES_PER_ELEMENT;
-
-  audio.set(text.encode("RIFF"), 0);
-  wav.setUint32(4, audio.length - 8, true);
-  audio.set(text.encode("WAVEfmt "), 8);
-  wav.setUint32(16, 16, true);
-  wav.setUint16(20, 1, true); // PCM
-  wav.setUint16(22, 1, true); // Mono
-  wav.setUint32(24, exampleLoopSampleRate, true);
-  wav.setUint32(28, exampleLoopSampleRate * bytesPerSample, true);
-  wav.setUint16(32, bytesPerSample, true);
-  wav.setUint16(34, bytesPerSample * 8, true);
-  audio.set(text.encode("data"), 36);
-  wav.setUint32(40, samples.byteLength, true);
-  for (const [index, sample] of samples.entries()) {
-    wav.setInt16(headerBytes + index * bytesPerSample, sample, true);
-  }
-
   return {
     id: "studio-loop",
     durationSeconds: exampleLoopDurationSeconds,
@@ -39,6 +18,6 @@ export function createExampleMusic() {
       attribution: "motion-design-studio contributors",
       bpm: exampleLoopBpm,
     },
-    audio,
+    audio: encodeWave(synthesizeExampleLoop(), exampleLoopSampleRate, 1),
   };
 }

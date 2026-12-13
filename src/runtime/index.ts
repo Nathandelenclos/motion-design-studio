@@ -1,3 +1,4 @@
+import { BeatGridProvider } from "../music/interface/remotion/beat-grid-provider.js";
 import { type ComponentType, createElement } from "react";
 import {
   type AnyZodObject,
@@ -31,8 +32,10 @@ export {
 } from "../theme/interface/remotion/theme-provider.js";
 export { decodePhysicsBake, type PhysicsBake, useBakedTransform } from "../staging/interface/remotion/physics-replay.js";
 export { loadPhysicsBakes, PhysicsBakesProvider, usePhysicsBake } from "../staging/interface/remotion/physics-provider.js";
+export { BeatGridProvider, useBeatGrid } from "../music/interface/remotion/beat-grid-provider.js";
+export { type BeatGrid, snapToBeat } from "../music/domain/beat-grid.js";
 export type { VideoComposition, WordTiming };
-export type SceneTimingProps = { wordTimings: readonly WordTiming[] };
+export type SceneTimingProps = { wordTimings: readonly WordTiming[]; sceneStartFrame?: number };
 export type VideoCompositionProps = { video: VideoComposition };
 
 export function useProductShot() {
@@ -70,7 +73,7 @@ function ThemedScene(
   const scene = createElement(
     ThemeProvider,
     { theme },
-    createElement(component, props),
+    createElement(BeatGridProvider, { grids: props.video.beatGrids }, createElement(component, props)),
     narration?.map(({ sceneId, path, startFrame, durationInFrames }) =>
       path && createElement(
         Sequence,

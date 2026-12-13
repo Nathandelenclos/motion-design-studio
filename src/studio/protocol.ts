@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { musicFilePath } from "../music/index.js";
+import { beatGridSchema, musicFilePath } from "../music/index.js";
 import { soundEffectFilePattern } from "../shared/index.js";
 
 const frame = z.int().nonnegative();
@@ -27,6 +27,7 @@ export const studioMessage = z.discriminatedUnion("type", [
         endSeconds: z.number().positive(),
       })).optional(),
     })),
+    beatGrids: z.array(beatGridSchema).optional(),
     audio: z.array(z.strictObject({ path: audioPath, duration: z.int().positive() })),
     tokens: z.unknown(),
     sounds: z.unknown(),
@@ -66,14 +67,14 @@ export type PlaybackRate = z.infer<typeof playbackRate>;
 export type LoadPreview = Extract<StudioMessage, { type: "load" }>;
 
 export function loadPreviewMessage(
-  { video, scenes, audio, tokens, sounds }: Pick<LoadPreview, "scenes" | "audio" | "tokens" | "sounds"> & {
+  { video, scenes, beatGrids, audio, tokens, sounds }: Pick<LoadPreview, "scenes" | "beatGrids" | "audio" | "tokens" | "sounds"> & {
     video: Pick<LoadPreview, "fps" | "durationInFrames"> & { format: Pick<LoadPreview, "width" | "height"> };
   },
   frame: number,
 ): LoadPreview {
   return {
     type: "load", ...video.format, fps: video.fps, durationInFrames: video.durationInFrames,
-    scenes, audio: audio.map(({ path, duration }) => ({ path, duration })), tokens, sounds, frame,
+    scenes, ...(beatGrids && { beatGrids }), audio: audio.map(({ path, duration }) => ({ path, duration })), tokens, sounds, frame,
   };
 }
 

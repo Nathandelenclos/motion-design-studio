@@ -116,6 +116,33 @@ test("shows timeline frame ranges with names in text and accessible controls", a
   }
 });
 
+test("passes beat grids to the preview scene and snaps the comment playhead", async ({ page }) => {
+  const project = await fixture(page, false, async (root) => {
+    await writeFile(join(root, "videos/example/scenes/product-shot.tsx"), `
+      import { useBeatGrid } from "motion-design-studio/runtime";
+      export default function Scene() {
+        return <p>{useBeatGrid().length ? "Beats available" : "No beats"}</p>;
+      }
+    `);
+  });
+  try {
+    await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    const timeline = page.getByRole("region", { name: "Timeline", exact: true });
+    const snap = timeline.getByRole("button", { name: "Snap playhead to beat" });
+    await expect(snap).toBeEnabled();
+    const frame = page.getByRole("textbox", { name: "Frame", exact: true });
+    await frame.fill("104");
+    await frame.press("Enter");
+    await expect(page.frameLocator('iframe[title="Video preview"]').getByText("Beats available")).toBeVisible();
+    await snap.click();
+    await expect(frame).toHaveValue("113");
+    await page.getByRole("button", { name: "Add comment" }).click();
+    await expect(page.getByRole("spinbutton", { name: "Start frame" })).toHaveValue("113");
+  } finally {
+    await project.close();
+  }
+});
+
 test("shows ducked intervals on both overlapping music beds", async ({ page }) => {
   const project = await fixture(page, false, async (root) => {
     await addTimelineNarration(root);

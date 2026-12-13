@@ -1,3 +1,4 @@
+import { beatGridSchema } from "../../music/index.js";
 import { z } from "zod";
 import { loudnessPresets, musicDuckingRanges } from "../../mix/index.js";
 import { soundEffectFilePattern } from "../../shared/index.js";
@@ -211,7 +212,7 @@ export function studioVideoCommands({
   readThemeFiles,
   prepareBundle,
 }: {
-  prepare(): ReturnType<PrepareVideoCompositionsUseCase["execute"]>;
+  prepare(videoSlug?: string): ReturnType<PrepareVideoCompositionsUseCase["execute"]>;
   readManifest(): Promise<unknown>;
   readThemeFiles(): Promise<{ tokens: unknown; sounds: unknown }>;
   prepareBundle(video: PreviewVideo): Promise<string>;
@@ -246,12 +247,14 @@ export function studioVideoCommands({
         video,
         url: z.url(),
         scenes: z.array(scene),
+        beatGrids: z.array(beatGridSchema).optional(),
+        warnings: z.array(z.string()).optional(),
         audio: z.array(audioTrackItem),
         tokens: z.unknown(),
         sounds: z.unknown(),
       }),
       async ({ video: id }) => {
-        const project = await prepare();
+        const project = await prepare(id);
         const selected = project.videos.find((video) => video.id === id);
         if (!selected) throw new CommandError("not-found", "Video is unavailable.");
         const theme = await readThemeFiles();
@@ -271,6 +274,8 @@ export function studioVideoCommands({
             duration: durationInFrames,
             wordTimings: wordTimings ? [...wordTimings] : undefined,
           })),
+          ...(selected.beatGrids && { beatGrids: [...selected.beatGrids] }),
+          ...(selected.warnings && { warnings: [...selected.warnings] }),
           audio: [
             ...(selected.narration ?? []).flatMap(({ sceneId, path, startFrame, durationInFrames }) =>
               path ? [{

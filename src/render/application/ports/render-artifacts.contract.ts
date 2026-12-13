@@ -95,6 +95,26 @@ export function renderArtifactsContract(artifacts: RenderArtifacts) {
       await expect(artifacts.find(root, "demo", "mp4")).resolves.toEqual({ verified: true, matches: false });
     });
 
+    it("fingerprints referenced music fits while ignoring obsolete fits", async () => {
+      const current = `library/music/fit-${"a".repeat(64)}.wav`;
+      const obsolete = `library/music/fit-${"b".repeat(64)}.wav`;
+      await mkdir(join(root, "library/music"), { recursive: true });
+      await writeFile(join(root, video, "video.json"), JSON.stringify({
+        $schema: "video", title: "Demo", render: { codec: "h264" },
+        format: { width: 1920, height: 1080 }, fps: 30,
+        musicBeds: [{
+          trackId: "cue", startSeconds: 0, endSeconds: 1,
+          fit: { file: current, fps: 30, durationInFrames: 30 },
+        }],
+      }));
+      await writeFile(join(root, current), Buffer.of(0, 1));
+      await record();
+      await writeFile(join(root, obsolete), Buffer.of(0, 2));
+      await expect(artifacts.find(root, "demo", "mp4")).resolves.toEqual({ verified: true, matches: true });
+      await writeFile(join(root, current), Buffer.of(0, 3));
+      await expect(artifacts.find(root, "demo", "mp4")).resolves.toEqual({ verified: true, matches: false });
+    });
+
     it("preserves a receipt replaced by another writer before recording", async () => {
       await record();
       const replacement = `${await readFile(join(root, receipt), "utf8")}\n`;

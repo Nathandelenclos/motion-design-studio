@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ComponentProps, createElement, isValidElement } from "react";
@@ -11,10 +11,12 @@ import {
   useCurrentFrame,
 } from "remotion";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runCli } from "../cli/run.js";
 import { createExampleMusic } from "../music/index.js";
 import {
   registerVideoCompositions,
   useTheme,
+  useBeatGrid,
   type VideoCompositionProps,
 } from "../runtime/index.js";
 import { prepareVideoCompositions } from "./compose.js";
@@ -237,6 +239,133 @@ describe("video compositions", () => {
         },
       ],
     });
+  });
+
+  it("makes beats available for a placed track without library BPM", async () => {
+    await writeMusicLibrary();
+    const libraryPath = join(project, "library/music/library.json");
+    const library = JSON.parse(await readFile(libraryPath, "utf8"));
+    delete library.tracks["test-tone"].bpm;
+    await writeFile(libraryPath, JSON.stringify(library));
+    await writeVideo("landscape", videoWithMusic());
+    const output = { log: vi.fn(), error: vi.fn() };
+    expect(await runCli(["beat-grid", "landscape", "--json"], output, project)).toBe(0);
+    expect(JSON.parse(output.log.mock.lastCall?.[0])).toMatchObject({
+      grids: [{ firstFrame: expect.any(Number), framesPerBeat: expect.any(Number), endFrame: 90 }],
+    });
+  });
+
+  it("warns and trims a steady tone without inventing beats or looping its samples", async () => {
+    await writeMusicLibrary();
+    const libraryPath = join(project, "library/music/library.json");
+    const library = JSON.parse(await readFile(libraryPath, "utf8"));
+    delete library.tracks["test-tone"].bpm;
+    await writeFile(libraryPath, JSON.stringify(library));
+    const wave = createExampleMusic().audio;
+    const pcm = new DataView(wave.buffer);
+    for (let frame = 0; frame < (wave.length - 44) / 2; frame++) {
+      pcm.setInt16(44 + 2 * frame, Math.round(12_000 * Math.sin(2 * Math.PI * 440 * frame / 24_000)), true);
+    }
+    await writeFile(join(project, "library/music/test-tone.wav"), wave);
+    await writeVideo("fit", video(1920, 1080, 30), [4]);
+    const output = { log: vi.fn(), error: vi.fn() };
+    expect(await runCli(["music-fit", "fit", "--track", "test-tone", "--json"], output, project)).toBe(0);
+    expect(output.error).toHaveBeenCalledWith(expect.stringContaining("No beat found"));
+    const { fit } = JSON.parse(output.log.mock.lastCall?.[0]);
+    expect(fit).not.toHaveProperty("bpm");
+    const result = await readFile(join(project, fit.file));
+    const stride = result.readUInt16LE(32);
+    const rate = result.readUInt32LE(24);
+    expect(result.readUInt32LE(40)).toBe(4 * rate * stride);
+    expect(result.subarray(44 + 3 * rate * stride).some((byte) => byte !== 0)).toBe(false);
+  });
+
+  async function fitTestVideo() {
+    await writeMusicLibrary();
+    await writeVideo("fit", video(1920, 1080, 30), [15, 15]);
+    const output = { log: vi.fn(), error: vi.fn() };
+    const args = ["music-fit", "fit", "--track", "test-tone", "--json"];
+    const code = await runCli(args, output, project);
+    expect(code, JSON.stringify(output.error.mock.calls)).toBe(0);
+    const bed = JSON.parse(output.log.mock.lastCall?.[0]);
+    await writeFile(join(project, "videos/fit/video.json"), JSON.stringify({
+      ...JSON.parse(video(1920, 1080, 30)), musicBeds: [bed],
+    }));
+    return { args, bed, output };
+  }
+
+  it("fits 30 seconds exactly and reuses the same asset when repeated", async () => {
+    const { args, bed, output } = await fitTestVideo();
+    const audio = await readFile(join(project, bed.fit.file));
+    expect(audio.readUInt32LE(40) / audio.readUInt16LE(32)).toBe(30 * audio.readUInt32LE(24));
+    expect(bed.fit.bpm).toBe(80);
+    expect(await runCli(args, output, project)).toBe(0);
+    expect(JSON.parse(output.log.mock.lastCall?.[0])).toEqual(bed);
+    expect((await readFile(join(project, bed.fit.file))).equals(audio)).toBe(true);
+  });
+
+  it("exposes the fitted beat grid to both a scene and the snap command", async () => {
+    const { output } = await fitTestVideo();
+    expect(await runCli(["beat-grid", "fit", "--frame", "20", "--json"], output, project)).toBe(0);
+    expect(JSON.parse(output.log.mock.lastCall?.[0])).toMatchObject({ snappedFrame: 23 });
+    const { videos: [fitted] } = await prepareVideoCompositions({ projectDirectory: project });
+    registerVideoCompositions([fitted], () => createElement("span", null, useBeatGrid()[0]?.framesPerBeat), { tokens });
+    const [[root]] = vi.mocked(registerRoot).mock.calls;
+    const elements = root({});
+    const composition = Array.isArray(elements) ? elements[0] : undefined;
+    if (!isValidElement<CompositionProps<AnyZodObject, VideoCompositionProps>>(composition) ||
+        !("component" in composition.props)) throw new Error("Expected a Remotion composition");
+    expect(renderToStaticMarkup(createElement(composition.props.component, composition.props.defaultProps)))
+      .toContain("<span>22.5</span>");
+  });
+
+  it("marks the fit stale in render preparation and status after a duration change", async () => {
+    const { output } = await fitTestVideo();
+    const path = join(project, "videos/fit/script.json");
+    const script = JSON.parse(await readFile(path, "utf8"));
+    script.scenes[1].targetDurationSeconds = 16;
+    await writeFile(path, JSON.stringify(script));
+    const { videos } = await prepareVideoCompositions({ projectDirectory: project });
+    expect(videos[0].durationInFrames).toBe(930);
+    expect(videos[0].warnings?.join()).toContain("is stale");
+    expect(videos[0].musicBeds).toBeUndefined();
+    expect(await runCli(["status", "fit", "--json"], output, project)).toBe(0);
+    expect(JSON.parse(output.log.mock.lastCall?.[0]).steps).toContainEqual(expect.objectContaining({
+      step: "music", state: "stale", nextCommand: ["music-fit", "--track", "test-tone", "--json", "--mode", "loop", "--boundary", "bar", "fit"],
+    }));
+    expect(await runCli(["beat-grid", "fit", "--frame", "20", "--json"], output, project)).toBe(0);
+    const grid = JSON.parse(output.log.mock.lastCall?.[0]);
+    expect(grid.warnings.join()).toContain("is stale");
+    expect(grid).not.toHaveProperty("snappedFrame");
+  });
+
+  it("reports all fits made stale by an FPS change with their original options", async () => {
+    const { bed, output } = await fitTestVideo();
+    await writeFile(join(project, "videos/fit/video.json"), JSON.stringify({
+      ...JSON.parse(video(1920, 1080, 24)),
+      musicBeds: [bed, { ...bed, fit: { ...bed.fit, mode: "trim", boundary: "beat" } }],
+    }));
+    expect(await runCli(["status", "fit", "--json"], output, project)).toBe(0);
+    const { steps } = JSON.parse(output.log.mock.lastCall?.[0]);
+    expect(steps.filter((step: { step: string; state: string }) => step.step === "music" && step.state === "stale")
+      .map((step: { nextCommand: string[] }) => step.nextCommand)).toEqual([
+      ["music-fit", "--track", "test-tone", "--json", "--mode", "loop", "--boundary", "bar", "fit"],
+      ["music-fit", "--track", "test-tone", "--json", "--mode", "trim", "--boundary", "beat", "fit"],
+    ]);
+  });
+
+  it("rejects a linked source without creating a fit or exposing its target", async () => {
+    await writeMusicLibrary();
+    await writeVideo("fit", video(1920, 1080, 30));
+    const file = join(project, "library/music/test-tone.wav");
+    const outside = join(project, "outside.wav");
+    await rename(file, outside);
+    await symlink(outside, file, "file");
+    const output = { log: vi.fn(), error: vi.fn() };
+    expect(await runCli(["music-fit", "fit", "--track", "test-tone", "--json"], output, project)).toBe(1);
+    expect(output.log).not.toHaveBeenCalled();
+    expect(JSON.stringify(output.error.mock.calls)).not.toContain(outside);
+    expect((await readdir(join(project, "library/music"))).sort()).toEqual(["library.json", "test-tone.wav"]);
   });
 
   it("burns captions with the theme only during their cue", async () => {

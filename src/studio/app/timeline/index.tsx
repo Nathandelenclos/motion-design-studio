@@ -1,3 +1,4 @@
+import { snapToBeat } from "../../../music/index.js";
 import { type CSSProperties, memo, useEffect, useRef, useState } from "react";
 import type { Comments, Preview } from "../client.js";
 import "./timeline.css";
@@ -190,6 +191,12 @@ export function Timeline({
           Follow playhead
         </label>
       </div>
+      {preview.beatGrids?.length ? (
+        <button type="button" disabled={!ready} onClick={() => seek(snapToBeat(frame, preview.beatGrids ?? []))}>
+          Snap playhead to beat
+        </button>
+      ) : null}
+      {preview.warnings?.map((warning) => <p key={warning} className="muted">{warning}</p>)}
       {status && (
         <p className="muted" role="status">
           {status}

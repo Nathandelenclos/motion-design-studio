@@ -33,7 +33,7 @@ describe("Studio project commands", () => {
     await writeFile(
       join(root, "library", "music", "library.json"),
       JSON.stringify({
-        tracks: { cue: { file: "library/music/cue.wav", source: "Fixture", license: "CC0" } },
+        tracks: { cue: { file: "library/music/cue.wav", source: "Fixture", license: "CC0", bpm: 120 } },
       }),
     );
     await writeFile(join(root, "motion.json"), JSON.stringify({ name: "Kitchen demo" }));
@@ -94,6 +94,7 @@ describe("Studio project commands", () => {
     const origin = new URL(preview.url).origin;
     const iframe = {} as Window;
     const data = loadPreviewMessage(preview, 0);
+    expect(data.beatGrids).toEqual([{ firstFrame: 30, framesPerBeat: 15, endFrame: 61 }]);
     expect(receiveMessage({ origin, source: iframe, data }, iframe, origin, studioMessage)).toEqual(data);
     await expect(commands["studio-preview"].run({ video: "bad" })).rejects.toMatchObject({
       code: "not-found",

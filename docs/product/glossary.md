@@ -23,6 +23,7 @@ The ubiquitous language of motion-design-studio. Code, docs, tickets and the stu
 | Alignment | Computing the word timings of a narration clip from its audio and its narration, when the provider returns none. | narration |
 | Music bed | A music track placed under a video, with fades and volume. | music |
 | Library | Music and sound-effect files the project owns, with source and license. | music |
+| Music fit | A generated music bed adjusted to the video length, with trim or loops and a final fade. | music |
 | Beat grid | The beat positions of a music bed, used to place scene cuts. | music |
 | Sound effect | A short sound placed on a frame. | sound-effects |
 | `sfx` | Command that places sound effects from the library. | sound-effects |

@@ -34,6 +34,22 @@ Resolve a frame comment with a note
 motion-design-studio comments-resolve --input-json <object|-> [--json]
 ```
 
+## `beat-grid`
+
+Read a video's beat grid and snap a frame to the nearest beat
+
+```sh
+motion-design-studio beat-grid <video> [--frame <frame>] [--json]
+```
+
+## `music-fit`
+
+Generate a music bed fitted to a video's duration
+
+```sh
+motion-design-studio music-fit <video> --track <track> [--mode trim|loop] [--boundary beat|bar] [--json]
+```
+
 ## `bake`
 
 Bake 3D physics transforms for a video
