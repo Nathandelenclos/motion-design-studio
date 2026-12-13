@@ -97,6 +97,7 @@ export function ProjectHome({ project, chooser = false, status, retry }: {
   retry?: (id: string) => void;
 }) {
   const empty = project.videos.length === 0;
+  const pipeline = chooser ? [] : project.videos.map(({ id }) => status?.get(id));
   const suggestions = chooser ? [] : project.videos.flatMap((video) => {
     const value = status?.get(video.id);
     const step = value instanceof Error ? null : value?.nextStep;
@@ -120,6 +121,13 @@ export function ProjectHome({ project, chooser = false, status, retry }: {
       )}
       <section className={chooser ? "panel" : undefined} aria-labelledby="videos">
         <h2 id="videos" tabIndex={-1}>Videos</h2>
+        {pipeline.length > 0 && (
+          <p className="home-pipeline-summary" role="status" aria-label="Pipeline status">
+            {pipeline.includes(undefined)
+              ? "Loading pipeline status…"
+              : `Loaded status for ${pipeline.filter((value) => value && !(value instanceof Error)).length} of ${pipeline.length} videos.`}
+          </p>
+        )}
         {chooser && !empty ? (
           <ul className="video-list">
             {project.videos.map((video) => (

@@ -274,7 +274,11 @@ export function Studio({ client }: { client: StudioClient }) {
             <ShellEmptyState screen={screen} />
           ) : screen === "Video" ? (
             <ProjectHome project={project} chooser />
-          ) : <ProjectHomeScreen project={project} client={client} commentsRevision={commentsRevision} />
+          ) : (
+            <StudioErrorBoundary fallback={<p role="alert">Could not display Project Home.</p>}>
+              <ProjectHomeScreen project={project} client={client} commentsRevision={commentsRevision} />
+            </StudioErrorBoundary>
+          )
         ) : (
           !failure && <p role="status">Loading project…</p>
         )}

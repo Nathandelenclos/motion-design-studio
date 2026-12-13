@@ -28,6 +28,8 @@ describe("Project Home", () => {
     expect(html).toContain("Ask agent about voice");
     expect(html).toContain("Pipeline status unavailable");
     expect(html).toContain('aria-label="Open video Portrait"');
+    expect(html.match(/role="status" aria-label="Pipeline status"/g)).toHaveLength(1);
+    expect(html).toContain("Loaded status for 1 of 2 videos.");
   });
 
   it("shows the first three actionable suggestions in project order", () => {
@@ -80,6 +82,7 @@ describe("Project Home", () => {
     );
     expect(html).toContain("No videos yet");
     expect(html).toContain("Copy prompt");
+    expect(html).not.toContain('aria-label="Pipeline status"');
   });
 
   it("gives the empty chooser a next step", () => {

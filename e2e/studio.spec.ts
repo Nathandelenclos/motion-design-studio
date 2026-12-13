@@ -389,6 +389,26 @@ test("keeps all 100 Home cards reachable at 320 CSS pixels", async ({ page }) =>
   }
 });
 
+test("Home contains a card render failure and keeps the Studio navigation available", async ({ page }) => {
+  const status = Promise.withResolvers<void>();
+  await page.route("**/api/commands/studio-video-status", async (route) => {
+    await status.promise;
+    await route.fulfill({ json: { ...route.request().postDataJSON(), script: "fresh", voice: "fresh",
+      music: "fresh", review: "fresh", render: "missing", nextStep: "unknown-step" } });
+  });
+  const project = await fixture(page);
+  try {
+    status.resolve();
+    await expect(page.getByRole("alert").filter({ hasText: "Could not display Project Home." })).toBeVisible();
+    await page.getByRole("navigation", { name: "Studio" }).getByRole("link", { name: "Video" }).click();
+    await expect(page.getByRole("heading", { name: "Choose a video", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Open video Hello, motion" })).toBeVisible();
+  } finally {
+    status.resolve();
+    await project.close();
+  }
+});
+
 test("Home reads keep two slots and ignore superseded pipeline responses", async ({ page }) => {
   const videos = ["example", "second", "third"].map((id) => ({
     id, title: id, format: { width: 1920, height: 1080 }, fps: 30, durationInFrames: 150, codec: "h264",
@@ -417,6 +437,9 @@ test("Home reads keep two slots and ignore superseded pipeline responses", async
 
   const project = await fixture(page);
   try {
+    const summary = page.getByRole("status", { name: "Pipeline status" });
+    await expect(summary).toHaveCount(1);
+    await expect(summary).toHaveText("Loading pipeline status…");
     await expect(page.getByText("Script ready", { exact: true })).toHaveCount(1);
     await expect.poll(() => active).toBe(2);
 
@@ -428,8 +451,10 @@ test("Home reads keep two slots and ignore superseded pipeline responses", async
     oldReads.resolve();
     await expect.poll(() => refreshed).toBe(2);
     await expect(page.getByText("Script ready", { exact: true })).toHaveCount(1);
+    await expect(summary).toHaveText("Loading pipeline status…");
     freshReads.resolve();
     await expect(page.getByText("Script stale", { exact: true })).toHaveCount(3);
+    await expect(summary).toHaveText("Loaded status for 3 of 3 videos.");
     expect(peak).toBe(2);
   } finally {
     oldReads.resolve();

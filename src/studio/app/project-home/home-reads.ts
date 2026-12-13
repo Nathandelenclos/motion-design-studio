@@ -6,9 +6,9 @@ export function homeReads<Value>(
   publish: (key: string, value: Value | Error) => void,
 ) {
   const scope = new AbortController();
-  const running = new Set<string>();
+  const running = new Map<string, Set<string>>();
   let pending = new Set<string>();
-  let failed = new Set<string>();
+  const failed = new Set<string>();
 
   function drain() {
     for (const key of pending) {
@@ -16,7 +16,7 @@ export function homeReads<Value>(
       if (running.has(key)) continue;
       const batch = pending;
       batch.delete(key);
-      running.add(key);
+      running.set(key, batch);
       void run();
       async function run() {
         let value: Value | Error;
@@ -28,6 +28,7 @@ export function homeReads<Value>(
         running.delete(key);
         if (!scope.signal.aborted && batch === pending) {
           if (value instanceof Error) failed.add(key);
+          else failed.delete(key);
           publish(key, value);
         }
         drain();
@@ -38,12 +39,14 @@ export function homeReads<Value>(
   return {
     refresh(keys: readonly string[]) {
       pending = new Set(keys);
-      failed = new Set();
+      for (const key of failed) {
+        if (!pending.has(key)) failed.delete(key);
+      }
       drain();
     },
     retry(key: string) {
       if (!failed.delete(key)) return false;
-      pending.add(key);
+      if (running.get(key) !== pending) pending.add(key);
       drain();
       return true;
     },
