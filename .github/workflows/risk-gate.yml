@@ -20,7 +20,8 @@ jobs:
       (github.event.label.name == null || github.event.label.name == 'human-approved')
     concurrency:
       group: risk-gate-${{ github.event.pull_request.number || 'main' }}
-      cancel-in-progress: false
+      # Only the owner label event can record approval. Keep it queued alongside other events.
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -44,6 +45,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: node .github/scripts/risk-gate.js evaluate
       - name: Record owner approval
+        id: record
         if: steps.evaluate.outputs.approval_name != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -55,4 +57,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          APPROVAL_ARTIFACT_ID: ${{ steps.record.outputs.artifact-id }}
         run: node .github/scripts/risk-gate.js publish

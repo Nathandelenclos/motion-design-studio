@@ -247,12 +247,17 @@ export function makeApproval(event, current, latest, matches, workflowSha) {
   return approvalName(current, latest, matches);
 }
 
-export async function hasRecordedApproval(api, current, latest, matches) {
+export async function hasRecordedApproval(api, current, latest, matches, upload) {
   if (!ownerLabel(current, latest) || !matches.length) return false;
   const name = approvalName(current, latest, matches);
-  const artifacts = await api.pages("/actions/artifacts?name=" + name, 20, { key: "artifacts" });
+  if (upload) requireInput(ID(upload.id) && ID(upload.runId), "Missing owner approval artifact ID or run ID.");
+  // The new artifact can be read by ID before it appears in the repository listing.
+  const artifacts = upload
+    ? [await api.read("/actions/artifacts/" + upload.id)]
+    : await api.pages("/actions/artifacts?name=" + name, 20, { key: "artifacts" });
   for (const artifact of artifacts) {
     if (artifact.name !== name || artifact.expired !== false || !ID(artifact.workflow_run?.id)) continue;
+    if (upload && (artifact.id !== upload.id || artifact.workflow_run.id !== upload.runId)) continue;
     const run = await api.read("/actions/runs/" + artifact.workflow_run.id);
     // The run API exposes the contributor's head for pull_request_target. GitHub loads the
     // workflow from the default branch and the script binds its checked-out SHA when recording.
@@ -476,7 +481,8 @@ export async function runForPr(api, number, event, env, mode, sweep, deadline = 
       await appendFile(env.GITHUB_OUTPUT, "approval_name=" + name + "\n");
       return true;
     }
-    approved = await hasRecordedApproval(api, current, latest, matches);
+    const upload = mode === "publish" ? { id: Number(env.APPROVAL_ARTIFACT_ID), runId: Number(env.GITHUB_RUN_ID) } : undefined;
+    approved = await hasRecordedApproval(api, current, latest, matches, upload);
     if (!await stillCurrent(api, target, deadline, evaluation)) return false;
   } catch (error) {
     if (mode !== "verify-approval" && await stillCurrent(api, target, deadline)) {
@@ -493,9 +499,6 @@ export async function runForPr(api, number, event, env, mode, sweep, deadline = 
   // A stale event is only a wake-up. Publish the outcome of the live snapshot on its test merge SHA.
   await status(api, current.mergeSha, passes ? "success" : "failure", description, env, sweep);
   if (matches.length) console.log("PR #" + number + " rules: " + [...new Set(matches.map(([rule]) => rule))].join(", "));
-  if (current.hasLabel && !approved && await stillCurrent(api, target, deadline, evaluation)) {
-    await api.request("/issues/" + number + "/labels/" + APPROVAL_LABEL, "DELETE");
-  }
   return passes;
 }
 
