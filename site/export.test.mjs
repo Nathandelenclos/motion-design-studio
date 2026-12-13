@@ -10,7 +10,7 @@ test("exports the index with prefixed links and styles", async () => {
   const basePath = process.env.PAGES_BASE_PATH ?? "";
   assert.ok(page.includes(`href="${basePath}/getting-started/"`));
   assert.ok(page.includes(`href="${basePath}/_next/static/`));
-  assert.ok(page.includes('href="#nd-page"'));
+  assert.equal(page.match(/href="#nd-page"/g)?.length, 1);
   assert.ok(page.includes('id="nd-page"'));
 });
 
