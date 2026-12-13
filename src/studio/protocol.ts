@@ -61,6 +61,12 @@ export const previewMessage = z.discriminatedUnion("type", [
   }),
 ]);
 
+export const voiceEvent = z.strictObject({
+  invocationId: z.uuid(),
+  phase: z.enum(["running", "succeeded", "failed", "cancelled", "uncertain"]),
+});
+export type VoiceEvent = z.infer<typeof voiceEvent>;
+
 export type StudioMessage = z.infer<typeof studioMessage>;
 export type PreviewMessage = z.infer<typeof previewMessage>;
 export type PlaybackRate = z.infer<typeof playbackRate>;

@@ -10,6 +10,7 @@ import {
 	isBilledGeneration,
 	readClaim,
 	readPaidCall,
+	ReservationPlanChangedError,
 } from "../../domain/paid-call.js";
 import {
 	authorizeGrant,
@@ -30,9 +31,12 @@ export class ReservePaidCallsUseCase {
 		approval: Authorization,
 		signal = new AbortController().signal,
 		requireUnspentGeneration = false,
+		checkPlan?: () => Promise<boolean>,
 	) {
 		const { store, process, deferred } = this.#claims;
-		return store.withProjectLock(() => {
+		return store.withProjectLock(async () => {
+			if (checkPlan && !(await checkPlan()))
+				throw new ReservationPlanChangedError();
 			const requests = calls.map(readPaidCall);
 			if (requests.length === 0) return [];
 			const ledger = store.ledger();

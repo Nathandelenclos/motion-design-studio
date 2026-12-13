@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GenerateNarrationUseCase } from "../narration/index.js";
 import { cost } from "../shared/index.js";
 import { runCli } from "../cli/run.js";
 import { elevenLabsSpeechFixture, elevenLabsWaveBase64 } from "../../test/fixtures/elevenlabs.js";
@@ -563,6 +564,29 @@ describe("voice command", () => {
 		await expect(readdir(audio)).rejects.toMatchObject({ code: "ENOENT" });
 	});
 
+	it("keeps the settlement storage error as the cause of uncertain billing", async () => {
+		await script("First line");
+		const ledger = join(project, ".mds/costs.jsonl");
+		const fake = new FakeSpeechSynthesizer(async () => {
+			await mkdir(ledger);
+			throw new Error("Uncertain outcome");
+		});
+		const spending = composeSpending(project, configuration);
+		try {
+			await expect(composeVoice(fake).run(input, {
+				project, configuration, confirm: async () => true,
+			})).rejects.toMatchObject({
+				code: "provider-outcome-uncertain",
+				cause: { cause: { code: "internal" } },
+			});
+		} finally {
+			await rm(ledger, { recursive: true, force: true });
+		}
+		await vi.waitFor(async () => {
+			expect((await spending.costs.execute()).openCalls).toMatchObject([{ status: "uncertain" }]);
+		}, { timeout: 4_000 });
+	});
+
 	it("pays once for repeated lines and reuses their clips after renaming the video folder", async () => {
 		await script("First line", "First line");
 		const fake = new FakeSpeechSynthesizer();
@@ -698,6 +722,65 @@ describe("voice command", () => {
 		).rejects.toMatchObject({ code: "confirmation-required" });
 		expect(confirm).not.toHaveBeenCalled();
 		expect(fake.attempts).toBe(1);
+	});
+
+	it("asks before replacing both narration files in the CLI", async () => {
+		await script("First line");
+		const fake = new FakeSpeechSynthesizer();
+		const voice = composeVoice(fake);
+		const scope = { project, configuration };
+		await voice.run(input, { ...scope, confirm: async () => true });
+		const metadata = join(audio, "narration-scene-0.json");
+		const first = await readFile(metadata, "utf8");
+		await script("Changed line");
+		vi.spyOn(commands.voice, "run").mockImplementation(voice.run);
+		const confirm = vi.fn(async () => true);
+		const output = { log: vi.fn(), error: vi.fn() };
+		const terminal = { stdinIsTTY: true, stdoutIsTTY: true, confirm };
+		expect(await runCli(["voice", "intro", "--json"], output, { ...scope, terminal })).toBe(0);
+		expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(
+			/Replace videos\/intro\/audio\/narration-scene-0\.wav, videos\/intro\/audio\/narration-scene-0\.json/,
+		));
+		expect(await readFile(metadata, "utf8")).not.toBe(first);
+		expect(fake.attempts).toBe(2);
+	});
+
+	it("preserves uncertain billing and attempts every release when storage fails", async () => {
+		await script("First", "Other", "Third", "Final");
+		const spending = composeSpending(project, configuration);
+		const release = Object.getPrototypeOf(spending.release) as Pick<typeof spending.release, "execute">;
+		const first = new Error("First release could not write to storage.");
+		const second = new Error("Second release could not write to storage.");
+		const attempts = vi.spyOn(release, "execute").mockRejectedValueOnce(first).mockRejectedValueOnce(second);
+		const fake = new FakeSpeechSynthesizer(() => ({ kind: "uncertain" }));
+		await expect(composeVoice(fake).run(input, {
+			project, configuration, confirm: async () => true,
+		})).rejects.toMatchObject({
+			code: "provider-outcome-uncertain",
+			cause: { cause: expect.objectContaining({ errors: [first, second] }) },
+		});
+		expect(attempts).toHaveBeenCalledTimes(3);
+		expect(fake.attempts).toBe(1);
+		expect(await spending.costs.execute()).toMatchObject({
+			reserved: 30,
+			openCalls: expect.arrayContaining([expect.objectContaining({ status: "uncertain" })]),
+		});
+	});
+
+	it.each(["quote", "result"] as const)("rejects an unsafe Studio %s at the catalog boundary", async (surface) => {
+		const execute = GenerateNarrationUseCase.prototype.execute;
+		vi.spyOn(GenerateNarrationUseCase.prototype, "execute").mockImplementationOnce(async function (
+			this: GenerateNarrationUseCase, request, scope,
+		) {
+			const result = await execute.call(this, request, scope);
+			return surface === "quote" ? { ...result, providerPayload: "fixture-provider-payload" } : {
+				...result, result: { clips: [{ sceneId: "scene-0", path: join(audio, "narration-scene-0.wav"), startSeconds: 0, durationSeconds: 1 }] },
+			};
+		});
+		if (surface === "result") await script("");
+		await expect(composeVoice(new FakeSpeechSynthesizer()).runStudio(
+			{ ...input, estimateOnly: surface === "quote" }, { project, configuration },
+		)).rejects.toMatchObject({ name: "ZodError" });
 	});
 
 	it.each(["unreachable", "refused-request", "quota-exhausted"] as const)(

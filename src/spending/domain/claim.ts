@@ -79,6 +79,7 @@ export function rejectedBeforeGeneration(outcome: Outcome): boolean {
 }
 
 export function paidCallSettlement(claim: Claim, outcome: Outcome) {
+	if (claim.status === "uncertain" && outcome === "uncertain") return "unchanged";
 	if (claim.status !== "started") {
 		throw new SpendingError(
 			"conflict",

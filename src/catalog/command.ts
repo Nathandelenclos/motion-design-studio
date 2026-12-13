@@ -1,11 +1,13 @@
 import type { z } from "zod";
 
-export type DispatchErrorCode = CommandError["code"] | "budget-exceeded" | "unknown-command";
+export type DispatchErrorCode = CommandError["code"] | "unknown-command";
 
 export type StudioApproval = {
   approvedRevision?: string;
   expiresAt?: number;
   confirm?: (message: string, preview?: unknown) => Promise<boolean>;
+  signal?: AbortSignal;
+  started?: () => void;
 };
 
 export type McpProjectScope = Readonly<{ project: string; projectRoot: string; entryPoint: "mcp" }>;
@@ -30,6 +32,7 @@ export class CommandError extends Error {
       | "check-failed"
       | "internal"
       | "confirmation-required"
+      | "budget-exceeded"
       | "conflict"
       | "provider-failed"
       | "provider-outcome-uncertain"
@@ -39,9 +42,13 @@ export class CommandError extends Error {
       | "oversized-bake"
       | "stale-bake",
     message: string,
-    readonly details?: { currentRevision: string | null },
+    readonly details?: {
+      currentRevision?: string | null;
+      budget?: { estimate: number; remainingBudget: number | null };
+    },
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
   }
 }
 

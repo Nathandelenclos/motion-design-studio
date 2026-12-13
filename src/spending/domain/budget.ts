@@ -1,4 +1,5 @@
 import { type Cost, cost } from "../../shared/domain/cost.js";
+import { claimsNotInLedger } from "./claim.js";
 import {
 	type Claim,
 	claimKey,
@@ -13,6 +14,26 @@ export type Authorization = Readonly<{
 	maxCost?: Cost;
 }>;
 
+function budgetBalance(budget: Cost, ledger: readonly LedgerEntry[], claims: readonly Claim[]) {
+	return budget - total([...ledger, ...claimsNotInLedger(claims, ledger)]);
+}
+
+export function quoteBudget(
+	estimate: Cost,
+	needsPayment: boolean,
+	project: Readonly<{ budget: Cost; ledger: readonly LedgerEntry[]; claims: readonly Claim[] }> | null,
+) {
+	const balance = project && budgetBalance(project.budget, project.ledger, project.claims);
+	return {
+		remainingBudget: balance === null ? null : cost(Math.max(0, balance)),
+		canExecute: !needsPayment || (balance !== null && estimate <= balance),
+	};
+}
+
+export function ceilingCoversEstimate(estimate: Cost, ceiling?: number) {
+	return ceiling !== undefined && cost(ceiling) >= estimate;
+}
+
 export function authorizeReservation(
 	requests: readonly PaidCall[],
 	ledger: readonly LedgerEntry[],
@@ -22,13 +43,12 @@ export function authorizeReservation(
 	aborted: boolean,
 ) {
 	const estimate = total(requests);
-	const used = total([...ledger, ...open]);
-	const remaining = cost(Math.max(0, budget - used));
+	const balance = budgetBalance(budget, ledger, open);
+	const remaining = cost(Math.max(0, balance));
 	if (
 		aborted ||
 		(approval.kind !== "confirmed" && approval.kind !== "unattended") ||
-		approval.maxCost === undefined ||
-		cost(approval.maxCost) < estimate
+		!ceilingCoversEstimate(estimate, approval.maxCost)
 	) {
 		throw new SpendingError(
 			"confirmation-required",
@@ -50,7 +70,7 @@ export function authorizeReservation(
 		}
 		keys.add(key);
 	}
-	if (used > budget || estimate > remaining) {
+	if (estimate > balance) {
 		throw new SpendingError(
 			"budget-exceeded",
 			"Project budget exceeded.",

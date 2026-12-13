@@ -1,5 +1,6 @@
 export type { PaidOutputLookup } from "./application/ports/spending-store.js";
 export { createSpending, type Spending } from "./application/spending.js";
+export { ceilingCoversEstimate } from "./domain/budget.js";
 export {
 	type PaidCall,
 	readPaidCall,
@@ -17,4 +18,4 @@ export {
 	studioBudgetCommand,
 } from "./interface/commands.js";
 
-export { BilledGenerationError } from "./domain/paid-call.js";
+export { BilledGenerationError, ReservationPlanChangedError } from "./domain/paid-call.js";

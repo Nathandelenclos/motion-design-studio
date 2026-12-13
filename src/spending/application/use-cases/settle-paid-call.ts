@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { Cost } from "../../../shared/index.js";
 import {
 	markUncertain,
@@ -10,6 +11,8 @@ import {
 	type Usage,
 } from "../../domain/paid-call.js";
 import type { PaidCallClaims } from "../paid-call-claims.js";
+
+const uncertainSettlementRetryMs = 1_000;
 
 export class SettlePaidCallUseCase {
 	readonly #claims: PaidCallClaims;
@@ -37,6 +40,8 @@ export class SettlePaidCallUseCase {
 			}
 			const owned = requireOwnedClaim(claim, process.owner);
 			switch (paidCallSettlement(owned, outcome)) {
+				case "unchanged":
+					break;
 				case "keep-open":
 					store.replaceClaim(owned, markUncertain(owned));
 					break;
@@ -57,5 +62,18 @@ export class SettlePaidCallUseCase {
 					break;
 			}
 		});
+	}
+
+	async retryUncertain(id: string) {
+		// If the process exits, ordinary spending recovery can take over the claim.
+		for (;;) {
+			await delay(uncertainSettlementRetryMs, undefined, { ref: false });
+			try {
+				await this.execute(id, "uncertain");
+				return;
+			} catch {
+				// The reservation stays open until spending storage is available again.
+			}
+		}
 	}
 }

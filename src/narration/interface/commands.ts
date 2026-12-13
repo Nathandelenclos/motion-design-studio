@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
-import { maxProjectSlugLength, projectSlugPattern } from "../../shared/index.js";
+import { maxProjectSlugLength, projectSlugPattern, providerIds } from "../../shared/index.js";
 import { CommandError } from "../../catalog/command.js";
 import { NarrationError } from "../application/narration-error.js";
 import { NarrationRequestError } from "../application/ports/speech-synthesizer.js";
+import { ReservationPlanChangedError, SpendingError } from "../../spending/index.js";
 import { ScriptError } from "../../script/index.js";
 import type { AlignNarrationUseCase } from "../application/use-cases/align-narration.js";
 import type { GenerateNarrationUseCase } from "../application/use-cases/generate-narration.js";
@@ -18,21 +20,36 @@ const inputSchema = z.strictObject({
 	elevenlabsVoice: z.string().regex(/^[A-Za-z0-9]{20}$/).optional(),
 	sceneId: z.string().regex(/^[a-z0-9-]+$/).optional(),
 });
+const studioInputSchema = inputSchema.omit({ elevenlabsVoice: true });
+const clip = z.strictObject({
+	sceneId: z.string(),
+	path: z.string(),
+	durationSeconds: z.number().positive(),
+	startSeconds: z.number().nonnegative(),
+	timingWarning: z.enum(["adjusted", "unavailable"]).optional(),
+});
 const outputSchema = z.strictObject({
 	estimate: usdMicros,
-	result: z
-		.strictObject({
-			clips: z.array(
-				z.strictObject({
-					sceneId: z.string(),
-					path: z.string(),
-					durationSeconds: z.number().positive(),
-					startSeconds: z.number().nonnegative(),
-					timingWarning: z.enum(["adjusted", "unavailable"]).optional(),
-				}),
-			),
-		})
-		.optional(),
+	result: z.strictObject({ clips: z.array(clip) }).optional(),
+});
+const narrationPath = /^videos\/[a-z0-9]+(?:-[a-z0-9]+)*\/audio\/narration-[a-z0-9-]+/;
+const wavPath = z.string().regex(new RegExp(`${narrationPath.source}\\.wav$`));
+const studioCosts = z.strictObject({ estimate: usdMicros, remainingBudget: usdMicros.nullable() });
+const studioQuoteSchema = studioCosts.extend({
+	operation: z.literal("generate-narration"),
+	provider: z.enum(providerIds).nullable(),
+	scenes: z.array(inputSchema.shape.sceneId.unwrap()),
+	replacements: z.array(z.strictObject({
+		path: wavPath,
+		metadataPath: z.string().regex(new RegExp(`${narrationPath.source}\\.json$`)),
+	})),
+	maxCost: usdMicros.nullable(),
+	canExecute: z.boolean(),
+});
+const studioOutputSchema = outputSchema.extend({
+	result: z.strictObject({
+		clips: z.array(clip.extend({ sceneId: inputSchema.shape.sceneId.unwrap(), path: wavPath })),
+	}),
 });
 
 function parseInput(input: unknown) {
@@ -48,7 +65,7 @@ function parseInput(input: unknown) {
 
 function mapNarrationError(error: unknown): never {
 	if (error instanceof NarrationError || error instanceof ScriptError)
-		throw new CommandError(error.code, error.message);
+		throw new CommandError(error.code, error.message, undefined, { cause: error });
 	if (error instanceof NarrationRequestError)
 		throw new CommandError("invalid-input", error.message);
 	throw error;
@@ -114,6 +131,61 @@ export function voiceCommand(
 					: [],
 			);
 			return { estimate, overwrites };
+		},
+		studioInputSchema,
+		async runStudio(input: unknown, scope: Scope, approval?: {
+			approvedRevision?: string;
+			confirm?: (message: string, preview?: unknown) => Promise<boolean>;
+			signal?: AbortSignal;
+			started?: () => void;
+		}) {
+			const parsed = studioInputSchema.safeParse(input);
+			if (!parsed.success) throw new CommandError("invalid-input", "Invalid Studio voice input.");
+			let reviewed: z.output<typeof studioQuoteSchema> | undefined;
+			let revision: string | undefined;
+			try {
+				const result = await open(scope).execute(parsed.data, {
+					...scope, entryPoint: "studio", signal: approval?.signal,
+					studio: {
+						verifyRevision(binding) {
+							revision = createHash("sha256").update(binding).digest("hex");
+							if (approval?.approvedRevision && approval.approvedRevision !== revision)
+								throw new CommandError("conflict", "The narration plan changed. Request a new quote.");
+						},
+						async approve(plan, required) {
+							const quote = studioQuoteSchema.parse(plan);
+							reviewed = quote;
+							if (required && !approval?.approvedRevision) {
+								const message = "Confirm narration generation.";
+								await approval?.confirm?.(message, quote);
+								throw new CommandError("confirmation-required", message, { currentRevision: revision });
+							}
+							approval?.started?.();
+						},
+					},
+				});
+				return parsed.data.estimateOnly ? studioQuoteSchema.parse(result) : studioOutputSchema.parse(result);
+			} catch (error) {
+				if ((approval?.approvedRevision && !revision) || error instanceof ReservationPlanChangedError)
+					throw new CommandError("conflict", "The narration plan changed. Request a new quote.");
+				if (error instanceof SpendingError) {
+					if (error.code === "confirmation-required" && approval?.signal?.aborted)
+						throw new CommandError("cancelled", "Narration generation was cancelled.");
+					const code = error.code === "invalid-input" ? "budget-exceeded" : error.code;
+					const estimate = error.estimate ?? reviewed?.estimate;
+					const budget = estimate === undefined ? undefined
+						: studioCosts.parse({ estimate, remainingBudget: error.remaining ?? null });
+					const message = code === "budget-exceeded" ? "A sufficient project budget is required."
+						: code === "confirmation-required" ? "Provide a cost ceiling that covers the estimate."
+						: "Could not reserve or settle Studio narration.";
+					throw new CommandError(code, message, { budget });
+				}
+				if (error instanceof NarrationRequestError)
+					throw new CommandError("check-failed", "The narration estimate is unavailable.");
+				if (error instanceof ScriptError)
+					throw new CommandError(error.code, "Could not validate the video's script.");
+				return mapNarrationError(error);
+			}
 		},
 		async run(input: unknown, scope: Scope) {
 			const parsed = parseInput(input);

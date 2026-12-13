@@ -369,8 +369,10 @@ export class NodeNarrationClips implements NarrationClips, AlignmentCache {
 		}
 	}
 
-	publish: NarrationClips["publish"] = async (clip, audio, revision) => {
-		const published = await this.withProjectLock(() => this.#replace(clip, audio, revision));
+	publish: NarrationClips["publish"] = async (clip, audio, revision, guard) => {
+		const published = await this.withProjectLock(() => guard?.signal?.aborted
+			? "cancelled" : this.#replace(clip, audio, revision, guard?.sourceRevision));
+		if (published === "cancelled") throw new NarrationError("cancelled", "Narration generation was cancelled.");
 		if (!published) {
 			throw new NarrationError("conflict", "A narration artifact changed before publication.");
 		}
@@ -381,6 +383,7 @@ export class NodeNarrationClips implements NarrationClips, AlignmentCache {
 		clip: Omit<NarrationClip, "path" | "durationSeconds">,
 		source: Uint8Array | NarrationClip,
 		revision: string | null,
+		sourceRevision?: string | null,
 	): NarrationClip | undefined {
 		const { scene, ...receipt } = clip;
 		const current = this.read(scene);
@@ -390,6 +393,7 @@ export class NodeNarrationClips implements NarrationClips, AlignmentCache {
 		} else {
 			const cached = this.#snapshot(source.scene);
 			if (
+				(sourceRevision !== undefined && cached.revision !== sourceRevision) ||
 				!cached.clip ||
 				cached.clip.callId !== source.callId ||
 				cached.clip.generationKey !== clip.generationKey ||

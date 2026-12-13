@@ -134,7 +134,9 @@ export async function startStudio(
         appDirectory: beside("./studio"),
         authenticated: start.remove,
         subscribeAgent: agent.subscribe.bind(agent),
-        trace: (command, decision, outcome) => record({ invocation, command, decision, outcome }),
+        signal: controller.signal,
+        trace: (command, decision, outcome, invocationId) =>
+          record({ invocation: invocationId ?? invocation, command, decision, outcome }),
       }).fetch,
     );
     watch((change) => {

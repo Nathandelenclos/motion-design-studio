@@ -4,6 +4,7 @@ export {
 	type GenerationKey,
 	type ProviderId,
 	providerKeyEnvironment,
+	providerIds,
 	readGenerationKey,
 	readProviderId,
 } from "./domain/provider.js";

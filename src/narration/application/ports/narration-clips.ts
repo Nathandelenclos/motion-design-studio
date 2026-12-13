@@ -30,5 +30,6 @@ export interface NarrationClips {
 		clip: Omit<NarrationClip, "path" | "durationSeconds">,
 		audio: Uint8Array | NarrationClip,
 		revision: string | null,
+		guard?: { sourceRevision?: string | null; signal?: AbortSignal },
 	): Promise<NarrationClip>;
 }

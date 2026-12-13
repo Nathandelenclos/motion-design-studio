@@ -13,11 +13,7 @@ export class FakeSpeechSynthesizer implements SpeechSynthesizer {
   readonly voice = { model: "fake-speech", voiceId: "fake-voice", language: "en", settings: {} };
   attempts = 0;
 
-  constructor(private readonly respond: (request: NarrationRequest, signal: AbortSignal) => Synthesis | Promise<Synthesis> = (request) => ({
-    kind: "succeeded",
-    audio: oneSecondWav(),
-    usage: { units: { characters: request.narration.length }, cost: cost(request.narration.length) },
-  })) {}
+  constructor(private readonly respond: (request: NarrationRequest, signal: AbortSignal) => Synthesis | Promise<Synthesis> = fakeSynthesis) {}
 
   estimate(request: NarrationRequest) {
     return cost(request.narration.length * 2);
@@ -37,6 +33,14 @@ export class FakeSpeechSynthesizer implements SpeechSynthesizer {
     this.attempts++;
     return this.respond(request, permit.signal);
   }
+}
+
+export function fakeSynthesis({ narration }: NarrationRequest): Synthesis {
+  return {
+    kind: "succeeded",
+    audio: oneSecondWav(),
+    usage: { units: { characters: narration.length }, cost: cost(narration.length) },
+  };
 }
 
 export function oneSecondWav(): Uint8Array {
