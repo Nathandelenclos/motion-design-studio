@@ -56,8 +56,13 @@ it.each([
   const after = await measureLoudness(output);
   expect(Math.abs((after.loudnessLufs ?? 100) - target)).toBeLessThanOrEqual(1);
   expect(after.truePeakDbtp).toBeLessThanOrEqual(-1);
+});
+
+it("produces identical bytes when encoding the same mix twice", async () => {
+  await generateMix(() => 0.06);
+  await normalizeRenderAudio(video, mix, output, "youtube");
   const repeated = join(work, "repeat.mp4");
-  await normalizeRenderAudio(video, mix, repeated, preset);
+  await normalizeRenderAudio(video, mix, repeated, "youtube");
   expect(await readFile(repeated)).toEqual(await readFile(output));
 });
 
@@ -77,4 +82,15 @@ it("preserves silence", async () => {
   await generateMix(() => 0);
   await normalizeRenderAudio(video, mix, output, "youtube");
   expect(await measureLoudness(output)).toEqual({ loudnessLufs: null, truePeakDbtp: null });
+});
+
+it("reports the reached loudness when the true peak ceiling prevents reaching the target", async () => {
+  await generateMix((frame) => frame >= 48_000 && frame < 48_048 ? 0.99 : 0.02);
+
+  const warning = await normalizeRenderAudio(video, mix, output, "youtube");
+
+  const after = await measureLoudness(output);
+  expect(warning).toBe(
+    `Loudness reached ${after.loudnessLufs?.toFixed(2)} LUFS instead of -14 LUFS because gain was limited by the -1 dBTP true peak ceiling.`,
+  );
 });

@@ -22,7 +22,7 @@ import { commands } from "../catalog/compose.js";
 import { runCli } from "./run.js";
 
 const normalizeRenderAudio = vi.hoisted(() =>
-	vi.fn<(video: string, mix: string, output: string, preset: string) => Promise<void>>(),
+	vi.fn<(video: string, mix: string, output: string, preset: string) => Promise<string | undefined>>(),
 );
 vi.mock("@remotion/bundler", () => ({ bundle: vi.fn() }));
 vi.mock("../render/infrastructure/normalize-render-audio.js", () => ({
@@ -61,6 +61,7 @@ beforeEach(async () => {
 	vi.mocked(bundle).mockResolvedValue("bundle");
 	normalizeRenderAudio.mockImplementation(async (source, _mix, output) => {
 		await cp(source, output);
+		return undefined;
 	});
 	vi.mocked(selectComposition).mockResolvedValue({
 		id: "example",
@@ -116,6 +117,31 @@ async function renderStatus(root = project) {
 }
 
 describe("render command", () => {
+	it("keeps the MP4 video time base while capturing a separate PCM mix", async () => {
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+		const options = vi.mocked(renderMedia).mock.lastCall?.[0];
+		expect(options).toMatchObject({
+			separateAudioTo: expect.stringMatching(/mix\.wav$/),
+			audioCodec: "pcm-16",
+		});
+		expect(options?.ffmpegOverride?.({ type: "pre-stitcher", args: ["pre-encode.mkv"] }))
+			.toEqual(["-f", "mp4", "pre-encode.mkv"]);
+		expect(options?.ffmpegOverride?.({ type: "stitcher", args: ["video.mp4"] }))
+			.toEqual(["video.mp4"]);
+	});
+
+	it("reports peak-limited loudness in the render output", async () => {
+		const warning = "Loudness reached -19.74 LUFS instead of -14 LUFS because gain was limited by the -1 dBTP true peak ceiling.";
+		normalizeRenderAudio.mockImplementationOnce(async (source, _mix, file) => {
+			await cp(source, file);
+			return warning;
+		});
+
+		expect(await runCli(["render", "example", "--json"], output, project)).toBe(0);
+		expect(output.error).toHaveBeenCalledWith(warning);
+		expect(JSON.parse(output.log.mock.lastCall?.[0]).warnings).toEqual([warning]);
+	});
+
 	it("uses YouTube for a video without a saved preset", async () => {
 		expect(await runCli(["render", "example"], output, project)).toBe(0);
 		expect(normalizeRenderAudio).toHaveBeenLastCalledWith(

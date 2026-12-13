@@ -140,16 +140,26 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 						outputLocation,
 						...browserOptions,
 						...gif?.options,
-						...(mix && { separateAudioTo: mix, audioCodec: "pcm-16" as const }),
+						...(mix && {
+							separateAudioTo: mix,
+							audioCodec: "pcm-16" as const,
+							ffmpegOverride: ({ type, args }) =>
+								// Remotion selects Matroska for PCM, but the pre-stitcher writes only video.
+								// Keep MP4 timing precision before copying the video packets.
+								type === "pre-stitcher"
+									? [...args.slice(0, -1), "-f", "mp4", ...args.slice(-1)]
+									: args,
+						}),
 						onDownload: (source) => network.checkMedia(source),
 						onProgress: ({ progress }) =>
 							reportProgress?.("render", Math.min(progress, 0.99)),
 					});
 				},
 			);
+			let loudnessWarning: string | undefined;
 			if (mix) {
 				try {
-					await normalizeRenderAudio(outputLocation, mix, exportPath, video.loudnessPreset ?? defaultLoudnessPreset);
+					loudnessWarning = await normalizeRenderAudio(outputLocation, mix, exportPath, video.loudnessPreset ?? defaultLoudnessPreset);
 				} catch {
 					throw new RenderError("check-failed", "Could not normalize the final mix.");
 				}
@@ -162,6 +172,7 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 			return {
 				path: `videos/${video.id}/out/${file}`,
 				...(subtitles && { subtitlesPath: `videos/${video.id}/out/${subtitles}` }),
+				...(loudnessWarning && { warnings: [loudnessWarning] }),
 				sources: { paths, readStartedAt },
 				durationSeconds:
 					gif?.durationSeconds ?? video.durationInFrames / video.fps,

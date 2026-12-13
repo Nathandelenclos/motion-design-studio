@@ -27,7 +27,7 @@ export class RenderVideoUseCase {
 		const video = await requireVideoComposition(this.prepareVideoCompositions, { projectDirectory, videoSlug });
 		const configuredPreset = video.loudnessPreset ?? defaultLoudnessPreset;
 		const effectivePreset = loudnessPreset ?? configuredPreset;
-		const { sources, ...output } = await this.renderer.render({
+		const { sources, warnings: renderWarnings, ...output } = await this.renderer.render({
 			projectDirectory,
 			video: {
 				...video,
@@ -42,7 +42,8 @@ export class RenderVideoUseCase {
 			// A receipt is optional for exports that cannot be fingerprinted or recorded.
 			await this.artifacts.record(projectDirectory, output.path, fingerprint, sources).catch(() => undefined);
 		}
-		return { ...output, ...(video.warnings && { warnings: [...video.warnings] }) };
+		const warnings = [...(video.warnings ?? []), ...(renderWarnings ?? [])];
+		return { ...output, ...(warnings.length > 0 && { warnings }) };
 	}
 }
 
