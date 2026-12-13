@@ -14,7 +14,8 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import type { BakedPhysicsAsset } from "../application/physics-replay.js";
+import { isProjectSlug } from "../../shared/index.js";
+import type { BakedPhysicsAsset, PhysicsBakeStatus } from "../application/physics-replay.js";
 import type {
   BakeTarget,
   BakeVideoTiming,
@@ -23,9 +24,9 @@ import type {
 } from "../application/ports/physics-bakes.js";
 import {
   bakeSize,
-  decodePhysicsBake,
   MAX_BAKE_BYTES,
   PhysicsBakeError,
+  validatePhysicsReplay,
 } from "../domain/physics-bake.js";
 
 const MAX_SOURCE_BYTES = 1024 * 1024;
@@ -110,7 +111,44 @@ export class NodePhysicsBakes implements PhysicsBakes {
     video: BakeVideoTiming,
     destination: string,
   ): Promise<readonly BakedPhysicsAsset[]> {
-    const videoSlug = video.id;
+    const assets: BakedPhysicsAsset[] = [];
+    for (const simulation of await this.simulations(projectRoot, video.id)) {
+      const { asset, bytes } = await this.replay(projectRoot, video, simulation);
+      const output = join(destination, asset.path);
+      try {
+        await mkdir(dirname(output), { recursive: true });
+        await writeFile(output, bytes, { flag: "wx" });
+      } catch {
+        throw new PhysicsBakeError(
+          "invalid-bake",
+          `Could not stage physics for videos/${video.id}/physics/${simulation}.json.`,
+        );
+      }
+      assets.push(asset);
+    }
+    return assets;
+  }
+
+  async inspect(projectRoot: string, video: BakeVideoTiming): Promise<PhysicsBakeStatus[]> {
+    const status: PhysicsBakeStatus[] = [];
+    for (const simulation of await this.simulations(projectRoot, video.id)) {
+      try {
+        await this.replay(projectRoot, video, simulation);
+        status.push({ simulation, state: "fresh", reason: "The bake matches the simulation and video timing." });
+      } catch (error) {
+        if (!(error instanceof PhysicsBakeError)) throw error;
+        const validName = isProjectSlug(simulation);
+        status.push({
+          ...(validName ? { simulation } : {}),
+          state: error.code === "missing-bake" ? "missing" : "stale",
+          reason: error.message,
+        });
+      }
+    }
+    return status;
+  }
+
+  private async simulations(projectRoot: string, videoSlug: string) {
     const segments = ["videos", videoSlug, "physics"];
     const files = await directoryUnder(await realpath(projectRoot), segments)
       .then((directory) => readdir(directory))
@@ -118,54 +156,25 @@ export class NodePhysicsBakes implements PhysicsBakes {
         if (hasCode(error, "ENOENT")) return [];
         throw new PhysicsBakeError("invalid-bake", `Cannot read ${segments.join("/")}.`);
       });
-    const assets: BakedPhysicsAsset[] = [];
-    for (const file of files.filter((name) => name.endsWith(".json")).sort()) {
-      const simulation = file.slice(0, -5);
-      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(simulation) || simulation.length > 64) {
-        throw new PhysicsBakeError(
-          "invalid-bake",
-          `Invalid simulation name in ${segments.join("/")}.`,
-        );
-      }
-      try {
-        const { path, source, bytes } = await this.read({ projectRoot, videoSlug, simulation });
-        if (bytes === null)
-          throw new PhysicsBakeError("missing-bake", `Missing ${path}. Run bake first.`);
-        const replay = decodePhysicsBake(bytes, source.fingerprint);
-        if (replay.frameCount !== source.frameCount) {
-          throw new PhysicsBakeError(
-            "invalid-bake",
-            "The physics bake frame count does not match the simulation.",
-          );
-        }
-        if (source.fps !== video.fps) {
-          throw new PhysicsBakeError(
-            "stale-bake",
-            `The physics bake uses ${source.fps} fps and the video uses ${video.fps} fps. Update the simulation fps and run bake again.`,
-          );
-        }
-        if (replay.frameCount !== video.durationInFrames) {
-          throw new PhysicsBakeError(
-            "stale-bake",
-            `The physics bake frame count (${replay.frameCount}) must match the video frame count (${video.durationInFrames}). Update the simulation frame count and run bake again.`,
-          );
-        }
-        const output = join(destination, path);
-        await mkdir(dirname(output), { recursive: true });
-        await writeFile(output, bytes, { flag: "wx" });
-        assets.push({ simulation, path, fingerprint: source.fingerprint });
-      } catch (error) {
-        if (error instanceof PhysicsBakeError) {
-          const code = error.code === "invalid-input" ? "invalid-bake" : error.code;
-          throw new PhysicsBakeError(code, `${segments.join("/")}/${file}: ${error.message}`);
-        }
-        throw new PhysicsBakeError(
-          "invalid-bake",
-          `Could not stage physics for ${segments.join("/")}/${file}.`,
-        );
-      }
+    return files.filter((name) => name.endsWith(".json")).sort().map((file) => file.slice(0, -5));
+  }
+
+  private async replay(projectRoot: string, video: BakeVideoTiming, simulation: string) {
+    const directory = `videos/${video.id}/physics`;
+    if (!isProjectSlug(simulation)) {
+      throw new PhysicsBakeError("invalid-bake", `Invalid simulation name in ${directory}.`);
     }
-    return assets;
+    try {
+      const { path, source, bytes } = await this.read({ projectRoot, videoSlug: video.id, simulation });
+      validatePhysicsReplay(bytes, path, source, video);
+      return { asset: { simulation, path, fingerprint: source.fingerprint }, bytes };
+    } catch (error) {
+      if (error instanceof PhysicsBakeError) {
+        const code = error.code === "invalid-input" ? "invalid-bake" : error.code;
+        throw new PhysicsBakeError(code, `${directory}/${simulation}.json: ${error.message}`);
+      }
+      throw new PhysicsBakeError("invalid-bake", `Could not read physics for ${directory}/${simulation}.json.`);
+    }
   }
 
   private async read(target: BakeTarget) {

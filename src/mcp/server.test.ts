@@ -61,13 +61,46 @@ describe("project MCP server", () => {
     await connect();
     const { tools } = await client.listTools();
     expect(tools).toEqual(
-      [commands.script, commands.costs].map((command) => ({
+      [commands.status, commands.script, commands.costs].map((command) => ({
         name: command.name,
         description: command.description,
         inputSchema: z.toJSONSchema(command.inputSchema, { io: "input" }),
         outputSchema: { ...z.toJSONSchema(command.outputSchema), type: "object" },
       })),
     );
+  });
+
+  it("reports status through the read catalog", async () => {
+    await connect();
+    expect(await client.callTool({ name: "status", arguments: { videoSlug: "demo" } })).toMatchObject({
+      structuredContent: {
+        videoSlug: "demo",
+        steps: expect.arrayContaining([
+          expect.objectContaining({ step: "script", state: "fresh" }),
+          expect.objectContaining({ step: "render", state: "missing" }),
+        ]),
+      },
+    });
+  });
+
+  it("refuses a status request outside the project without returning project data", async () => {
+    await connect();
+    const result = await client.callTool({ name: "status", arguments: { videoSlug: "../outside" } });
+    expect(result).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: expect.stringContaining("invalid-input") }],
+    });
+    expect(result).not.toHaveProperty("structuredContent");
+  });
+
+  it("rejects renderer options on the status tool", async () => {
+    await connect();
+    const result = await client.callTool({ name: "status", arguments: { videoSlug: "demo", subtitles: "burn" } });
+    expect(result).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: expect.stringContaining("invalid-input") }],
+    });
+    expect(result).not.toHaveProperty("structuredContent");
   });
 
   it("returns catalog results as structured content with matching JSON text", async () => {

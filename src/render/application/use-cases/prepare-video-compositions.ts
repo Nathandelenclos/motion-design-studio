@@ -4,7 +4,9 @@ import {
   type Caption,
   captionsForScene,
   estimateWordTimings,
+  hasNarration,
   type NarrationClip,
+  recordedWordTimings,
   type WordTiming,
 } from "../../../narration/index.js";
 import { videoFileSchema } from "../../../project/index.js";
@@ -56,7 +58,7 @@ type VideoCompositionError = Readonly<
     }
 >;
 
-type PrepareVideoCompositionsInput = Readonly<{ projectDirectory: string }>;
+type PrepareVideoCompositionsInput = Readonly<{ projectDirectory: string; videoSlug?: string }>;
 type PrepareVideoCompositionsResult = Readonly<{
   videos: readonly VideoComposition[];
   errors: readonly VideoCompositionError[];
@@ -75,8 +77,9 @@ export class PrepareVideoCompositionsUseCase {
 
   async execute({
     projectDirectory,
+    videoSlug,
   }: PrepareVideoCompositionsInput): Promise<PrepareVideoCompositionsResult> {
-    const files = await this.videoFiles.list(projectDirectory);
+    const files = await this.videoFiles.list(projectDirectory, videoSlug);
     if (files === null) {
       return {
         videos: [],
@@ -139,18 +142,18 @@ export class PrepareVideoCompositionsUseCase {
       const warnings: string[] = [];
       const scenes = script.scenes.map((scene) => {
         const from = end.frame;
-        const hasNarration = scene.narration.trim().length > 0;
-        const clip = hasNarration ? this.readNarration(slug, scene.id, scene.narration) : undefined;
+        const narrated = hasNarration(scene.narration);
+        const clip = narrated ? this.readNarration(slug, scene.id, scene.narration) : undefined;
         // The clip reader guarantees that every word ends within the audio duration.
         const seconds = sceneDurationSeconds(scene, clip?.durationSeconds);
-        end = endScene(end, { seconds, narration: clip ? "clip" : hasNarration ? "script" : "silent" }, fps);
+        end = endScene(end, { seconds, narration: clip ? "clip" : narrated ? "script" : "silent" }, fps);
         const length = end.frame - from;
         if (clip && length > 0) {
           narration.push({ sceneId: scene.id, path: clip.path, startFrame: from, durationInFrames: length });
         }
-        if (!hasNarration) return { id: scene.id, from, durationInFrames: length };
-        let wordTimings = clip?.wordTimings ?? [];
-        if (wordTimings.length === 0) {
+        if (!narrated) return { id: scene.id, from, durationInFrames: length };
+        let wordTimings = recordedWordTimings(clip?.wordTimings);
+        if (!wordTimings) {
           wordTimings = estimateWordTimings(scene.narration, Math.min(seconds, length / fps));
           warnings.push(`Scene "${scene.id}" has no narration word timestamps. Evenly spaced timings use ${clip ? "the clip duration" : "the script target"}.`);
         }

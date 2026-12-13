@@ -1,8 +1,10 @@
 import {
+	cp,
 	link,
 	mkdir,
 	mkdtemp,
 	readFile,
+	realpath,
 	readdir,
 	rm,
 	symlink,
@@ -98,7 +100,107 @@ async function bakeFixture() {
 	return physics;
 }
 
+async function renderStatus(root = project) {
+	return (await commands.status.run({ videoSlug: "example" }, { projectRoot: root }))
+		.steps.find(({ step }) => step === "render");
+}
+
 describe("render command", () => {
+	it("verifies the export fingerprint in a copied project", async () => {
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+		const checkout = join(temporary, "checkout");
+		await cp(project, checkout, { recursive: true });
+		expect(await renderStatus(checkout)).toMatchObject({ state: "fresh", nextCommand: null });
+	});
+
+	it("invalidates an export when an imported shared component changes", async () => {
+		const shared = join(project, "shared.tsx");
+		await writeFile(shared, "export const title = 'Before';");
+		const dependency = await realpath(shared);
+		vi.mocked(bundle).mockImplementationOnce(async (...[options]) => {
+			if (typeof options === "string") throw new Error("Expected bundle options");
+			const config = await options.rspackOverride?.({});
+			for (const plugin of config?.plugins ?? []) {
+				if (plugin && typeof plugin === "object" && "apply" in plugin) {
+					const compiler = { hooks: { done: { tap: (_name: string, callback: (stats: unknown) => void) =>
+						callback({ compilation: { fileDependencies: new Set([dependency]) }, toJson: () => ({}) }) } } };
+					plugin.apply(compiler as unknown as ReturnType<typeof BundlerInternals.createRspackCompiler>);
+				}
+			}
+			return "bundle";
+		});
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+		expect(await renderStatus()).toMatchObject({ state: "fresh" });
+		await writeFile(shared, "export const title = 'After';");
+		expect(await renderStatus()).toMatchObject({ state: "stale", nextCommand: ["render", "example"] });
+	});
+
+	it("finds a fresh export even when a higher-numbered export remains on disk", async () => {
+		await writeFile(join(directory, "out/example-2.mp4"), "legacy export");
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+		expect(await renderStatus()).toMatchObject({ state: "fresh" });
+	});
+
+	it("reserves the output name from a committed receipt when the media is missing", async () => {
+		const receipts = join(directory, "render-receipts");
+		await mkdir(receipts);
+		const existing = join(receipts, "example.mp4.json");
+		await writeFile(existing, "committed receipt");
+		expect(await runCli(["render", "example", "--json"], output, project)).toBe(0);
+		expect(JSON.parse(output.log.mock.lastCall?.[0])).toMatchObject({
+			path: "videos/example/out/example-2.mp4",
+		});
+		expect(await readFile(existing, "utf8")).toBe("committed receipt");
+		expect(await renderStatus()).toMatchObject({ state: "fresh" });
+	});
+
+	it("does not suggest a script command for a video slug it would reject", async () => {
+		await mkdir(join(project, "videos/DemoUpper"));
+		const status = await commands.status.run({ videoSlug: "DemoUpper" }, { projectRoot: project });
+		expect(status.steps.find(({ step }) => step === "script")).toMatchObject({
+			state: "missing", nextCommand: null,
+		});
+	});
+
+	it("invalidates an export when the media bytes are replaced", async () => {
+		expect(await runCli(["render", "example"], output, project)).toBe(0);
+		await writeFile(join(directory, "out/example.mp4"), "replaced video");
+		expect(await renderStatus()).toMatchObject({ state: "stale" });
+	});
+
+	it("prints status without executing or publishing a render", async () => {
+		await writeFile(join(directory, "out/example.mp4"), "legacy export");
+		const files = await readdir(directory);
+		expect(await runCli(["status", "example"], output, project)).toBe(0);
+		expect(output.log.mock.lastCall?.[0]).toContain("render: stale. The export has no verified input fingerprint.");
+		expect(await runCli(["status", "example", "--json"], output, project)).toBe(0);
+		expect(JSON.parse(output.log.mock.lastCall?.[0])).toMatchObject({
+			videoSlug: "example",
+			steps: expect.arrayContaining([expect.objectContaining({ step: "render", state: "stale" })]),
+		});
+		expect(await readdir(directory)).toEqual(files);
+		expect(bundle).not.toHaveBeenCalled();
+	});
+
+	it("uses composition's music checks to report a missing track and unavailable ducking", async () => {
+		const path = join(directory, "video.json");
+		const video = JSON.parse(await readFile(path, "utf8"));
+		video.musicBeds = [{
+			trackId: "studio-loop", startSeconds: 0, endSeconds: 2, volume: 0.3,
+		}];
+		await writeFile(path, JSON.stringify(video));
+		const mixStatus = async () => (await commands.status.run({ videoSlug: "example" }, { projectRoot: project }))
+			.steps.filter(({ step }) => step === "music" || step === "ducking");
+		expect(await mixStatus()).toMatchObject([
+			{ step: "music", state: "fresh" }, { step: "ducking", state: "fresh" },
+		]);
+		await rm(join(project, "library/music/studio-loop.wav"));
+		expect(await mixStatus()).toMatchObject([
+			{ step: "music", state: "stale" }, { step: "ducking", state: "missing" },
+		]);
+		expect(bundle).not.toHaveBeenCalled();
+	});
+
 	it("disables the persistent bundle cache for the temporary render entry", async () => {
 		expect(await runCli(["render", "example"], output, project)).toBe(0);
 		expect(bundle).toHaveBeenCalledWith(
@@ -361,6 +463,20 @@ describe("render command", () => {
 		});
 
 		expect(await runCli(["render", "example"], output, project)).toBe(0);
+	});
+
+	it("reports when a physics bake no longer matches its simulation", async () => {
+		const physics = await bakeFixture();
+		const status = async () =>
+			(await commands.status.run({ videoSlug: "example" }, { projectRoot: project }))
+				.steps.find(({ step }) => step === "physics");
+		expect(await status()).toMatchObject({ simulation: "main", state: "fresh" });
+		await writeFile(join(project, physics, "scene.mjs"), "throw new Error('must not execute');");
+		expect(await status()).toMatchObject({
+			simulation: "main",
+			state: "stale",
+			nextCommand: ["bake", "--simulation", "main", "example"],
+		});
 	});
 
 	it("refuses a stale physics bake before bundling the render", async () => {

@@ -190,6 +190,22 @@ const handlers = {
       return json ? JSON.stringify(result) : `${result.path} (${result.durationSeconds} s)${sidecar}`;
     },
   },
+  status: {
+    invalidInputExitCode: 2,
+    invalidArgumentsMessage: "Invalid status command arguments. See status --help.",
+    async run({ input, extra, options, invocation, json }: HandlerInput) {
+      if (extra.length > 0 || new Set(options).size !== options.length) {
+        throw new CommandError("invalid-input", this.invalidArgumentsMessage);
+      }
+      const result = await commands.status.run(input, { projectRoot: invocation.project ?? process.cwd() });
+      if (json) return JSON.stringify(result);
+      return result.steps.map(({ step, sceneId, simulation, state, reason, nextCommand }) => {
+        const command = nextCommand?.map((arg) => /^[\w-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`).join(" ");
+        const target = sceneId ?? simulation;
+        return `${step}${target ? ` (${target})` : ""}: ${state}. ${reason}${command ? ` Run motion-design-studio ${command}.` : ""}`;
+      }).join("\n");
+    },
+  },
   script: {
     invalidInputExitCode: 2,
     invalidArgumentsMessage:

@@ -121,7 +121,7 @@ describe("built MCP CLI", () => {
     expect(result).toMatchObject({ code: 0, stderr: "" });
     expect(result.responses).toContainEqual(expect.objectContaining({
       id: 1,
-      result: { tools: [expect.objectContaining({ name: "script" }), expect.objectContaining({ name: "costs" })] },
+      result: { tools: ["status", "script", "costs"].map((name) => expect.objectContaining({ name })) },
     }));
   });
 

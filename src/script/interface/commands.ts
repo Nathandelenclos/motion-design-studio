@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CommandError, studioCommand } from "../../catalog/command.js";
+import { maxProjectSlugLength, projectSlugPattern } from "../../shared/index.js";
 import type { DocumentWriter } from "../../catalog/application/ports/document-writer.js";
 import type { WriteProjectDocumentUseCase } from "../../catalog/application/use-cases/write-project-document.js";
 import {
@@ -17,8 +18,8 @@ import { type CheckScriptUseCase, validateScriptDocument } from "../application/
 const scriptInputSchema = z.strictObject({
   videoSlug: z
     .string()
-    .max(64)
-    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    .max(maxProjectSlugLength)
+    .regex(projectSlugPattern),
 });
 
 const readInputSchema = scriptInputSchema.extend({ withRevision: z.boolean().optional() });

@@ -20,7 +20,12 @@ export interface VideoRenderer {
 		video: VideoComposition;
 		writeSubtitles?: boolean;
 		reportProgress?: ReportRenderProgress;
-	}): Promise<{ path: string; durationSeconds: number; subtitlesPath?: string }>;
+	}): Promise<{
+		path: string;
+		durationSeconds: number;
+		subtitlesPath?: string;
+		sources: { paths: readonly string[]; readStartedAt: number };
+	}>;
 }
 
 export class RenderError extends Error {

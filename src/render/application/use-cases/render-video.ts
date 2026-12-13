@@ -5,11 +5,13 @@ import {
 	type VideoRenderer,
 } from "../ports/video-renderer.js";
 import type { PrepareVideoCompositionsUseCase } from "./prepare-video-compositions.js";
+import type { RenderArtifacts } from "../ports/render-artifacts.js";
 
 export class RenderVideoUseCase {
 	constructor(
 		private readonly prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"],
 		private readonly renderer: VideoRenderer,
+		private readonly artifacts: Pick<RenderArtifacts, "fingerprint" | "record">,
 	) {}
 
 	async execute(input: {
@@ -19,8 +21,10 @@ export class RenderVideoUseCase {
 		reportProgress?: ReportRenderProgress;
 	}) {
 		const { projectDirectory, videoSlug, subtitles, reportProgress } = input;
+		const fingerprint = await this.artifacts.fingerprint(projectDirectory, videoSlug);
 		const { videos, errors } = await this.prepareVideoCompositions({
 			projectDirectory,
+			videoSlug,
 		});
 		const video = videos.find(({ id }) => id === videoSlug);
 		if (!video) {
@@ -37,7 +41,7 @@ export class RenderVideoUseCase {
 			throw new RenderError("not-found", "Video not found.");
 		}
 
-		const result = await this.renderer.render({
+		const { sources, ...output } = await this.renderer.render({
 			projectDirectory,
 			video: subtitles === "burn" || subtitles === "both"
 				? { ...video, burnSubtitles: true }
@@ -45,6 +49,10 @@ export class RenderVideoUseCase {
 			writeSubtitles: subtitles === "srt" || subtitles === "both",
 			reportProgress,
 		});
-		return { ...result, ...(video.warnings && { warnings: [...video.warnings] }) };
+		if (fingerprint !== null && fingerprint === await this.artifacts.fingerprint(projectDirectory, videoSlug)) {
+			// A receipt is optional for exports that cannot be fingerprinted or recorded.
+			await this.artifacts.record(projectDirectory, output.path, fingerprint, sources).catch(() => undefined);
+		}
+		return { ...output, ...(video.warnings && { warnings: [...video.warnings] }) };
 	}
 }

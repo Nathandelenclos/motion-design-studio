@@ -1,0 +1,185 @@
+import { createHash, randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { z } from "zod";
+import type { RenderArtifacts } from "../application/ports/render-artifacts.js";
+import { renderAssetPaths, renderOutputIndex, renderReceiptDirectory, renderReceiptPath } from "../domain/render-fingerprint.js";
+import { maxDocumentBytes, readDocument } from "./node-video-files.js";
+import { publishFile } from "./publish-file.js";
+
+const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+const maxEntries = 4096;
+const maxFingerprintBytes = 2 * 1024 ** 3;
+const textInputs = /\.(?:[cm]?[jt]s|[jt]sx|jsonc?|ya?ml|toml|css|scss|less|html?|svg|mdx?|txt|csv|xml|gltf|glsl|vert|frag|wgsl|lock)$/i;
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const sourcePath = z.string().min(1).max(1024).refine((path) =>
+  !path.includes("\0") && !/[\\:]/.test(path) && path.split("/").every((part) =>
+    part !== "" && part !== "." && part !== ".." && part !== ".git" && !part.startsWith(".env")));
+const receiptSchema = z.strictObject({
+  version: z.literal(1),
+  inputs: digest,
+  media: digest,
+  imports: z.strictObject({ paths: z.array(sourcePath).max(maxEntries), fingerprint: digest }),
+});
+
+async function localEntry(path: string) {
+  const entry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+  if (entry && ((!entry.isFile() && !entry.isDirectory()) || (await realpath(path)) !== path)) {
+    throw new Error("Expected a regular project file or directory.");
+  }
+  return entry;
+}
+
+async function fileDigest(path: string, limit: number, normalizeText = false, readStartedAt?: number) {
+  const file = await open(path, readFlags);
+  try {
+    const before = await file.stat();
+    if (!before.isFile() || before.size > limit || (await realpath(path)) !== path ||
+        (readStartedAt !== undefined && Math.floor(before.ctimeMs) > readStartedAt)) {
+      throw new Error("Expected a local render file within the fingerprint limit.");
+    }
+    const hash = createHash("sha256");
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    let textHash = normalizeText && textInputs.test(path) ? createHash("sha256") : undefined;
+    let trailingCR = "";
+    function addText(chunk?: Buffer) {
+      if (!textHash) return;
+      try {
+        const text = trailingCR + decoder.decode(chunk, { stream: chunk !== undefined });
+        trailingCR = chunk !== undefined && text.endsWith("\r") ? "\r" : "";
+        textHash.update((trailingCR ? text.slice(0, -1) : text).replaceAll("\r\n", "\n"));
+      } catch {
+        textHash = undefined;
+      }
+    }
+    let bytes = 0;
+    for await (const chunk of file.createReadStream({ autoClose: false })) {
+      bytes += chunk.length;
+      if (bytes > limit) throw new Error("Render file exceeds the fingerprint limit.");
+      hash.update(chunk);
+      addText(chunk);
+    }
+    const after = await file.stat();
+    if (before.size !== bytes || before.size !== after.size || before.ctimeMs !== after.ctimeMs) {
+      throw new Error("A render file changed while being read.");
+    }
+    addText();
+    return { digest: (textHash ?? hash).digest("hex"), bytes };
+  } finally {
+    await file.close();
+  }
+}
+
+async function fingerprintImports(root: string, paths: readonly string[], readStartedAt?: number) {
+  const hash = createHash("sha256").update("motion-design-studio/render-imports/v1\n");
+  let bytes = 0;
+  for (const path of paths) {
+    const file = await fileDigest(join(root, path), maxFingerprintBytes - bytes, true, readStartedAt);
+    hash.update(JSON.stringify([path, file.digest])).update("\n");
+    bytes += file.bytes;
+  }
+  return hash.digest("hex");
+}
+
+async function readReceipt(path: string) {
+  try {
+    if (!(await localEntry(path))?.isFile()) return null;
+    return receiptSchema.safeParse(JSON.parse(await readDocument(path) ?? "null")).data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export class NodeRenderArtifacts implements RenderArtifacts {
+  async hasFile(projectDirectory: string, path: string) {
+    const root = await realpath(projectDirectory);
+    return (await localEntry(join(root, path)))?.isFile() ?? false;
+  }
+
+  async fingerprint(projectDirectory: string, videoSlug: string) {
+    try {
+      const root = await realpath(projectDirectory);
+      const video = `videos/${videoSlug}`;
+      const hash = createHash("sha256").update("motion-design-studio/render-inputs/v1\n");
+      let entries = 0;
+      let bytes = 0;
+      async function add(path: string): Promise<void> {
+        const absolute = join(root, path);
+        const entry = await localEntry(absolute);
+        if (!entry) return;
+        if (++entries > maxEntries) throw new Error("Too many render inputs.");
+        if (entry.isDirectory()) {
+          for (const name of (await readdir(absolute)).filter((name) => name !== ".DS_Store").sort()) {
+            await add(`${path}/${name}`);
+          }
+          return;
+        }
+        const content = await fileDigest(absolute, maxFingerprintBytes - bytes, true);
+        bytes += content.bytes;
+        hash.update(JSON.stringify([path, content.digest])).update("\n");
+      }
+
+      for (const path of [
+        "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb",
+        "theme", `${video}/video.json`, `${video}/script.json`, `${video}/scenes`, `${video}/physics`,
+        ...renderAssetPaths(videoSlug),
+      ]) await add(path);
+      return hash.digest("hex");
+    } catch {
+      return null;
+    }
+  }
+
+  async find(projectDirectory: string, videoSlug: string, extension: "mp4" | "gif") {
+    const root = await realpath(projectDirectory);
+    const directory = join(root, "videos", videoSlug);
+    const out = join(directory, "out");
+    if (!(await localEntry(out))?.isDirectory()) return;
+    const files = (await readdir(out, { withFileTypes: true }))
+      .filter((entry) => entry.isFile() && renderOutputIndex(entry.name, videoSlug, extension));
+    if (files.length === 0) return;
+    let inputs: string | null | undefined;
+    let verified = false;
+    for (const { name } of files.slice(0, maxEntries)) {
+      const receipt = await readReceipt(join(directory, renderReceiptPath(name)));
+      if (!receipt) continue;
+      verified = true;
+      if (inputs === undefined) inputs = await this.fingerprint(root, videoSlug);
+      if (receipt.inputs !== inputs) continue;
+      const imports = await fingerprintImports(root, receipt.imports.paths).catch(() => null);
+      if (imports !== receipt.imports.fingerprint) continue;
+      const media = await fileDigest(join(out, name), maxFingerprintBytes).catch(() => null);
+      if (media?.digest === receipt.media) return { verified: true, matches: true };
+    }
+    return { verified, matches: false };
+  }
+
+  async record(...[projectDirectory, output, fingerprint, sources]: Parameters<RenderArtifacts["record"]>) {
+    const root = await realpath(projectDirectory);
+    const video = join(root, "videos", output.split("/")[1]);
+    const directory = join(video, renderReceiptDirectory);
+    if (!(await localEntry(video))?.isDirectory()) return;
+    await mkdir(directory).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+    if (!(await localEntry(directory))?.isDirectory()) return;
+    const paths = z.array(sourcePath).max(maxEntries).parse([...new Set(sources.paths)].sort());
+    const imports = await fingerprintImports(root, paths, sources.readStartedAt);
+    const media = await fileDigest(join(root, output), maxFingerprintBytes);
+    const receipt = JSON.stringify({
+      version: 1, inputs: fingerprint, media: media.digest, imports: { paths, fingerprint: imports },
+    });
+    if (Buffer.byteLength(receipt) >= maxDocumentBytes) return;
+    const stage = join(directory, `.${randomUUID()}.tmp`);
+    try {
+      await writeFile(stage, `${receipt}\n`, { flag: "wx" });
+      await publishFile(stage, join(video, renderReceiptPath(basename(output))));
+    } finally {
+      await rm(stage, { force: true });
+    }
+  }
+}

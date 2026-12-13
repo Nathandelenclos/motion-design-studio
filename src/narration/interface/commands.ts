@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { maxProjectSlugLength, projectSlugPattern } from "../../shared/index.js";
 import { CommandError } from "../../catalog/command.js";
 import { NarrationError } from "../application/narration-error.js";
 import { NarrationRequestError } from "../application/ports/speech-synthesizer.js";
@@ -8,8 +9,8 @@ const usdMicros = z.int().nonnegative();
 const inputSchema = z.strictObject({
 	videoSlug: z
 		.string()
-		.max(64)
-		.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+		.max(maxProjectSlugLength)
+		.regex(projectSlugPattern),
 	estimateOnly: z.boolean().optional(),
 	maxCost: usdMicros.optional(),
 	elevenlabsVoice: z.string().regex(/^[A-Za-z0-9]{20}$/).optional(),

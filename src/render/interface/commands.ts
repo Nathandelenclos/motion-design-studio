@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { musicDuckingRanges } from "../../mix/index.js";
 import { CommandError, studioCommand } from "../../catalog/command.js";
+import { pipelineStates } from "../../project/index.js";
 import { RenderError, type ReportRenderProgress } from "../application/ports/video-renderer.js";
 import type { PreviewVideo } from "../application/ports/preview-bundler.js";
+import type { ReadVideoStatusUseCase } from "../application/use-cases/read-video-status.js";
 import {
   compositionIdPattern,
   type PrepareVideoCompositionsUseCase,
@@ -20,6 +22,40 @@ const outputSchema = z.strictObject({
   subtitlesPath: z.string().optional(),
   warnings: z.array(z.string()).optional(),
 });
+
+export function statusCommand(status: ReadVideoStatusUseCase) {
+  const statusInputSchema = inputSchema.pick({ videoSlug: true });
+  const outputSchema = z.strictObject({
+    videoSlug: z.string(),
+    steps: z.array(z.strictObject({
+      step: z.string(),
+      sceneId: z.string().optional(),
+      simulation: z.string().optional(),
+      state: z.enum(pipelineStates),
+      reason: z.string(),
+      nextCommand: z.array(z.string()).nullable(),
+    })),
+  });
+  return {
+    name: "status" as const,
+    description: "Report which video pipeline steps are fresh, stale, or missing",
+    inputSchema: statusInputSchema,
+    outputSchema,
+    effects: ["read"] as const,
+    mcpRead: true as const,
+    cli: { positional: "videoSlug", usage: "status <video> [--json]", flags: {}, json: true },
+    async run(input: unknown, { projectRoot }: { projectRoot: string }) {
+      const parsed = statusInputSchema.safeParse(input);
+      if (!parsed.success) throw new CommandError("invalid-input", "Provide a video slug.");
+      try {
+        return outputSchema.parse(await status.execute({ projectDirectory: projectRoot, ...parsed.data }));
+      } catch (error) {
+        if (error instanceof RenderError) throw new CommandError(error.code, error.message);
+        throw new CommandError("internal", "Could not read the video status.");
+      }
+    },
+  };
+}
 
 export function renderCommand(renderVideo: RenderVideoUseCase) {
   return {

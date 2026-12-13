@@ -91,6 +91,39 @@ afterEach(async () => {
 });
 
 describe("voice command", () => {
+	it("invalidates only the voice, captions and timing of the edited scene", async () => {
+		const fixture = elevenLabsSpeechFixture(async () => Response.json({
+			audio_base64: elevenLabsWaveBase64(),
+			alignment: {
+				characters: [..."Hi"],
+				character_start_times_seconds: [0, 0.1],
+				character_end_times_seconds: [0.1, 0.2],
+			},
+		}, { headers: { "character-cost": "2" } }));
+		const elevenlabsVoice = "6WwXjDDEMyNmFG95zycZ";
+		await script("Hi", "Hi");
+		await composeVoice(undefined, fixture.open).run({ ...input, elevenlabsVoice }, {
+			project, configuration, confirm: async () => true,
+		});
+		const readStatus = () => commands.status.run(input, { projectRoot: project });
+		const before = await readStatus();
+		await script("New narration", "Hi");
+		const after = await readStatus();
+		expect(after.steps.filter((step) => !before.steps.some((original) =>
+			original.step === step.step && original.sceneId === step.sceneId &&
+			original.state === step.state))).toEqual(
+			["voice", "captions", "timing"].map((step) => ({
+				step, sceneId: "scene-0", state: "stale", reason: "The scene's narration changed.",
+				nextCommand: ["voice", "intro", "--scene", "scene-0", "--estimate-only", "--elevenlabs-voice", elevenlabsVoice],
+			})),
+		);
+		expect(after.steps).toEqual(expect.arrayContaining(
+			["voice", "captions", "timing"].map((step) =>
+				expect.objectContaining({ step, sceneId: "scene-1", state: "fresh" })),
+		));
+		expect(fixture.fetcher).toHaveBeenCalledTimes(1);
+	});
+
 	it("selects ElevenLabs for the whole video or one scene and preserves cached timings", async () => {
 		const eldrin = "6WwXjDDEMyNmFG95zycZ";
 		const talia = "OZ0L6eISlOejga3XjDFt";
@@ -159,6 +192,16 @@ describe("voice command", () => {
 				}],
 				warnings: [expect.stringContaining("the script target")],
 			}],
+		});
+	});
+
+	it("reports captions as fresh when their timings are estimated from a current clip", async () => {
+		await script("First line");
+		await composeSpending(project, configuration).grant.execute(1000);
+		await composeVoice(new FakeSpeechSynthesizer()).run({ ...input, maxCost: 42 }, { project, configuration });
+		const status = await commands.status.run(input, { projectRoot: project });
+		expect(status.steps.find(({ step }) => step === "captions")).toMatchObject({
+			state: "fresh", reason: "Captions use estimated word timings from the current clip.",
 		});
 	});
 

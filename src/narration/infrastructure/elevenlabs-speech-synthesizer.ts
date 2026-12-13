@@ -10,6 +10,7 @@ import {
 	type Voice,
 } from "../application/ports/speech-synthesizer.js";
 import { wavDurationSeconds } from "../domain/wav-duration.js";
+import { hasNarration } from "../domain/current-narration.js";
 import {
 	narrationWords,
 	type TimingWarning,
@@ -111,7 +112,7 @@ export class ElevenLabsSpeechSynthesizer implements SpeechSynthesizer {
 			characters++;
 			if (characters > maxCharacters) break;
 		}
-		if (characters > maxCharacters || !request.narration.trim())
+		if (characters > maxCharacters || !hasNarration(request.narration))
 			throw new NarrationRequestError(
 				"ElevenLabs narration must contain 1 to 2,000 characters per scene.",
 			);

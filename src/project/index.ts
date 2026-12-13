@@ -2,6 +2,7 @@ export type { DependencyInstaller } from "./application/ports/dependency-install
 export type { RemotionSkillsSource } from "./application/ports/remotion-skills-source.js";
 export { CreateProjectUseCase } from "./application/use-cases/create-project.js";
 export { videoFileSchema } from "./application/video-file.js";
+export { pipelineStates, pipelineStep } from "./domain/pipeline-step.js";
 export { appearanceCommand, initCommand } from "./interface/commands.js";
 export {
   ReadAppearanceUseCase,
