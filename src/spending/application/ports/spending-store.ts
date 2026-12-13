@@ -1,14 +1,10 @@
 import type { Cost } from "../../../shared/index.js";
 import type { Claim, LedgerEntry, Owner } from "../../domain/paid-call.js";
 
-export type SpendingGrant = Readonly<{
-	id: string;
-	total: Cost;
-	remaining: Cost;
-	pending: Readonly<Record<string, Cost>>;
-}>;
+import type { SpendingGrant } from "../../domain/spending-grant.js";
 
 export interface SpendingStore {
+	readonly project: string;
 	withProjectLock<T>(operation: () => T | Promise<T>): Promise<T>;
 	budget(): Cost;
 	claims(): Claim[];
@@ -19,6 +15,7 @@ export interface SpendingStore {
 	append(entry: LedgerEntry): void;
 	grant(): SpendingGrant | undefined;
 	saveGrant(grant: SpendingGrant): void;
+	revokeGrant(): void;
 }
 
 export interface SpendingProcess {

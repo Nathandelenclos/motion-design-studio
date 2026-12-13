@@ -1,7 +1,6 @@
 import { parseArgs } from "node:util";
-import { spendingHelp } from "./spending.js";
 
-const usage = `Usage: motion-design-studio [--help]\n\n  -h, --help  Show help\n\n${spendingHelp}`;
+const usage = "Usage: motion-design-studio [--help]\n\n  -h, --help  Show help";
 
 export function runHelp(
   args: string[],

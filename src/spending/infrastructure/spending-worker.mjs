@@ -12,22 +12,23 @@ registerHooks({
 	},
 });
 
-const { createSpending } = await import("../index.ts");
-const { FileSpending } = await import("./file-spending.ts");
+const { createSpending } = await import("../application/spending.ts");
+const { readPaidCall } = await import("../domain/paid-call.ts");
+const { FileSpendingStore } = await import("./file-spending-store.ts");
 const [project, configuration, action, value] = process.argv.slice(2);
-const store = new FileSpending(project, configuration);
+const store = new FileSpendingStore(project, configuration);
 const spending = createSpending(store, store, async () => false);
 
 try {
 	if (action === "crash") {
 		await store.withProjectLock(() => process.exit(91));
 	} else if (action === "settle") {
-		await spending.settleUncertain(value);
+		await spending.settleUncertain.execute(value);
 		console.log(JSON.stringify({ callId: value }));
 	} else {
-		const [permit] = await spending.reserve(
+		const [permit] = await spending.reserve.execute(
 			[
-				{
+				readPaidCall({
 					provider: "openai",
 					port: "speech-synthesizer",
 					command: "voice",
@@ -35,7 +36,7 @@ try {
 					video: "demo",
 					generationKey: value.repeat(64),
 					estimate: 800_000,
-				},
+				}),
 			],
 			{ kind: "confirmed", maxCost: 900_000 },
 		);

@@ -33,7 +33,10 @@ const outcomes = [
 	"unreachable",
 ] as const;
 
-export type PaidCall = Readonly<{
+declare const paidCallBrand: unique symbol;
+declare const ownerBrand: unique symbol;
+
+type PaidCallFields = Readonly<{
 	generationKey: string;
 	provider: (typeof providers)[number];
 	port: (typeof ports)[number];
@@ -44,7 +47,14 @@ export type PaidCall = Readonly<{
 	deferred?: boolean;
 }>;
 
-export type Owner = Readonly<{ host: string; pid: number; runId: string }>;
+export type PaidCall = PaidCallFields & { readonly [paidCallBrand]: true };
+
+export type Owner = Readonly<{
+	host: string;
+	pid: number;
+	runId: string;
+	[ownerBrand]: true;
+}>;
 export type Outcome = (typeof outcomes)[number];
 export type Usage = Readonly<{
 	characters?: number;
@@ -52,7 +62,7 @@ export type Usage = Readonly<{
 	inputTokens?: number;
 	outputTokens?: number;
 }>;
-type RecordedCall = Omit<PaidCall, "deferred"> & {
+type RecordedCall = Omit<PaidCallFields, "deferred"> & {
 	callId: string;
 	time: string;
 };
@@ -113,8 +123,8 @@ function matching(input: unknown, pattern: RegExp): string {
 	return input;
 }
 
-export const callId = (input: unknown) =>
-	matching(input, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+export const callIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+export const callId = (input: unknown) => matching(input, callIdPattern);
 export const generationKey = (input: unknown) =>
 	matching(input, /^[0-9a-f]{64}$/);
 
@@ -139,7 +149,7 @@ export function readPaidCall(input: unknown): PaidCall {
 			video: matching(value.video, /^[a-z0-9]+(?:-[a-z0-9]+)*$/),
 		}),
 		...(value.deferred === true && { deferred: true }),
-	};
+	} as PaidCall;
 }
 
 export function readOwner(input: unknown): Owner {
@@ -157,7 +167,7 @@ export function readOwner(input: unknown): Owner {
 		host: matching(value.host, /^[\w.-]{1,253}$/),
 		pid,
 		runId: callId(value.runId),
-	};
+	} as Owner;
 }
 
 function readRecordedCall(value: Record<string, unknown>): RecordedCall {

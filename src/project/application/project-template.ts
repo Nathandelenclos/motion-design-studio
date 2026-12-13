@@ -9,6 +9,7 @@ const projectSchema = z.strictObject({
   $schema: z.string(),
   name: z.string().regex(/\S/),
   formatVersion: z.literal(projectFormatVersion),
+  budget: z.strictObject({ usdMicros: z.int().nonnegative() }).optional(),
 });
 const videoSchema = z.strictObject({
   $schema: z.string(),

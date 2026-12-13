@@ -1,12 +1,11 @@
-export {
-	createSpending,
-	type Spending,
-} from "./application/use-cases/spending.js";
 export type { PaidOutputLookup } from "./application/ports/spending-store.js";
-export type { PaidCall, Usage } from "./domain/paid-call.js";
+export { createSpending, type Spending } from "./application/spending.js";
+export { type PaidCall, readPaidCall, type Usage } from "./domain/paid-call.js";
 export {
 	type Confirm,
+	costsCommand,
+	costsSettleCommand,
+	dollars,
 	SpendingError,
-	spendingCommands,
-	spendingHelp,
+	spendingGrantCommand,
 } from "./interface/commands.js";

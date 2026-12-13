@@ -3,37 +3,41 @@ import {
 	linkSync,
 	lstatSync,
 	mkdirSync,
-	readFileSync,
 	readdirSync,
+	readFileSync,
 	realpathSync,
 	renameSync,
 	rmdirSync,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { hostname } from "node:os";
+import { hostname, uptime } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import process from "node:process";
 import { setTimeout } from "node:timers/promises";
 import { cost } from "../../shared/index.js";
 import type {
-	SpendingGrant,
 	SpendingProcess,
 	SpendingStore,
 } from "../application/ports/spending-store.js";
 import {
 	type Claim,
-	type LedgerEntry,
-	type Owner,
-	SpendingError,
 	callId,
 	claimKey,
 	generationKey,
+	type LedgerEntry,
+	type Owner,
 	readClaim,
 	readLedgerEntry,
 	readOwner,
 	record,
+	SpendingError,
 } from "../domain/paid-call.js";
+
+import {
+	readSpendingGrant,
+	type SpendingGrant,
+} from "../domain/spending-grant.js";
 
 function hasCode(error: unknown, code: string): boolean {
 	return error instanceof Error && "code" in error && error.code === code;
@@ -84,13 +88,13 @@ function replace(path: string, value: string) {
 	}
 }
 
-export class FileSpending implements SpendingStore, SpendingProcess {
-	readonly owner: Owner = {
-		host: hostname(),
+export class FileSpendingStore implements SpendingStore, SpendingProcess {
+	readonly owner = readOwner({
+		host: hostname().replace(/[^\w.-]/g, "-"),
 		pid: process.pid,
 		runId: randomUUID(),
-	};
-	readonly #project: string;
+	});
+	readonly project: string;
 	readonly #state: string;
 	readonly #claims: string;
 	readonly #ledger: string;
@@ -98,21 +102,21 @@ export class FileSpending implements SpendingStore, SpendingProcess {
 	readonly #grant: string;
 
 	constructor(project: string, configuration: string) {
-		this.#project = realpathSync(project);
-		if (read(join(this.#project, "motion.json")) === undefined) {
+		this.project = realpathSync(project);
+		if (read(join(this.project, "motion.json")) === undefined) {
 			throw new SpendingError(
 				"not-found",
 				"No motion.json in the project directory.",
 			);
 		}
-		this.#state = join(this.#project, ".mds");
+		this.#state = join(this.project, ".mds");
 		this.#claims = join(this.#state, "paid-calls");
 		this.#ledger = join(this.#state, "costs.jsonl");
 		this.#configuration = join(
 			realpathSync(dirname(configuration)),
 			basename(configuration),
 		);
-		const relation = relative(this.#project, this.#configuration);
+		const relation = relative(this.project, this.#configuration);
 		if (
 			!isAbsolute(relation) &&
 			relation !== ".." &&
@@ -123,7 +127,7 @@ export class FileSpending implements SpendingStore, SpendingProcess {
 				"The spending grant store must be outside the project.",
 			);
 		}
-		const projectId = createHash("sha256").update(this.#project).digest("hex");
+		const projectId = createHash("sha256").update(this.project).digest("hex");
 		this.#grant = join(
 			this.#configuration,
 			"spending-grants",
@@ -156,23 +160,27 @@ export class FileSpending implements SpendingStore, SpendingProcess {
 			try {
 				const deadline = performance.now() + 1000;
 				let generation = 0;
+				let name = "spending.lock";
 				while (performance.now() < deadline) {
-					const lock = join(
-						this.#state,
-						generation ? `spending.lock.${generation}` : "spending.lock",
-					);
+					const lock = join(this.#state, name);
 					try {
 						linkSync(stage, lock);
 					} catch (error) {
 						if (!hasCode(error, "EEXIST")) throw error;
 						const observed = read(lock);
 						if (observed === undefined) continue;
+						const owner = readOwner(JSON.parse(observed));
+						const stat = lstatSync(lock, { throwIfNoEntry: false });
+						if (!stat) continue;
+						const predatesBoot = stat.mtimeMs < Date.now() - uptime() * 1000;
 						// Keep a dead owner's lock as a fence so a contender cannot unlink its successor.
 						if (
-							this.isInactive(readOwner(JSON.parse(observed))) &&
+							owner.host === this.owner.host &&
+							(predatesBoot || this.isInactive(owner)) &&
 							read(lock) === observed
 						) {
 							generation += 1;
+							name = `spending.lock.${generation}`;
 							continue;
 						}
 						await setTimeout(15);
@@ -186,7 +194,7 @@ export class FileSpending implements SpendingStore, SpendingProcess {
 				}
 				throw new SpendingError(
 					"conflict",
-					"The project spending lock is busy.",
+					`The project spending lock .mds/${name} is busy.`,
 				);
 			} finally {
 				unlinkSync(stage);
@@ -203,7 +211,7 @@ export class FileSpending implements SpendingStore, SpendingProcess {
 	budget() {
 		try {
 			const manifest = record(
-				JSON.parse(read(join(this.#project, "motion.json")) ?? ""),
+				JSON.parse(read(join(this.project, "motion.json")) ?? ""),
 			);
 			return cost(record(manifest.budget).usdMicros);
 		} catch {
@@ -312,26 +320,21 @@ export class FileSpending implements SpendingStore, SpendingProcess {
 		if (!entries(this.#configuration).includes("spending-grants")) return;
 		if (!entries(dirname(this.#grant)).includes(basename(this.#grant))) return;
 		const value = record(JSON.parse(read(this.#grant) ?? ""));
-		const total = cost(value.total);
-		const remaining = cost(value.remaining);
-		const pending = Object.fromEntries(
-			Object.entries(record(value.pending)).map(([id, amount]) => [
-				callId(id),
-				cost(amount),
-			]),
-		);
-		const reserved = Object.values(pending).reduce(
-			(sum, amount) => sum + amount,
-			0,
-		);
-		if (reserved > total - remaining)
-			throw new Error("Invalid spending grant.");
-		return { id: callId(value.id), total, remaining, pending };
+		// Grants created before the project identity was recorded need fresh consent.
+		if (value.project === undefined) return;
+		return readSpendingGrant(value, this.project);
 	}
 
 	saveGrant(grant: SpendingGrant) {
 		ensureDirectory(this.#configuration);
 		ensureDirectory(dirname(this.#grant));
 		replace(this.#grant, JSON.stringify(grant));
+	}
+
+	revokeGrant() {
+		if (!entries(this.#configuration).includes("spending-grants")) return;
+		if (entries(dirname(this.#grant)).includes(basename(this.#grant))) {
+			unlinkSync(this.#grant);
+		}
 	}
 }

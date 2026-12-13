@@ -1,41 +1,43 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import process from "node:process";
 import { CreateProjectUseCase, initCommand } from "../project/index.js";
 import { NodeDependencyInstaller } from "../project/infrastructure/node-dependency-installer.js";
 import { NodeProjectDirectory } from "../project/infrastructure/node-project-directory.js";
-
 import { CheckScriptUseCase, scriptCommand } from "../script/index.js";
 import { NodeScriptReader } from "../script/infrastructure/node-script-reader.js";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import {
+	costsCommand,
+	costsSettleCommand,
 	createSpending,
 	type PaidOutputLookup,
-	spendingCommands,
+	spendingGrantCommand,
 } from "../spending/index.js";
-import { FileSpending } from "../spending/infrastructure/file-spending.js";
+import { FileSpendingStore } from "../spending/infrastructure/file-spending-store.js";
 
 export function composeSpending(
 	project: string,
 	configuration = join(homedir(), ".motion-design-studio"),
 	hasCompletedOutput: PaidOutputLookup = async () => false,
 ) {
-	const store = new FileSpending(project, configuration);
-	const spending = createSpending(store, store, hasCompletedOutput);
-	return { spending, commands: spendingCommands(spending) };
+	const store = new FileSpendingStore(project, configuration);
+	return createSpending(store, store, hasCompletedOutput);
 }
 
-export {
-	type Confirm,
-	SpendingError,
-	spendingHelp,
-} from "../spending/index.js";
+const openSpending = (scope: { project: string; configuration?: string }) =>
+	composeSpending(scope.project, scope.configuration);
 
 export const commands = {
-  script: scriptCommand(new CheckScriptUseCase(new NodeScriptReader())),
-  init: initCommand(
-    new CreateProjectUseCase(
-      new NodeProjectDirectory(),
-      new NodeDependencyInstaller(process.env.npm_config_user_agent),
-    ),
-  ),
+	script: scriptCommand(new CheckScriptUseCase(new NodeScriptReader())),
+	init: initCommand(
+		new CreateProjectUseCase(
+			new NodeProjectDirectory(),
+			new NodeDependencyInstaller(process.env.npm_config_user_agent),
+		),
+	),
+	costs: costsCommand(openSpending),
+	"costs-settle": costsSettleCommand(openSpending),
+	"spending-grant": spendingGrantCommand(openSpending),
 };
+
+export { type Confirm, dollars, SpendingError } from "../spending/index.js";
