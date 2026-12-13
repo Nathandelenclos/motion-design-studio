@@ -7,7 +7,7 @@ export {
 export { RenderVideoUseCase } from "./application/use-cases/render-video.js";
 export { RenderJobQueue } from "./application/render-job-queue.js";
 export type { RenderJobRenderer } from "./application/ports/render-job-renderer.js";
-export type { RenderAdmission, RenderJobId, RenderQueueSnapshot } from "./domain/render-job.js";
+export type { RenderAdmission, RenderJobId, RenderQueueLimits, RenderQueueSnapshot } from "./domain/render-job.js";
 export { ReadVideoStatusUseCase } from "./application/use-cases/read-video-status.js";
 export { ReadVideoStatusSummaryUseCase } from "./application/use-cases/read-video-status-summary.js";
 export { checkCommand, renderCommand, statusCommand } from "./interface/commands.js";
