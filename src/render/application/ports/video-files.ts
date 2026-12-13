@@ -4,7 +4,7 @@ export type VideoFile = Readonly<{
 }>;
 
 export interface VideoFiles {
-  list(projectDirectory: string): Promise<readonly VideoFile[] | null>;
+  list(projectDirectory: string, videoSlug?: string): Promise<readonly VideoFile[] | null>;
   readMusicLibrary(projectDirectory: string): Promise<string | null>;
   hasMusicFile(projectDirectory: string, file: string): Promise<boolean>;
 }

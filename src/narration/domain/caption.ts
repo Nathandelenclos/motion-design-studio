@@ -6,6 +6,10 @@ export type Caption = Readonly<{
   endSeconds: number;
 }>;
 
+export function recordedWordTimings(timings: readonly WordTiming[] | undefined) {
+  return timings?.length ? timings : undefined;
+}
+
 export function estimateWordTimings(narration: string, durationSeconds: number): WordTiming[] {
   const words = narrationWords(narration);
   return words.map(({ segment: word }, index) => ({

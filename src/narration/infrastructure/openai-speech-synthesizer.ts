@@ -21,6 +21,7 @@ import {
 	priceRealtimeUsage,
 } from "../domain/openai-realtime-pricing.js";
 import { pcm24kWave } from "../domain/pcm-wave.js";
+import { hasNarration } from "../domain/current-narration.js";
 
 const tokenCount = z.int().nonnegative();
 const responseId = z.string().regex(/^[\w-]{1,128}$/);
@@ -105,7 +106,7 @@ function reportedUsage(raw: unknown, hasAudio: boolean): ReportedUsage | undefin
 
 function prepare(request: NarrationRequest): OpenAiRealtimeRequest {
 	const bytes = Buffer.byteLength(request.narration, "utf8");
-	if (!request.narration.trim() || bytes > 2000) {
+	if (!hasNarration(request.narration) || bytes > 2000) {
 		throw new NarrationRequestError(
 			"OpenAI Realtime narration must contain at most 2,000 UTF-8 bytes of text.",
 		);

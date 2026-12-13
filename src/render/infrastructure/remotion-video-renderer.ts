@@ -1,8 +1,5 @@
-import { constants } from "node:fs";
 import {
-	copyFile,
 	cp,
-	link,
 	lstat,
 	mkdir,
 	mkdtemp,
@@ -10,7 +7,7 @@ import {
 	rm,
 	writeFile,
 } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import type { BundlerInternals } from "@remotion/bundler";
@@ -21,7 +18,9 @@ import {
 	type VideoRenderer,
 } from "../application/ports/video-renderer.js";
 import { createRemotionEntry } from "./remotion-entry.js";
+import { publishFile } from "./publish-file.js";
 import { toSubRip } from "./subrip.js";
+import { renderAssetPaths, renderOutputName, renderReceiptDirectory, renderReceiptPath } from "../domain/render-fingerprint.js";
 
 export class RemotionVideoRenderer implements VideoRenderer {
 	constructor(
@@ -46,7 +45,14 @@ export class RemotionVideoRenderer implements VideoRenderer {
 
 		const work = await mkdtemp(join(out, ".render-"));
 		try {
-			const serveUrl = await this.prepareBundle(root, video, work, reportProgress);
+			const readStartedAt = Date.now();
+			let paths: string[] = [];
+			const serveUrl = await this.prepareBundle(root, video, work, reportProgress, (files) => {
+				paths = Array.from(files, (file) => relative(root, file).split(sep).join("/")).filter((file) =>
+					isAbsolute(file) === false && file !== ".." && !file.startsWith("../") &&
+					!file.startsWith(`${relative(root, work).split(sep).join("/")}/`) &&
+					!file.split("/").includes("node_modules"));
+			});
 			const { selectComposition, renderMedia } = await import(
 				"@remotion/renderer"
 			);
@@ -93,6 +99,7 @@ export class RemotionVideoRenderer implements VideoRenderer {
 			return {
 				path: `videos/${video.id}/out/${file}`,
 				...(subtitles && { subtitlesPath: `videos/${video.id}/out/${subtitles}` }),
+				sources: { paths, readStartedAt },
 				durationSeconds:
 					gif?.durationSeconds ?? video.durationInFrames / video.fps,
 			};
@@ -106,15 +113,12 @@ export class RemotionVideoRenderer implements VideoRenderer {
 		video: Parameters<VideoRenderer["render"]>[0]["video"],
 		work: string,
 		reportProgress?: Parameters<VideoRenderer["render"]>[0]["reportProgress"],
+		reportFiles?: (files: Iterable<string>) => void,
 	) {
 		const root = await realpath(projectDirectory);
 		const publicDir = join(work, "public");
 		await mkdir(publicDir);
-		for (const asset of [
-			"assets",
-			"library",
-			`videos/${video.id}/audio`,
-		]) {
+		for (const asset of renderAssetPaths(video.id)) {
 			await stageAssets(root, asset, publicDir);
 		}
 
@@ -145,6 +149,7 @@ export class RemotionVideoRenderer implements VideoRenderer {
 						compiler.hooks.done.tap(
 							"MotionDesignStudioDiagnostics",
 							(stats) => {
+								reportFiles?.(stats.compilation?.fileDependencies ?? []);
 								const error = stats.toJson({ all: false, errors: true })
 									.errors?.[0];
 								if (error)
@@ -276,9 +281,19 @@ async function publishRender(
 	extension: string,
 	subtitleSource?: string,
 ) {
+	const receipts = join(dirname(directory), renderReceiptDirectory);
+	if (await lstat(receipts).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== "ENOENT") throw error;
+		return undefined;
+	})) await assertLocalDirectory(receipts);
 	for (let index = 1; ; index++) {
-		const stem = index === 1 ? slug : `${slug}-${index}`;
-		const file = `${stem}.${extension}`;
+		const file = renderOutputName(slug, index, extension);
+		// A checkout may have the tracked receipt without its ignored media.
+		const receipt = join(dirname(directory), renderReceiptPath(file));
+		if (await lstat(receipt).catch((error: NodeJS.ErrnoException) => {
+			if (error.code !== "ENOENT") throw error;
+			return undefined;
+		})) continue;
 		const destination = join(directory, file);
 		try {
 			await publishFile(source, destination);
@@ -288,7 +303,7 @@ async function publishRender(
 		}
 		if (!subtitleSource) return { file };
 
-		const subtitles = `${stem}.srt`;
+		const subtitles = renderOutputName(slug, index, "srt");
 		try {
 			await publishFile(subtitleSource, join(directory, subtitles));
 			return { file, subtitles };
@@ -297,13 +312,4 @@ async function publishRender(
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 		}
 	}
-}
-
-async function publishFile(source: string, destination: string) {
-	await link(source, destination).catch((error: NodeJS.ErrnoException) => {
-		if (["EXDEV", "EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(error.code ?? "")) {
-			return copyFile(source, destination, constants.COPYFILE_EXCL);
-		}
-		throw error;
-	});
 }

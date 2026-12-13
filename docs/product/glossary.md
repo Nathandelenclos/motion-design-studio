@@ -31,6 +31,8 @@ The ubiquitous language of motion-design-studio. Code, docs, tickets and the stu
 | Loudness target | The integrated loudness a render must reach for its platform, in LUFS. | mix |
 | Bake | Running a physics simulation once and storing its transforms per frame. | staging |
 | Render | Encoding a video to a file (MP4, GIF). | render |
+| Render receipt | Versioned record that binds a render's project inputs to the exact exported media bytes. | render |
+| `status` | Read-only command that reports the freshness of a video's pipeline steps. | project |
 | Preview | The frames of a video played in the studio from project files, without encoding a file. | render |
 | Still | One rendered frame saved as an image. | render |
 | Contact sheet | Stills of every scene assembled in one image, used to check a video. | render |

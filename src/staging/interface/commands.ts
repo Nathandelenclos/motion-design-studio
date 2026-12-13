@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { maxProjectSlugLength, projectSlugPattern } from "../../shared/index.js";
 import { CommandError } from "../../catalog/command.js";
 import {
   type BakePhysicsUseCase,
@@ -8,8 +9,8 @@ import {
 
 const slug = z
   .string()
-  .max(64)
-  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+  .max(maxProjectSlugLength)
+  .regex(projectSlugPattern);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const inputSchema = z.strictObject({
   videoSlug: slug,

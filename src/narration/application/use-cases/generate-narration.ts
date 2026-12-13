@@ -29,6 +29,7 @@ import {
 	type SpeechSynthesizer,
 	type Synthesis,
 } from "../ports/speech-synthesizer.js";
+import { currentNarration, hasNarration } from "../../domain/current-narration.js";
 
 type VoiceScope = Readonly<{
 	project: string;
@@ -136,14 +137,14 @@ export class GenerateNarrationUseCase {
 			throw new NarrationError("not-found", "The requested narration scene does not exist.");
 		const plan = scenes.map((scene): ScenePlan => {
 			const ref = { videoSlug, sceneId: scene.id };
-			if (!scene.narration.trim()) return { scene, ref };
+			if (!hasNarration(scene.narration)) return { scene, ref };
 			const target = this.clips.read(ref);
 			if (sceneId && scene.id !== sceneId)
-				return target.clip?.request.narration === scene.narration
+				return currentNarration(target.clip, scene.narration)
 					? { scene, ref, target }
 					: { scene, ref };
 			if (!this.synth) {
-				if (target.clip?.request.narration === scene.narration)
+				if (currentNarration(target.clip, scene.narration))
 					return { scene, ref, target };
 				throw new NarrationError(
 					"provider-failed",

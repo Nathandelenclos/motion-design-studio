@@ -4,7 +4,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import {
+  currentNarration,
   GenerateNarrationUseCase,
+  narrationTextChanged,
   type SpeechSynthesizer,
   voiceCommand,
 } from "../narration/index.js";
@@ -32,12 +34,15 @@ import {
   compositionIdPattern,
   PrepareVideoCompositionsUseCase,
   type PreviewVideo,
+  ReadVideoStatusUseCase,
   renderCommand,
   RenderError,
   RenderVideoUseCase,
   type StagePhysicsAssets,
+  statusCommand,
   studioVideoCommands,
 } from "../render/index.js";
+import { NodeRenderArtifacts } from "../render/infrastructure/node-render-artifacts.js";
 import { RspackPreviewBundler } from "../render/infrastructure/rspack-preview-bundler.js";
 import { NodeVideoFiles } from "../render/infrastructure/node-video-files.js";
 import { RemotionVideoRenderer } from "../render/infrastructure/remotion-video-renderer.js";
@@ -56,7 +61,7 @@ import { FileSpendingStore } from "../spending/infrastructure/file-spending-stor
 import { bakeCommand, BakePhysicsUseCase, PhysicsBakeError } from "../staging/index.js";
 import { NodePhysicsBakes } from "../staging/infrastructure/node-physics-bakes.js";
 import { RapierPhysicsSimulator } from "../staging/infrastructure/rapier-physics-simulator.js";
-import { themeCommand, themeWriteCommand } from "../theme/index.js";
+import { readTheme, themeCommand, themeWriteCommand } from "../theme/index.js";
 import { WriteProjectDocumentUseCase } from "./application/use-cases/write-project-document.js";
 import { NodeDocumentWriter } from "./infrastructure/node-document-writer.js";
 import { createReadDispatcher } from "./read-dispatcher.js";
@@ -77,7 +82,8 @@ const openSpending = (scope: { project: string; configuration?: string }) =>
 
 const documents = new NodeDocumentWriter();
 const writeDocument = new WriteProjectDocumentUseCase(documents);
-const review = reviewCommands(new ReviewComments(documents, writeDocument, randomUUID));
+const reviewComments = new ReviewComments(documents, writeDocument, randomUUID);
+const review = reviewCommands(reviewComments);
 const checkScript = new CheckScriptUseCase(new NodeScriptReader());
 const videoSlugSchema = z.string().max(255).regex(compositionIdPattern);
 const scriptWrite = scriptWriteCommand(writeDocument);
@@ -86,6 +92,8 @@ const studioScriptWrite = studioScriptWriteCommand(
   new EditScriptSceneUseCase(documents, checkScript),
   videoSlugSchema,
 );
+const videoFiles = new NodeVideoFiles();
+const renderArtifacts = new NodeRenderArtifacts();
 
 function narrationFiles(project: string, configuration = join(homedir(), ".motion-design-studio")) {
   let store: FileSpendingStore | undefined;
@@ -129,7 +137,7 @@ export function composeVoice(
 export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"] = (input) => {
   const { clips } = narrationFiles(input.projectDirectory);
   return new PrepareVideoCompositionsUseCase(
-    new NodeVideoFiles(),
+    videoFiles,
     checkScript,
     (videoSlug, sceneId, narration) => {
       try {
@@ -137,7 +145,7 @@ export const prepareVideoCompositions: PrepareVideoCompositionsUseCase["execute"
           videoSlug,
           sceneId,
         });
-        return clip?.request.narration === narration ? clip : undefined;
+        return currentNarration(clip, narration);
       } catch {
         return undefined;
       }
@@ -184,7 +192,23 @@ export const commands = {
   ...review,
   bake: bakeCommand(new BakePhysicsUseCase(physicsBakes, new RapierPhysicsSimulator())),
   render: renderCommand(
-    new RenderVideoUseCase(prepareVideoCompositions, composeVideoRenderer()),
+    new RenderVideoUseCase(prepareVideoCompositions, composeVideoRenderer(), renderArtifacts),
+  ),
+  status: statusCommand(
+    new ReadVideoStatusUseCase(
+      videoFiles, checkScript.execute.bind(checkScript),
+      (project, scene) => narrationFiles(project).clips.read(scene),
+      prepareVideoCompositions, renderArtifacts, reviewComments, physicsBakes.inspect.bind(physicsBakes),
+      async (project) => {
+        try {
+          const tokens = await documents.read(project, "theme/tokens.json");
+          readTheme(JSON.parse(tokens?.contents ?? "null"));
+          return true;
+        } catch {
+          return false;
+        }
+      },
+    ),
   ),
   script: scriptCommand(checkScript, documents),
   "script-write": scriptWrite,
@@ -242,11 +266,11 @@ export function composeStudio(
   const commands = {
     "studio-script": studioScriptCommand(
       projectDirectory,
-      new ReadStudioScriptUseCase(documents, checkScript, (videoSlug, sceneId) => {
+      new ReadStudioScriptUseCase(documents, checkScript, (videoSlug, sceneId, narration) => {
         try {
-          return clips.read({ videoSlug, sceneId }).clip?.request.narration;
+          return narrationTextChanged(clips.read({ videoSlug, sceneId }).clip?.request.narration, narration);
         } catch {
-          return undefined;
+          return false;
         }
       }),
       videoSlugSchema,

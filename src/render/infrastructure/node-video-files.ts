@@ -4,16 +4,16 @@ import { buffer } from "node:stream/consumers";
 import { musicLibraryPath } from "../../music/index.js";
 import type { VideoFile, VideoFiles } from "../application/ports/video-files.js";
 
-const maxDocumentBytes = 1024 * 1024;
+export const maxDocumentBytes = 1024 * 1024;
 
 export class NodeVideoFiles implements VideoFiles {
-  async list(projectDirectory: string): Promise<readonly VideoFile[] | null> {
+  async list(projectDirectory: string, videoSlug?: string): Promise<readonly VideoFile[] | null> {
     const directory = join(projectDirectory, "videos");
     const slugs = await videoDirectories(directory);
     if (slugs === null) return null;
 
     const videos: VideoFile[] = [];
-    for (const slug of slugs) {
+    for (const slug of videoSlug === undefined ? slugs : slugs.filter((slug) => slug === videoSlug)) {
       videos.push({
         slug,
         contents: await readDocument(join(directory, slug, "video.json")),
@@ -66,7 +66,7 @@ async function videoDirectories(directory: string): Promise<string[] | null> {
   }
 }
 
-async function readDocument(path: string): Promise<string | null> {
+export async function readDocument(path: string): Promise<string | null> {
   try {
     if (!(await lstat(dirname(path))).isDirectory()) return null;
     if (!(await lstat(path)).isFile()) return null;

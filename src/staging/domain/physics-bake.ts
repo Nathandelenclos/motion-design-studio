@@ -151,3 +151,26 @@ export function decodePhysicsBake(bytes: Uint8Array, expectedFingerprint?: strin
     },
   };
 }
+
+export function validatePhysicsReplay(
+  bytes: Uint8Array | null,
+  path: string,
+  source: Readonly<{ fingerprint: string; frameCount: number; fps: number }>,
+  video: Readonly<{ fps: number; durationInFrames: number }>,
+): asserts bytes is Uint8Array {
+  if (bytes === null)
+    throw new PhysicsBakeError("missing-bake", `Missing ${path}. Run bake first.`);
+  const replay = decodePhysicsBake(bytes, source.fingerprint);
+  if (replay.frameCount !== source.frameCount)
+    invalidBake("The physics bake frame count does not match the simulation.");
+  if (source.fps !== video.fps)
+    throw new PhysicsBakeError(
+      "stale-bake",
+      `The physics bake uses ${source.fps} fps and the video uses ${video.fps} fps. Update the simulation fps and run bake again.`,
+    );
+  if (replay.frameCount !== video.durationInFrames)
+    throw new PhysicsBakeError(
+      "stale-bake",
+      `The physics bake frame count (${replay.frameCount}) must match the video frame count (${video.durationInFrames}). Update the simulation frame count and run bake again.`,
+    );
+}

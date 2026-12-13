@@ -5,3 +5,4 @@ export {
 	readGenerationKey,
 	readProviderId,
 } from "./domain/provider.js";
+export { isProjectSlug, maxProjectSlugLength, projectSlugPattern } from "./domain/project-slug.js";
