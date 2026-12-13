@@ -3,7 +3,7 @@ import { createInterface } from "node:readline/promises";
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 import { CommandError } from "../catalog/command.js";
 import { maxDocumentBytes } from "../catalog/application/ports/document-writer.js";
-import { type Confirm, commands, SpendingError } from "../catalog/compose.js";
+import { type Confirm, commands, dollars, SpendingError } from "../catalog/compose.js";
 import { runHelp } from "./help.js";
 import { formatCosts } from "./spending.js";
 
@@ -27,7 +27,14 @@ type HandlerInput = {
   extra: string[];
   options: string[];
   inputJson?: string;
-  values: { force: boolean; install: boolean; revoke: boolean; withRevision: boolean };
+  values: {
+    force: boolean;
+    install: boolean;
+    revoke: boolean;
+    withRevision: boolean;
+    estimateOnly: boolean;
+    maxCost?: string;
+  };
   invocation: Invocation;
   json: boolean;
 };
@@ -164,6 +171,30 @@ const handlers = {
       if (json) return JSON.stringify(result);
       if ("revision" in result) return `${result.path} at revision ${result.revision}.`;
       return commands.script.summarize(result);
+    },
+  },
+  voice: {
+    invalidInputExitCode: 2,
+    invalidArgumentsMessage: "Invalid voice command arguments. See voice --help.",
+    async run({ input, extra, options, invocation, json, values }: HandlerInput) {
+      if (
+        extra.length > 0 ||
+        new Set(options).size !== options.length ||
+        (values.maxCost !== undefined && !/^[0-9]+$/.test(values.maxCost))
+      ) {
+        throw new CommandError("invalid-input", this.invalidArgumentsMessage);
+      }
+      const result = await commands.voice.run(
+        {
+          ...input,
+          estimateOnly: values.estimateOnly,
+          maxCost: values.maxCost === undefined ? undefined : Number(values.maxCost),
+        },
+        { ...spendingScope(invocation), entryPoint: "cli" },
+      );
+      if (json) return JSON.stringify(result);
+      const estimate = `Estimated cost: ${dollars(result.estimate)}`;
+      return [estimate, ...(result.result?.clips.map((clip) => clip.path) ?? [])].join("\n");
     },
   },
   init: {
@@ -324,6 +355,8 @@ export async function runCli(
         install: values.install !== false,
         revoke: values.revoke === true,
         withRevision: values["with-revision"] === true,
+        estimateOnly: values["estimate-only"] === true,
+        maxCost: typeof values["max-cost"] === "string" ? values["max-cost"] : undefined,
       },
       invocation: scope,
       json,

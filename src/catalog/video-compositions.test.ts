@@ -116,7 +116,18 @@ describe("video compositions", () => {
     const { videos, errors } = await prepareVideoCompositions({
       projectDirectory: project,
     });
-    registerVideoCompositions(videos, Scene, {
+    const withNarration = {
+      ...videos[0],
+      narration: [
+        {
+          sceneId: "intro",
+          path: "videos/landscape/audio/narration-intro.wav",
+          startFrame: 60,
+          durationInFrames: 30,
+        },
+      ],
+    };
+    registerVideoCompositions([withNarration, videos[1]], Scene, {
       tokens,
       sounds: { sounds: { pop: { file: "library/sfx/pop.wav" } } },
     });
@@ -134,7 +145,13 @@ describe("video compositions", () => {
         if (!("component" in element.props)) throw new Error("Expected a scene component");
         const { id, component, defaultProps, calculateMetadata } = element.props;
         const scene = createElement(component, defaultProps);
-        expect(renderToStaticMarkup(scene)).toBe(`<div>${id} #000000 library/sfx/pop.wav</div>`);
+        const markup = renderToStaticMarkup(scene);
+        const sceneMarkup = `<div>${id} #000000 library/sfx/pop.wav</div>`;
+        const narrationMarkup =
+          id === "landscape"
+            ? '<div data-from="60" data-duration="30"><audio src="/bundled/videos/landscape/audio/narration-intro.wav"></audio></div>'
+            : "";
+        expect(markup).toBe(sceneMarkup + narrationMarkup);
         const props = { ...defaultProps, caption: "A custom caption" };
         return {
           id,
@@ -157,7 +174,7 @@ describe("video compositions", () => {
         fps: 30,
         durationInFrames: 94,
         defaultCodec: "h264",
-        props: { video: videos[0], caption: "A custom caption" },
+        props: { video: withNarration, caption: "A custom caption" },
       },
       {
         id: "portrait",

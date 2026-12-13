@@ -57,3 +57,20 @@ a minimum delay of two centiseconds per frame. Run renders only for projects you
 On the first render, Remotion downloads Chrome Headless Shell if a compatible browser is
 unavailable locally. The CLI announces the download and render progress on stderr. Pass
 `--json` to print the result as one JSON object on stdout.
+
+## Narration
+
+`motion-design-studio voice <video-slug> --estimate-only` validates the script and quotes
+missing or stale clips in millionths of a US dollar. Use `--max-cost <usd-micros>` to
+limit a generation run. Set `budget.usdMicros` in `motion.json`. Unattended generation
+also requires an allowance created with `spending-grant <usd-micros>` in a terminal.
+Replacing an existing clip requires terminal confirmation. The grant counts chargeable
+calls at their quoted upper bound. The project ledger uses the reported cost when available.
+
+The command writes `narration-<scene-id>.wav` and matching JSON records under
+`videos/<video-slug>/audio/`. Clip durations determine the timing of narrated scenes.
+The composition uses those project-relative paths as bundled Remotion assets.
+If billing is uncertain, use `costs` to find the call and `costs-settle <call-id>` to reconcile it.
+
+Paid generation needs a configured synthesizer. The OpenAI Realtime adapter is being
+implemented separately.

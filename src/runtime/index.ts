@@ -1,5 +1,12 @@
 import { type ComponentType, createElement } from "react";
-import { type AnyZodObject, Composition, registerRoot } from "remotion";
+import {
+  type AnyZodObject,
+  Composition,
+  Html5Audio,
+  registerRoot,
+  Sequence,
+  staticFile,
+} from "remotion";
 import { MusicBeds } from "../mix/interface/remotion/music-beds.js";
 import type { VideoComposition } from "../render/index.js";
 import { useProductShotPreset } from "../staging/interface/remotion/use-product-shot-preset.js";
@@ -49,6 +56,13 @@ function ThemedScene(
     ThemeProvider,
     { theme },
     createElement(component, props),
+    narration?.map(({ sceneId, path, startFrame, durationInFrames }) =>
+      path && createElement(
+        Sequence,
+        { key: sceneId ?? path, name: sceneId, from: startFrame, durationInFrames, layout: "none" },
+        createElement(Html5Audio, { src: staticFile(path) }),
+      ),
+    ),
     musicBeds &&
       createElement(MusicBeds, {
         beds: musicBeds,
