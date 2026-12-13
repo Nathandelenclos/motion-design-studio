@@ -15,10 +15,23 @@ const beside = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 export async function listenOnLoopback() {
   let fetch: Fetch = () => new Response(null, { status: 503 });
   let server: ServerType;
+  const pending = new Set<Promise<Response>>();
   const { address, port } = await new Promise<{ address: string; port: number }>(
     (resolve, reject) => {
       server = serve(
-        { hostname: "127.0.0.1", port: 0, fetch: (request) => fetch(request) },
+        {
+          hostname: "127.0.0.1",
+          port: 0,
+          async fetch(request) {
+            const response = Promise.resolve(fetch(request));
+            pending.add(response);
+            try {
+              return await response;
+            } finally {
+              pending.delete(response);
+            }
+          },
+        },
         (info) => resolve(info),
       );
       server.once("error", reject);
@@ -30,10 +43,12 @@ export async function listenOnLoopback() {
     route(handler: Fetch) {
       fetch = handler;
     },
-    close() {
+    async close() {
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       if ("closeAllConnections" in server) server.closeAllConnections();
-      return closed;
+      await closed;
+      // Socket teardown does not cancel handlers already writing to the project.
+      await Promise.allSettled(pending);
     },
   };
 }
