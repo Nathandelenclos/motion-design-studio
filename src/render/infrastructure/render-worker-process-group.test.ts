@@ -5,26 +5,37 @@ import { keepRenderProcessesInWorkerGroup } from "./render-worker-process-group.
 
 afterEach(() => vi.restoreAllMocks());
 
-it("keeps a detached launch in the worker group and redirects its group kill to the child", async () => {
+async function withDetachedChild(check: (pid: number, closed: Promise<unknown[]>) => void | Promise<void>) {
 	if (process.platform !== "darwin" && process.platform !== "linux") {
 		expect(["darwin", "linux"]).not.toContain(process.platform);
 		return;
 	}
-	const groupId = (pid: number) => execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }).trim();
 	const group = keepRenderProcessesInWorkerGroup();
 	const child = childProcess.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true });
 	const closed = once(child, "close");
 	try {
 		await once(child, "spawn");
 		if (child.pid === undefined) throw new Error("Missing child PID.");
-		expect(groupId(child.pid)).toBe(groupId(process.pid));
-		process.kill(-child.pid, "SIGKILL");
-		await expect(closed).resolves.toEqual([null, "SIGKILL"]);
+		await check(child.pid, closed);
 	} finally {
 		child.kill("SIGKILL");
-		await closed;
 		group.restore();
+		await closed;
 	}
+}
+
+it("keeps a detached launch in the worker group", async () => {
+	const groupId = (pid: number) => execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }).trim();
+	await withDetachedChild((pid) => {
+		expect(groupId(pid)).toBe(groupId(process.pid));
+	});
+});
+
+it.each(["SIGKILL", 9] as const)("redirects group signal %s to the tracked child", async (signal) => {
+	await withDetachedChild(async (pid, closed) => {
+		process.kill(-pid, signal);
+		await expect(closed).resolves.toEqual([null, "SIGKILL"]);
+	});
 });
 
 it.each(["SIGKILL", "SIGTERM", 9, undefined] as const)("refuses signal %s to an unknown group", (signal) => {

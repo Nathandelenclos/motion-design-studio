@@ -67,12 +67,17 @@ it("keeps the worker running after success until child cleanup finishes", async 
 	const done = vi.fn();
 	const task = run().then(done);
 	try {
-		await vi.waitFor(() => expect(messages.at(-1)).toEqual({ kind: "success" }));
+		await vi.waitFor(() => {
+			expect(messages.at(-1)).toEqual({ kind: "success" });
+			expect(drain).toHaveBeenCalled();
+		});
+		expect(await readFile(join(work, "render.gif"), "utf8")).toBe("fake media");
 		expect(done).not.toHaveBeenCalled();
 	} finally {
 		cleanup.resolve();
 		await task;
 	}
+	expect(drain).toHaveBeenCalledOnce();
 });
 
 it("drains a running child before exiting after an IPC disconnect", async () => {

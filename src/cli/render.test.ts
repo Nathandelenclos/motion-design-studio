@@ -752,8 +752,10 @@ describe("render command", () => {
 describe("worker staging", () => {
 	const close = vi.fn(async () => {});
 	const browser = { close } as unknown as Awaited<ReturnType<typeof openBrowser>>;
+	let work: string;
 
-	beforeEach(() => {
+	beforeEach(async () => {
+		work = await mkdtemp(join(await realpath(temporary), "worker-"));
 		vi.mocked(ensureBrowser).mockResolvedValue({ type: "user-defined-path", path: "/fake/chromium" });
 		vi.mocked(openBrowser).mockResolvedValue(browser);
 	});
@@ -761,7 +763,6 @@ describe("worker staging", () => {
 	async function stage(report = vi.fn(), runtime?: string) {
 		const { videos: [video] } = await prepareVideoCompositions({ projectDirectory: project });
 		if (!video) throw new Error("Missing example composition.");
-		const work = await mkdtemp(join(await realpath(temporary), "worker-"));
 		return composeVideoRenderer(runtime).stageRender(
 			{ projectDirectory: project, video: { ...video, codec: "gif", fps: 60 } },
 			work,
@@ -804,6 +805,7 @@ describe("worker staging", () => {
 
 	it("stages a GIF sampled at every second frame at 60 fps", async () => {
 		const { exportPath } = await stage();
+		expect(exportPath).toBe(join(work, "video.gif"));
 		expect(renderMedia).toHaveBeenCalledWith(expect.objectContaining({ everyNthFrame: 2 }));
 		expect(await readFile(exportPath, "utf8")).toBe("rendered video");
 	});
@@ -849,6 +851,31 @@ describe("worker staging", () => {
 	it("bundles an indirect project import with the installed render dependencies", async () => {
 		await writeFile(join(directory, "scenes", "label.ts"), 'export const label = "local scene";');
 		await expect(stageWithRealBundler()).resolves.toMatchObject({ extension: "gif" });
+	});
+
+	it.each([undefined, 42])("refuses a resolved scene import with invalid resource %s", async (resource) => {
+		vi.mocked(bundle).mockImplementationOnce(async (...[options]) => {
+			if (typeof options === "string") throw new Error("Missing bundle options");
+			const config = await options.rspackOverride?.({});
+			const [, boundary] = config?.plugins ?? [];
+			if (!boundary || typeof boundary !== "object" || !("apply" in boundary)) {
+				throw new Error("Missing the import boundary plugin");
+			}
+			const tapPromise = vi.fn<(name: string, callback: (data: { createData: { resource: unknown } }) => Promise<void>) => void>();
+			const factory = { hooks: { afterResolve: { tapPromise } } };
+			boundary.apply({
+				hooks: {
+					normalModuleFactory: { tap: (_name: string, callback: (moduleFactory: typeof factory) => void) => callback(factory) },
+					contextModuleFactory: { tap: vi.fn() },
+				},
+			} as unknown as ReturnType<typeof BundlerInternals.createRspackCompiler>);
+			const callback = tapPromise.mock.calls[0]?.[1];
+			if (!callback) throw new Error("Missing the normal module resolution hook");
+			await callback({ createData: { resource } });
+			return "/unused";
+		});
+		await expect(stage()).rejects.toThrow("Scene imports must resolve to project files or installed dependencies.");
+		expect(selectComposition).not.toHaveBeenCalled();
 	});
 
 	it("refuses an indirect scene import through a symlink outside the project", async () => {

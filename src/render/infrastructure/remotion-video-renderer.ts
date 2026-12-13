@@ -414,11 +414,13 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 		const bundlerPath = await realpath(fileURLToPath(import.meta.resolve("@remotion/bundler")));
 		// pnpm places the bundler and its dependency tree under the outer node_modules.
 		const dependencies = join(bundlerPath.split(`${sep}node_modules${sep}`, 1)[0], "node_modules");
-		const assertRenderImport = async (resource: string) => {
-			if (resource.startsWith("data:")) return;
-			const [path] = resource.split(/[?#]/, 1);
-			const file = isAbsolute(path) ? await realpath(path).catch(() => undefined) : undefined;
-			if (file && (isWithin(root, file) || isWithin(dependencies, file) || file === entryPoint || file === this.runtime)) return;
+		const assertRenderImport = async (resource: unknown) => {
+			if (typeof resource === "string") {
+				if (resource.startsWith("data:")) return;
+				const [path] = resource.split(/[?#]/, 1);
+				const file = isAbsolute(path) ? await realpath(path).catch(() => undefined) : undefined;
+				if (file && (isWithin(root, file) || isWithin(dependencies, file) || file === entryPoint || file === this.runtime)) return;
+			}
 			refusedImport = true;
 			throw new Error(importRefusal);
 		};
