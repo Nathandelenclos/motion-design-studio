@@ -54,6 +54,15 @@ describe("spending commands", () => {
 		);
 	});
 
+	it("rejects costs when the project manifest is missing", async () => {
+		await rm(join(project, "motion.json"));
+		const output = { log: vi.fn(), error: vi.fn() };
+		expect(await runCli(["costs"], output, { project, configuration })).toBe(1);
+		expect(output.error).toHaveBeenCalledWith(
+			"No motion.json in the project directory.",
+		);
+	});
+
 	it("shows the audit journal without writing project or configuration files", async () => {
 		const output = { log: vi.fn(), error: vi.fn() };
 		await writeFile(

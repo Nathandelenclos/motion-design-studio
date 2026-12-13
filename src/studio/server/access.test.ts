@@ -168,6 +168,14 @@ describe("Studio loopback access", () => {
       code: "invalid-input",
       message: "Set a valid project budget in motion.json.",
     });
+
+    await rm(manifest);
+    const missing = await readBudget({});
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({
+      code: "not-found",
+      message: "No motion.json in the project directory.",
+    });
   });
 
   it("binds a one-use overwrite approval to the request and current revision", async () => {

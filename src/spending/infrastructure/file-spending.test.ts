@@ -230,6 +230,22 @@ describe("the spending audit journal", () => {
 });
 
 describe("the project budget summary", () => {
+	it("reports a manifest removed after the spending store was opened", async () => {
+		const guard = spending();
+		await rm(join(project, "motion.json"));
+
+		await expect(guard.budget.execute()).rejects.toMatchObject({
+			code: "not-found",
+			message: "No motion.json in the project directory.",
+		});
+		const error = {
+			code: "invalid-input",
+			message: "Set a valid project budget in motion.json.",
+		};
+		await expect(guard.reserve.execute([request()], confirmed)).rejects.toMatchObject(error);
+		await expect(guard.grant.execute(500_000)).rejects.toMatchObject(error);
+	});
+
 	it.each([
 		{ limit: undefined, budget: null },
 		{ limit: 0, budget: 0 },
@@ -246,7 +262,7 @@ describe("the project budget summary", () => {
 		await writeFile(join(project, "motion.json"), JSON.stringify({
 			budget: limit === undefined ? undefined : { usdMicros: limit },
 		}));
-		await expect(guard.costs.readBudget()).resolves.toEqual({ spent: 300_000, budget, currency: "USD" });
+		await expect(guard.budget.execute()).resolves.toEqual({ spent: 300_000, budget, currency: "USD" });
 	});
 
 	it.each(["{}", '{"budget":null}', '{"budget":{"usdMicros":"private"}}'])(
@@ -256,9 +272,9 @@ describe("the project budget summary", () => {
 			await writeFile(join(project, "motion.json"), manifest);
 			const error = { code: "invalid-input", message: "Set a valid project budget in motion.json." };
 			if (manifest === "{}") {
-				await expect(guard.costs.readBudget()).resolves.toEqual({ spent: 0, budget: null, currency: "USD" });
+				await expect(guard.budget.execute()).resolves.toEqual({ spent: 0, budget: null, currency: "USD" });
 			} else {
-				await expect(guard.costs.readBudget()).rejects.toMatchObject(error);
+				await expect(guard.budget.execute()).rejects.toMatchObject(error);
 			}
 			await expect(guard.reserve.execute([request()], confirmed)).rejects.toMatchObject(error);
 			await expect(guard.grant.execute(500_000)).rejects.toMatchObject(error);
@@ -268,7 +284,7 @@ describe("the project budget summary", () => {
 	it("excludes open claims from recorded spend and counts them for paid authorization", async () => {
 		const guard = spending();
 		const [permit] = await guard.reserve.execute([request()], confirmed);
-		await expect(guard.costs.readBudget()).resolves.toEqual({ spent: 0, budget: 1_000_000, currency: "USD" });
+		await expect(guard.budget.execute()).resolves.toEqual({ spent: 0, budget: 1_000_000, currency: "USD" });
 		await expect(guard.costs.execute()).resolves.toEqual({
 			total: 0, reserved: 800_000, byVideo: [], byProvider: [],
 			openCalls: [{ callId: permit.callId, provider: "openai", estimate: 800_000, status: "reserved" }],

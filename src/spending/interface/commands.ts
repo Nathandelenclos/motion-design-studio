@@ -115,7 +115,7 @@ export function studioBudgetCommand(openSpending: OpenSpending, scope: ProjectSc
 		studioBudgetOutput,
 		async () => {
 			try {
-				return await openSpending(scope).costs.readBudget();
+				return await openSpending(scope).budget.execute();
 			} catch (error) {
 				if (error instanceof SpendingError) {
 					switch (error.code) {

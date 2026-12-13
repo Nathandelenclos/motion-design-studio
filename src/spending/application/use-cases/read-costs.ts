@@ -1,5 +1,5 @@
 import { claimsNotInLedger } from "../../domain/claim.js";
-import { costSummary, total } from "../../domain/paid-call.js";
+import { costSummary } from "../../domain/paid-call.js";
 import type { SpendingStore } from "../ports/spending-store.js";
 
 export class ReadCostsUseCase {
@@ -23,13 +23,5 @@ export class ReadCostsUseCase {
 				})),
 			};
 		});
-	}
-
-	readBudget() {
-		return this.#store.withProjectLock(() => ({
-			spent: total(this.#store.ledger()),
-			budget: this.#store.configuredBudget() ?? null,
-			currency: "USD" as const,
-		}));
 	}
 }
