@@ -24,6 +24,7 @@ import { checkAudioBatchSeconds, checkAudioSampleRate, measureLoudness, writeCon
 import { checkSceneSource } from "./check-scene-source.js";
 import { publishFile } from "./publish-file.js";
 import { createRemotionEntry, remotionSceneFiles } from "./remotion-entry.js";
+import { openRenderNetwork, renderBundlePort } from "./render-network.js";
 import { toSubRip } from "./subrip.js";
 import { renderAssetPaths, renderOutputName, renderReceiptDirectory, renderReceiptPath } from "../domain/render-fingerprint.js";
 
@@ -31,6 +32,7 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 	constructor(
 		private readonly stagePhysics: StagePhysicsAssets,
 		private readonly runtime = fileURLToPath(new URL("./runtime.mjs", import.meta.url)),
+		private readonly browserExecutable?: string,
 	) {}
 
 	async render({
@@ -58,7 +60,7 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 					!file.startsWith(`${relative(root, work).split(sep).join("/")}/`) &&
 					!file.split("/").includes("node_modules"));
 			});
-			const { selectComposition, renderMedia } = await import(
+			const { makeCancelSignal, selectComposition, renderMedia } = await import(
 				"@remotion/renderer"
 			);
 			const extension = video.codec === "gif" ? "gif" : "mp4";
@@ -67,11 +69,17 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 				video.codec === "gif"
 					? gifTiming(video.durationInFrames, video.fps)
 					: undefined;
-
-
 			reportProgress?.("render", 0);
+			const port = await renderBundlePort();
+			const { cancel, cancelSignal } = makeCancelSignal();
+			const network = await openRenderNetwork(port, cancel);
 			const browserOptions = {
 				logLevel: "error",
+				chromeMode: "headless-shell",
+				browserExecutable: this.browserExecutable,
+				chromiumOptions: { flags: network.flags },
+				port,
+				cancelSignal,
 				onBrowserDownload() {
 					reportProgress?.("browser-download", 0);
 					return { version: null, onProgress: () => {} };
@@ -83,6 +91,7 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 					id: video.id,
 					...browserOptions,
 				});
+				if (network.error) throw network.error;
 				await renderMedia({
 					composition,
 					serveUrl,
@@ -90,11 +99,15 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 					outputLocation,
 					...browserOptions,
 					...gif?.options,
+					onDownload: (source) => network.checkMedia(source),
 					onProgress: ({ progress }) =>
 						reportProgress?.("render", Math.min(progress, 0.99)),
 				});
+				if (network.error) throw network.error;
 			} catch {
-				throw new RenderError("check-failed", "Could not encode the video.");
+				throw network.error ?? new RenderError("check-failed", "Could not encode the video.");
+			} finally {
+				await network.close();
 			}
 			await assertLocalDirectory(out);
 			const subtitleSource = writeSubtitles ? join(work, "video.srt") : undefined;

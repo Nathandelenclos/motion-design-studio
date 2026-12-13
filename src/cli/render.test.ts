@@ -26,7 +26,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 	const fs = await importOriginal<typeof import("node:fs/promises")>();
 	return { ...fs, link: vi.fn(fs.link) };
 });
-vi.mock("@remotion/renderer", () => ({
+vi.mock("@remotion/renderer", async (importOriginal) => ({
+	...await importOriginal<typeof import("@remotion/renderer")>(),
 	renderMedia: vi.fn(),
 	selectComposition: vi.fn(),
 }));
