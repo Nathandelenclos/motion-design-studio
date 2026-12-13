@@ -1,0 +1,88 @@
+import { type ReactNode, type Ref, useImperativeHandle, useLayoutEffect, useState } from "react";
+
+const tabs = ["Agent", "Script", "Comments", "Details"] as const;
+type Tab = (typeof tabs)[number];
+const panelId = (tab: Tab) => `inspector-${tab.toLowerCase()}`;
+
+const focusTabs = new Map<string, Tab>([
+  ["agent-request", "Agent"],
+  ["script-title", "Script"],
+  ["comments-title", "Comments"],
+]);
+
+export type InspectorHandle = { focus(target: string): boolean };
+
+export function Inspector({
+  ref,
+  panel,
+}: {
+  ref?: Ref<InspectorHandle>;
+  panel(tab: Tab, active: boolean): ReactNode;
+}) {
+  const [selection, select] = useState<{ tab: Tab; target?: string }>({ tab: "Agent" });
+  useImperativeHandle(ref, () => ({
+    focus(target) {
+      const tab = focusTabs.get(target);
+      if (!tab) return false;
+      select({ tab, target });
+      return true;
+    },
+  }), []);
+  useLayoutEffect(() => {
+    const { target, tab } = selection;
+    if (!target) return;
+    const destination = document.getElementById(target) ??
+      (tab === "Agent" ? document.getElementById("agent-title") : null) ??
+      document.getElementById(panelId(tab));
+    destination?.focus();
+  }, [selection]);
+
+  return (
+    <aside className="inspector" aria-label="Inspector">
+      <div className="inspector-tabs" role="tablist" aria-label="Inspector">
+        {tabs.map((tab, index) => (
+          <button
+            key={tab}
+            id={`${panelId(tab)}-tab`}
+            type="button"
+            role="tab"
+            aria-selected={selection.tab === tab}
+            aria-controls={panelId(tab)}
+            tabIndex={selection.tab === tab ? 0 : -1}
+            onClick={() => select({ tab })}
+            onKeyDown={(event) => {
+              const last = tabs.length - 1;
+              const indices = new Map([
+                ["ArrowLeft", index === 0 ? last : index - 1],
+                ["ArrowRight", index === last ? 0 : index + 1],
+                ["Home", 0],
+                ["End", last],
+              ]);
+              const next = indices.get(event.key);
+              const destination = next === undefined ? undefined : tabs[next];
+              if (!destination) return;
+              event.preventDefault();
+              select({ tab: destination });
+              document.getElementById(`${panelId(destination)}-tab`)?.focus();
+            }}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
+      {tabs.map((tab) => (
+        <div
+          key={tab}
+          role="tabpanel"
+          aria-labelledby={`${panelId(tab)}-tab`}
+          id={panelId(tab)}
+          hidden={selection.tab !== tab}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: The ARIA tabs pattern puts the panel in the tab order so its leading content is reachable.
+          tabIndex={0}
+        >
+          {panel(tab, selection.tab === tab)}
+        </div>
+      ))}
+    </aside>
+  );
+}

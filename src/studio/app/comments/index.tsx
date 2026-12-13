@@ -138,6 +138,7 @@ export function CommentsPanel({
   duration,
   seek,
   canSeek,
+  active,
 }: {
   client: StudioClient;
   videoSlug: string;
@@ -146,6 +147,7 @@ export function CommentsPanel({
   duration: number;
   seek(frame: number): void;
   canSeek: boolean;
+  active: boolean;
 }) {
   const {
     snapshot,
@@ -172,11 +174,11 @@ export function CommentsPanel({
   });
 
   useEffect(() => {
-    if (pending && dialog.current && !dialog.current.open) {
+    if (active && pending && dialog.current && !dialog.current.open) {
       dialog.current.showModal();
       cancel.current?.focus();
     }
-  }, [pending]);
+  }, [active, pending]);
 
   function saveComment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -202,8 +204,8 @@ export function CommentsPanel({
   }
 
   return (
-    <section className="comments" aria-labelledby="comments-title">
-      <h3 id="comments-title" tabIndex={-1}>Comments</h3>
+    <section className="panel comments" aria-labelledby="comments-title">
+      <h2 id="comments-title" tabIndex={-1}>Comments</h2>
       <button
         ref={add}
         type="button"
@@ -310,7 +312,7 @@ export function CommentsPanel({
           canSeek={canSeek}
         />
       )}
-      <dialog
+      {active && <dialog
         ref={dialog}
         aria-labelledby="comment-approval-title"
         onClose={closeApproval}
@@ -337,7 +339,7 @@ export function CommentsPanel({
             Confirm save
           </button>
         </div>
-      </dialog>
+      </dialog>}
     </section>
   );
 }

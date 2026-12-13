@@ -31,6 +31,7 @@ function SceneEditor({
   videoSlug,
   discard,
   refresh,
+  active,
 }: {
   scene: Scene;
   current: boolean;
@@ -42,6 +43,7 @@ function SceneEditor({
   videoSlug: string;
   discard(): void;
   refresh(): void;
+  active: boolean;
 }) {
   const [status, setStatus] = useState<SaveState>({ kind: "idle" });
   const pending = status.kind === "confirm" ? status : undefined;
@@ -91,10 +93,10 @@ function SceneEditor({
   };
 
   useEffect(() => {
-    if (!pending) return;
+    if (!active || !pending) return;
     dialog.current?.showModal();
     cancel.current?.focus();
-  }, [pending]);
+  }, [active, pending]);
 
   const review = (event: FormEvent) => {
     event.preventDefault();
@@ -199,7 +201,7 @@ function SceneEditor({
           </>
         )}
       </form>
-      <dialog
+      {active && <dialog
         ref={dialog}
         aria-label="Replace script"
         onClose={() => {
@@ -225,7 +227,7 @@ function SceneEditor({
             Replace script
           </button>
         </div>
-      </dialog>
+      </dialog>}
     </li>
   );
 }
@@ -237,6 +239,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   currentScene,
   drafts,
   changeDraft,
+  active,
 }: {
   client: StudioClient;
   videoSlug: string;
@@ -244,6 +247,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   currentScene?: string;
   drafts: ScriptDrafts;
   changeDraft: ChangeDraft;
+  active: boolean;
 }) {
   const { snapshot, error, refresh, write } = useScript(client, videoSlug, revision, changeDraft);
   const title = useRef<HTMLHeadingElement>(null);
@@ -281,6 +285,7 @@ export const ScriptPanel = memo(function ScriptPanel({
               version={snapshot?.revision}
               videoSlug={videoSlug}
               refresh={refresh}
+              active={active}
             />
           ))}
         </ol>

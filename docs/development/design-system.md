@@ -14,7 +14,11 @@ The viewport-height shell has a left rail for Home, Video, Render and Settings. 
 
 The top bar calls `readBudget()` on startup, after project changes and reconnects, and when an agent run finishes. Format the recorded spend and limit in dollars. A positive limit uses a meter capped at 100%, with actual spend in the readout. Show **No budget set** for a null limit, **$0** for a configured zero limit and **Budget unavailable** if the read fails. Open reservations count toward spending authorization separately.
 
-Use grid columns above `--layout-wide`. Under that width, stack navigation, preview and transport, timeline, then inspector in reading order. Give the preview the flexible width and let panels and controls wrap. At 320 CSS px, keep page controls within the viewport and confine horizontal scrolling to inherently two-dimensional content such as the timeline. Keep keyboard focus clear of sticky headers and tracks.
+At `--layout-wide` (72rem), place Videos, Preview with transport and Inspector in three columns. Use `--layout-nav` and `--layout-inspector` for the side columns and give Preview the flexible width. Timeline spans all three columns below. The breadcrumb contains the video page heading.
+
+Under that width, stack Videos, Preview with transport, Timeline and Inspector in reading and keyboard order. Let panels and controls wrap. At 320 CSS px, keep page controls within the viewport and confine horizontal scrolling to the timeline tracks.
+
+The Inspector opens on Agent, with Script, Comments and Details available. The selected tab is the only tab stop in the list. Left and Right wrap, and Home and End go to the first and last tab. All four keys select immediately. Tab enters the selected panel. Hidden panels preserve local state, including the agent session. File changes preserve the active tab and focus. Opening a video starts on Agent. See the [WAI-ARIA tabs pattern](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/).
 
 Give each screen one coral primary action for the next available step. In an open modal, use its primary action. Place secondary actions close to the objects they affect. Use type weight and spacing to group content and keep advanced settings in a labeled disclosure.
 

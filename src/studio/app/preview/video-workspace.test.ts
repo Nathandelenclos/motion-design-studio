@@ -1,4 +1,4 @@
-import { Children, type ComponentProps, isValidElement } from "react";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { assert, expect, it, vi } from "vitest";
 import { studioClient, type Video } from "../client.js";
@@ -15,7 +15,7 @@ it("reports an unavailable agent when its panel crashes", () => {
     codec: "h264",
   };
   const onAgentStatus = vi.fn();
-  const workspace = VideoWorkspace({
+  const workspace = createElement(VideoWorkspace, {
     video,
     project: { name: "Demo project", videos: [video], errors: [] },
     revision: 0,
@@ -26,11 +26,16 @@ it("reports an unavailable agent when its panel crashes", () => {
     onAgentStatus,
     onAgentFinished: vi.fn(),
   });
-  const panelBoundary = Children.toArray(workspace.props.children).find(
-    (child) => isValidElement(child) && child.type === StudioErrorBoundary,
+  const render = vi.spyOn(StudioErrorBoundary.prototype, "render");
+  const html = renderToStaticMarkup(workspace);
+  const boundary = render.mock.instances.find(
+    (instance) => instance instanceof StudioErrorBoundary && instance.props.onError,
   );
-  assert(isValidElement<ComponentProps<typeof StudioErrorBoundary>>(panelBoundary));
-  const boundary = new StudioErrorBoundary(panelBoundary.props);
+  render.mockRestore();
+  assert(boundary instanceof StudioErrorBoundary);
+
+  expect(html).toContain('role="tab" aria-selected="true"');
+  expect(html).toContain('role="tabpanel" aria-labelledby=');
 
   boundary.state = StudioErrorBoundary.getDerivedStateFromError();
   boundary.componentDidCatch();

@@ -186,6 +186,7 @@ test("passes beat grids to the preview scene and snaps the comment playhead", as
     await expect(page.frameLocator('iframe[title="Video preview"]').getByText("Beats available")).toBeVisible();
     await snap.click();
     await expect(frame).toHaveValue("113");
+    await page.getByRole("tab", { name: "Comments" }).click();
     await page.getByRole("button", { name: "Add comment" }).click();
     await expect(page.getByRole("spinbutton", { name: "Start frame" })).toHaveValue("113");
   } finally {
@@ -261,6 +262,103 @@ test("keeps the playhead following after a scene click during playback", async (
 
 const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
+test("reflows the workspace and navigates its inspector with the keyboard", async ({ page }) => {
+  const title = "Long".repeat(48);
+  const project = await fixture(page, false, async (root) => {
+    const path = join(root, "videos/example/video.json");
+    const video = JSON.parse(await readFile(path, "utf8"));
+    await writeFile(path, JSON.stringify({ ...video, title }));
+  });
+  try {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("link", { name: `Open video ${title}` }).click();
+    await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
+    const videos = page.getByRole("navigation", { name: "Videos" });
+    const preview = page.getByRole("region", { name: "Preview", exact: true });
+    const timeline = page.getByRole("region", { name: "Timeline", exact: true });
+    const inspector = page.getByRole("complementary", { name: "Inspector" });
+    const bounds = () => Promise.all([videos, preview, timeline, inspector].map(async (region) => {
+      const box = await region.boundingBox();
+      if (!box) throw new Error("Missing workspace region");
+      return box;
+    }));
+    const [left, center, bottom, right] = await bounds();
+    expect([left.y, center.y, right.y]).toEqual([left.y, left.y, left.y]);
+    expect(center.x).toBeGreaterThan(left.x);
+    expect(right.x).toBeGreaterThan(center.x);
+    expect(bottom.y).toBeGreaterThan(right.y);
+    expect([bottom.x, bottom.x + bottom.width]).toEqual([left.x, right.x + right.width]);
+
+    const agent = inspector.getByRole("tab", { name: "Agent" });
+    const details = inspector.getByRole("tab", { name: "Details" });
+    await expect(agent).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tabpanel")).toHaveCount(1);
+    await agent.press("ArrowLeft");
+    await expect(details).toBeFocused();
+    await details.press("ArrowRight");
+    await expect(agent).toBeFocused();
+    await agent.press("End");
+    await expect(details).toBeFocused();
+    await expect(details).toHaveCSS("outline-style", "solid");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("tabpanel", { name: "Details" })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(details).toBeFocused();
+    await details.press("Home");
+    await expect(agent).toBeFocused();
+    await agent.press("ArrowRight");
+    await expect(page.getByRole("tabpanel", { name: "Script" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Frame", exact: true })).toHaveValue("0");
+
+    await page.getByRole("textbox", { name: "Narration for intro" }).fill("A long narration. ".repeat(100));
+    for (const width of [720, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      const [first, second, third, fourth] = await bounds();
+      expect([second.x, third.x, fourth.x]).toEqual([first.x, first.x, first.x]);
+      expect(second.y).toBeGreaterThan(first.y);
+      expect(third.y).toBeGreaterThan(second.y);
+      expect(fourth.y).toBeGreaterThan(third.y);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
+  } finally {
+    await project.close();
+  }
+});
+
+test("opens an inspector tab before focusing the shell action target", async ({ page }) => {
+  let nextStep: string | null = null;
+  await page.route("**/api/commands/studio-video-status", (route) => route.fulfill({ json: { nextStep } }));
+  await page.route("**/api/events?agent=1", (route) =>
+    nextStep === "voice" ? route.fulfill({ status: 503 }) : route.continue());
+  const project = await fixture(page);
+  try {
+    const banner = page.getByRole("banner");
+    const agentStatus = banner.getByRole("status", { name: "Agent", exact: true });
+    for (const [step, action, tab, heading] of [
+      [null, "Review video", "Details", "Preview"],
+      ["script", "Review script", "Script", "Script"],
+      ["review", "Review comments", "Comments", "Comments"],
+      ["music", "Ask agent about music", "Agent", null],
+      ["voice", "Ask agent about voice", "Agent", "Agent"],
+    ] as const) {
+      nextStep = step;
+      await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+      if (step === "music") await expect(agentStatus).toHaveText("Ready");
+      if (step === "voice") await expect(agentStatus).toHaveText("Disconnected");
+      await page.getByRole("tab", { name: "Details" }).click();
+      await banner.getByRole("button", { name: action, exact: true }).click();
+      await expect(page.getByRole("tab", { name: tab })).toHaveAttribute("aria-selected", "true");
+      await expect(heading
+        ? page.getByRole("heading", { name: heading, exact: true })
+        : page.getByRole("textbox", { name: "Agent request" })).toBeFocused();
+      await page.getByRole("navigation", { name: "Studio" }).getByRole("link", { name: "Home" }).click();
+    }
+  } finally {
+    await project.close();
+  }
+});
+
 for (const appearance of ["Dark", "Light"]) {
   test(`audits Studio and its preview in ${appearance} appearance`, async ({ page }) => {
     const project = await fixture(page);
@@ -297,6 +395,11 @@ for (const appearance of ["Dark", "Light"]) {
       await expect(page.getByRole("button", { name: "Play", exact: true })).toBeEnabled();
       expect((await new AxeBuilder({ page }).withTags(wcag).exclude('iframe[title="Video preview"]').analyze()).violations).toEqual([]);
       expect((await new AxeBuilder({ page }).withTags(wcag).include(['iframe[title="Video preview"]', "main"]).analyze()).violations).toEqual([]);
+      for (const name of ["Script", "Comments", "Details"]) {
+        await page.getByRole("tab", { name }).click();
+        await expect(page.getByRole("tabpanel", { name })).toBeVisible();
+        expect((await new AxeBuilder({ page }).withTags(wcag).exclude('iframe[title="Video preview"]').analyze()).violations).toEqual([]);
+      }
       await page.goBack();
       await expect(page).toHaveURL(/#video$/);
       await expect(page.getByRole("heading", { name: "Choose a video", level: 1 })).toBeVisible();
@@ -337,6 +440,7 @@ for (const appearance of ["Dark", "Light"]) {
       page.on("request", (request) => {
         if (new URL(request.url()).pathname === "/api/commands/studio-preview") reloads.push(request.url());
       });
+      await page.getByRole("tab", { name: "Comments" }).click();
       const comments = page.getByRole("region", { name: "Comments" });
       const timeline = page.getByRole("region", { name: "Timeline", exact: true });
       await expect(comments.getByText("No comments yet")).toBeVisible();
@@ -711,6 +815,7 @@ for (const appearance of ["Dark", "Light"]) {
     try {
       await page.getByLabel("Appearance").selectOption({ label: appearance });
       await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+      await page.getByRole("tab", { name: "Script" }).click();
       const script = page.getByRole("region", { name: "Script", exact: true });
       const opening = script.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "intro", exact: true }) });
       const ending = script.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "product-shot" }) });
@@ -755,6 +860,7 @@ test("undoes a Studio comment from the command palette with accessible confirmat
   const project = await fixture(page);
   try {
     await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    await page.getByRole("tab", { name: "Comments" }).click();
     const comments = page.getByRole("region", { name: "Comments" });
     await comments.getByRole("button", { name: "Add comment" }).click();
     await comments.getByRole("textbox", { name: "Comment" }).fill("Review this frame");
@@ -796,6 +902,7 @@ test("Studio undo shortcut preserves the script draft and refuses an external re
   const project = await fixture(page);
   try {
     await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    await page.getByRole("tab", { name: "Script" }).click();
     const scene = page.getByRole("region", { name: "Script", exact: true })
       .getByRole("listitem").filter({ has: page.getByRole("heading", { name: "intro", exact: true }) });
     const narration = scene.getByRole("textbox", { name: "Narration" });
@@ -829,6 +936,7 @@ test("keeps a Studio script draft and preserves external edits to untouched fiel
   const project = await fixture(page);
   try {
     await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    await page.getByRole("tab", { name: "Script" }).click();
     const script = page.getByRole("region", { name: "Script", exact: true });
     const scene = script.getByRole("listitem").filter({
       has: page.getByRole("heading", { name: "intro", exact: true }),
@@ -836,6 +944,10 @@ test("keeps a Studio script draft and preserves external edits to untouched fiel
     const narration = scene.getByRole("textbox", { name: "Narration for intro" });
     const intent = scene.getByRole("textbox", { name: "Intent for intro" });
     await narration.fill("My draft");
+    const frame = page.getByRole("textbox", { name: "Frame", exact: true });
+    await frame.fill("3");
+    await frame.press("Enter");
+    await narration.focus();
     const original = await readFile(project.script, "utf8");
     await writeFile(project.script, "{");
     await expect(script.getByRole("alert")).toContainText("Could not read the saved script");
@@ -844,6 +956,9 @@ test("keeps a Studio script draft and preserves external edits to untouched fiel
     const external = original.replace("Introduce the example project.", "External intent");
     await writeFile(project.script, external);
     await expect(intent).toHaveValue("External intent");
+    await expect(page.getByRole("tab", { name: "Script" })).toHaveAttribute("aria-selected", "true");
+    await expect(frame).toHaveValue("3");
+    await expect(narration).toBeFocused();
     const save = scene.getByRole("button", { name: "Save scene" });
     await expect(save).toBeDisabled();
     await expect(scene.getByRole("alert")).toContainText("This scene changed on disk");
@@ -867,6 +982,7 @@ test("keeps a second Studio scene draft saveable after saving the first", async 
   const project = await fixture(page);
   try {
     await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    await page.getByRole("tab", { name: "Script" }).click();
     const script = page.getByRole("region", { name: "Script", exact: true });
     const first = script.getByRole("listitem").filter({
       has: page.getByRole("heading", { name: "intro", exact: true }),
@@ -924,6 +1040,7 @@ test("undoes a script edit and preserves an already stale narration clip", async
   try {
     const original = await readFile(project.script, "utf8");
     await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    await page.getByRole("tab", { name: "Script" }).click();
     const scene = page.getByRole("region", { name: "Script", exact: true }).getByRole("listitem").filter({
       has: page.getByRole("heading", { name: "intro", exact: true }),
     });
@@ -958,6 +1075,7 @@ test("retains Studio script drafts when the video becomes unavailable or the use
   try {
     const video = page.getByRole("link", { name: "Open video Hello, motion" });
     await video.click();
+    await page.getByRole("tab", { name: "Script" }).click();
     const script = page.getByRole("region", { name: "Script", exact: true });
     const narration = script.getByRole("textbox", { name: "Narration for intro" });
     await narration.fill("Unsaved text");
@@ -970,6 +1088,8 @@ test("retains Studio script drafts when the video becomes unavailable or the use
     await page.getByRole("navigation", { name: "Studio" }).getByRole("link", { name: "Home" }).click();
     await writeFile(videoPath, original);
     await video.click();
+    await expect(page.getByRole("tab", { name: "Agent" })).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("tab", { name: "Script" }).click();
     await expect(narration).toHaveValue("Unsaved text");
     const scene = script.getByRole("listitem").filter({
       has: page.getByRole("heading", { name: "intro", exact: true }),
@@ -1023,11 +1143,19 @@ test("agent panel confirms a fake session, shows its changes and passes axe", as
       await expect(page.getByRole("banner").getByRole("status", { name: "Agent", exact: true })).toHaveText("Ready");
       await expect(page.getByText("Reconnecting to project changes…")).toBeHidden();
       await expect.poll(() => budgetReads).toBe(2);
+      await page.getByRole("tab", { name: "Details" }).click();
+      await expect(panel).toBeHidden();
+      await page.getByRole("tab", { name: "Agent" }).click();
+      await expect(panel.getByLabel("Agent request")).toHaveValue("Review this video's edits.");
       await panel.getByRole("button", { name: "Review launch" }).press("Enter");
       await expect(panel.getByRole("heading", { name: "Confirm agent launch" })).toBeFocused();
       expect((await new AxeBuilder({ page }).withTags(wcag).include(".agent-panel").analyze()).violations).toEqual([]);
 
       await panel.getByRole("button", { name: "Start agent" }).press("Enter");
+      await expect(panel.getByRole("log", { name: "Agent output" })).toHaveText("<b>Agent output</b>");
+      await page.getByRole("tab", { name: "Script" }).click();
+      await expect(panel).toBeHidden();
+      await page.getByRole("tab", { name: "Agent" }).click();
       await expect(panel.getByRole("log", { name: "Agent output" })).toHaveText("<b>Agent output</b>");
       await panel.getByRole("button", { name: "Stop agent" }).click();
       await expect(panel.getByRole("heading", { name: "Project changes" })).toBeVisible();

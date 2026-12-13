@@ -46,13 +46,14 @@ export function ShellEmptyState({ screen }: { screen: "Render" | "Settings" }) {
   );
 }
 
-export function PrimaryAction({ action }: { action: ShellAction }) {
+export function PrimaryAction({ action, onFocus }: {
+  action: ShellAction;
+  onFocus?(target: string): boolean | undefined;
+}) {
   if ("href" in action) return <a className="primary button" href={action.href}>{action.label}</a>;
   return (
     <button className="primary" type="button" onClick={() => {
-      const target = document.getElementById(action.focus) ??
-        (action.focus === "agent-request" ? document.getElementById("agent-title") : null);
-      target?.focus();
+      if (!onFocus?.(action.focus)) document.getElementById(action.focus)?.focus();
     }}>
       {action.label}
     </button>
