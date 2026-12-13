@@ -32,6 +32,10 @@
   background: var(--color-raised);
 }
 
+.script-scene summary h3 {
+  display: inline;
+}
+
 .script-scene-status {
   display: block;
 }

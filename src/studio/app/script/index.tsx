@@ -53,7 +53,6 @@ function SceneEditor({
   const [disclosure, setDisclosure] = useState<{ current: boolean; open?: boolean }>({ current });
   const [editing, setEditing] = useState(false);
   if (disclosure.current !== current) setDisclosure({ current });
-  const open = Boolean(pending) || saving || (active && editing) || (disclosure.open ?? current);
   const sceneRef = useCallback((element: HTMLLIElement | null) => {
     if (!element) return;
     return () => {
@@ -77,6 +76,8 @@ function SceneEditor({
         draft.scene.targetDurationSeconds !== scene.targetDurationSeconds ||
         draft.scene.visualNotes !== scene.visualNotes),
   );
+  const mustStayOpen = missing || outdated || Boolean(pending) || saving;
+  const open = mustStayOpen || (active && editing) || (disclosure.open ?? current);
 
   const update = (field: "narration" | "intent", text: string) => {
     const next = {
@@ -135,18 +136,15 @@ function SceneEditor({
         <summary
           onClick={(event) => {
             event.preventDefault();
-            if (pending || saving) return;
+            if (mustStayOpen) return;
             if (open && editing) event.currentTarget.focus();
             setDisclosure({ current, open: !open });
           }}
         >
-          <strong>{scene.id}</strong>
-          {current && <span className="muted script-scene-status">Under playhead</span>}
-          <span aria-live="polite">
-            {scene.stale && !missing && (
-              <span className="script-stale script-scene-status">Narration clip: Stale</span>
-            )}
-          </span>
+          <h3>
+            <span>{scene.id}</span>
+            {current && <span aria-hidden="true" className="muted script-scene-status">Under playhead</span>}
+          </h3>
         </summary>
         {missing && (
           <p role="alert">This scene was removed. Copy your draft before leaving this video.</p>
@@ -161,6 +159,7 @@ function SceneEditor({
           onSubmit={review}
           onFocus={() => setEditing(true)}
           onBlur={(event) => {
+            if (!event.relatedTarget && !document.hasFocus()) return;
             if (!event.currentTarget.contains(event.relatedTarget)) setEditing(false);
           }}
         >
@@ -236,6 +235,9 @@ function SceneEditor({
           )}
         </form>
       </details>
+      <div aria-live="polite">
+        {scene.stale && !missing && <span className="script-stale">Narration clip: Stale</span>}
+      </div>
       {active && <dialog
         ref={dialog}
         aria-label="Replace script"

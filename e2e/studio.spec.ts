@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import AxeBuilder from "@axe-core/playwright";
-import { chromium, expect, type Page, test } from "@playwright/test";
+import { chromium, expect, type Locator, type Page, test } from "@playwright/test";
 import { ensureBrowser, renderFrames, selectComposition } from "@remotion/renderer";
 import {
   composeSpending,
@@ -1281,6 +1281,11 @@ test("reloads a refreshed physics bake at the current preview frame", async ({ p
   }
 });
 
+function sceneSummary(script: Locator, name: string) {
+  // Playwright's role selector does not map the native summary control to a button.
+  return script.getByRole("heading", { name, level: 3, exact: true }).locator("..");
+}
+
 for (const appearance of ["Dark", "Light"]) {
   test(`reviews and saves the Studio script in ${appearance}`, async ({ page }) => {
     const project = await fixture(page);
@@ -1302,7 +1307,7 @@ for (const appearance of ["Dark", "Light"]) {
       await expect(ending).toHaveAttribute("aria-current", "true");
       await expect(ending.getByRole("textbox", { name: "Narration" })).toBeVisible();
       await expect(opening.getByRole("textbox", { name: "Narration" })).toBeHidden();
-      await opening.locator("summary").filter({ hasText: /^intro/ }).press("Enter");
+      await sceneSummary(opening, "intro").press("Enter");
       const narration = opening.getByRole("textbox", { name: "Narration" });
       await narration.fill('New <narration> "line"');
       await narration.press("Tab");
@@ -1349,10 +1354,20 @@ test("keeps the focused Script editor open as playback advances", async ({ page 
     await opening.fill("Editing during playback");
     await expect(ending).toBeVisible();
     await expect(opening).toBeFocused();
+    await opening.evaluate((editor) => {
+      Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false });
+      try {
+        editor.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      } finally {
+        Reflect.deleteProperty(document, "hasFocus");
+      }
+    });
+    await expect(opening).toBeVisible();
+    await expect(opening).toHaveValue("Editing during playback");
     await scriptTab.focus();
     await expect(opening).toBeHidden();
     await expect(scriptTab).toBeFocused();
-    await script.locator("summary").filter({ hasText: /^intro/ }).press("Enter");
+    await sceneSummary(script, "intro").press("Enter");
     await expect(opening).toHaveValue("Editing during playback");
   } finally {
     await project.close();
@@ -1388,7 +1403,7 @@ test("restores focus when a Script scene disappears only if its editor had focus
     await expect(scriptTab).toBeFocused();
 
     await writeFile(project.script, original);
-    const ending = script.locator("summary").filter({ hasText: /^product-shot/ });
+    const ending = sceneSummary(script, "product-shot");
     await ending.click();
     const narration = script.getByRole("textbox", { name: "Narration for product-shot" });
     await narration.focus();
@@ -1558,7 +1573,7 @@ test("keeps a Studio script draft and preserves external edits to untouched fiel
     const narration = scene.getByRole("textbox", { name: "Narration for intro" });
     const intent = scene.getByRole("textbox", { name: "Intent for intro" });
     await narration.fill("My draft");
-    const summary = scene.locator("summary").filter({ hasText: /^intro/ });
+    const summary = sceneSummary(scene, "intro");
     await summary.press("Space");
     await expect(narration).toBeHidden();
     await summary.press("Space");
@@ -1596,6 +1611,40 @@ test("keeps a Studio script draft and preserves external edits to untouched fiel
     await project.close();
   }
 });
+
+for (const change of ["changed on disk", "removed"]) {
+  test(`opens a collapsed Script draft when its scene is ${change}`, async ({ page }) => {
+    const project = await fixture(page);
+    try {
+      await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+      await page.getByRole("tab", { name: "Script" }).click();
+      const script = page.getByRole("tabpanel", { name: "Script" });
+      const summary = sceneSummary(script, "product-shot");
+      const narration = script.getByRole("textbox", { name: "Narration for product-shot" });
+      await summary.press("Space");
+      await narration.fill("My ending draft");
+      await summary.press("Space");
+      await expect(narration).toBeHidden();
+
+      const saved = JSON.parse(await readFile(project.script, "utf8"));
+      if (change === "removed") saved.scenes.pop();
+      else saved.scenes[1].intent = "External intent";
+      await writeFile(project.script, JSON.stringify(saved));
+
+      const message = change === "removed" ? "This scene was removed" : "This scene changed on disk";
+      const alert = script.getByRole("alert").filter({ hasText: message });
+      await expect(alert).toBeVisible();
+      await expect(narration).toHaveValue("My ending draft");
+      await summary.press("Space");
+      await expect(alert).toBeVisible();
+      await expect(narration).toBeVisible();
+      await script.getByRole("button", { name: "Discard draft" }).click();
+      await expect(alert).toHaveCount(0);
+    } finally {
+      await project.close();
+    }
+  });
+}
 
 test("keeps a second Studio scene draft saveable after saving the first", async ({ page }) => {
   const project = await fixture(page);

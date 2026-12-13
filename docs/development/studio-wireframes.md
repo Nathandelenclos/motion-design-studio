@@ -79,15 +79,17 @@ The preview bar wraps in reading order. Its icons shuttle backward, step back, p
 | Script                               |
 | > Intro                              |
 | v Product  Under playhead            |
-|   Narration clip: Stale              |
 |   Narration [Make every cut count.]  |
 |   Intent    [Show the feature.]      |
 |   [Save scene]                       |
+|   Narration clip: Stale              |
 | > End                                |
 +--------------------------------------+
 ```
 
-The playhead opens its scene. Select any scene summary to edit it. A focused editor or a pending approval keeps the scene open as the playhead moves. Collapsing a scene preserves drafts, including drafts that conflict with an on-disk edit. After saving, the editor shows confirmation and **Undo**.
+The playhead opens its scene. Select any scene summary to edit it. A focused editor or a pending approval keeps the scene open as the playhead moves. Collapsing a scene preserves its draft. If a scene with a draft changes on disk or is removed, its editor stays open until the draft conflict is resolved. After saving, the editor shows confirmation and **Undo**.
+
+The top bar carries the primary action for the next pipeline step. It shows **Review script** when the script needs attention and **Ask agent about voice** when narration is next. **Save scene** applies to its scene.
 
 ## Render queue
 
