@@ -99,6 +99,55 @@ async function addTimelineNarration(root: string) {
   }, audio, null);
 }
 
+test("loads the Studio typefaces locally and applies the editor type scale", async ({ page }) => {
+  const requests: { url: URL; type: string }[] = [];
+  await page.addInitScript(() => {
+    document.addEventListener("securitypolicyviolation", (event) => {
+      performance.mark("studio-csp-violation", {
+        detail: `${event.effectiveDirective} ${event.blockedURI}`,
+      });
+    });
+  });
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.protocol.startsWith("http") && request.frame() === page.mainFrame()) {
+      requests.push({ url, type: request.resourceType() });
+    }
+  });
+  const project = await fixture(page);
+  try {
+    await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+    const title = page.getByRole("heading", { name: "Hello, motion", level: 1 });
+    const preview = page.getByRole("heading", { name: "Preview", level: 2 });
+    const time = page.getByRole("textbox", { name: "Time", exact: true });
+
+    await expect(title).toHaveCSS("font-family", /^Geist,/);
+    await expect(title).toHaveCSS("font-size", "20px");
+    await expect(title).toHaveCSS("font-weight", "600");
+    await expect(preview).toHaveCSS("font-size", "16px");
+    await expect(page.getByRole("button", { name: "Previous frame" })).toHaveCSS("font-size", "14px");
+    await expect(time).toHaveCSS("font-family", /^"Geist Mono",/);
+    await expect(time).toHaveCSS("font-variant-numeric", "tabular-nums");
+
+    await expect.poll(() => page.evaluate(() => Array.from(document.fonts)
+      .filter((face) => face.status === "loaded")
+      .map((face) => face.family.replaceAll('"', ""))
+      .sort())).toEqual(["Geist", "Geist Mono"]);
+    const fonts = requests.filter(({ type }) => type === "font").map(({ url }) => url.pathname);
+    expect(fonts.sort()).toEqual([
+      expect.stringMatching(/^\/assets\/Geist-Variable-[\w-]+\.woff2$/),
+      expect.stringMatching(/^\/assets\/GeistMono-Variable-[\w-]+\.woff2$/),
+    ]);
+    expect(requests.map(({ url }) => url.origin).filter((origin) => origin !== new URL(page.url()).origin))
+      .toEqual([]);
+    expect(await page.evaluate(() =>
+      performance.getEntriesByName("studio-csp-violation", "mark")
+        .map((entry) => (entry as PerformanceMark).detail))).toEqual([]);
+  } finally {
+    await project.close();
+  }
+});
+
 test("shows timeline frame ranges with names in text and accessible controls", async ({ page }) => {
   const project = await fixture(page, false, addTimelineNarration);
   try {

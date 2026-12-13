@@ -1,3 +1,17 @@
+@font-face {
+  font-family: Geist;
+  src: url("./fonts/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("./fonts/GeistMono-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark;
   --layout-nav: 13rem;
@@ -18,13 +32,14 @@
   --target: 1.5rem;
   --focus-width: 2px;
   --focus-offset: 2px;
-  --font-ui: system-ui, sans-serif;
-  --font-time: ui-monospace, monospace;
-  --text-caption: 0.75rem;
+  --font-ui: Geist, system-ui, sans-serif;
+  --font-time: "Geist Mono", ui-monospace, monospace;
+  --text-caption: 0.6875rem;
+  --text-label: 0.8125rem;
   --text-body: 0.875rem;
-  --text-label: 1rem;
-  --text-heading: 1.25rem;
-  --text-title: 1.5rem;
+  --text-heading: 1rem;
+  --text-title: 1.25rem;
+  --weight-normal: 400;
   --weight-strong: 600;
   --leading-body: 1.5;
   --leading-heading: 1.25;
@@ -114,7 +129,7 @@ body {
   margin: 0;
   background: var(--color-canvas);
   color: var(--color-text);
-  font: var(--text-body) / var(--leading-body) var(--font-ui);
+  font: var(--weight-normal) var(--text-body) / var(--leading-body) var(--font-ui);
   overflow-wrap: anywhere;
 }
 a {
@@ -131,7 +146,12 @@ a[aria-current]:where(:hover) {
 small,
 .muted {
   color: var(--color-muted);
+}
+small {
   font-size: var(--text-caption);
+}
+.muted {
+  font-size: var(--text-label);
 }
 h1,
 h2,
@@ -148,7 +168,7 @@ h2 {
   font-size: var(--text-heading);
 }
 h3 {
-  font-size: var(--text-label);
+  font-size: var(--text-body);
 }
 ul {
   padding-left: var(--space-5);
@@ -379,7 +399,7 @@ a.primary:where(:hover) {
   accent-color: var(--color-selection);
 }
 .shuttle button {
-  font-size: var(--text-caption);
+  font-size: var(--text-label);
 }
 .preview-status {
   min-height: var(--space-5);
