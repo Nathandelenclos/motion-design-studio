@@ -98,6 +98,18 @@ describe("render worker IPC", () => {
       { kind: "failure", code: "network-refused", frame: undefined },
     ]);
   });
+
+  it("reports a newly started phase before the progress interval expires", () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const transmit = vi.fn();
+    const send = createRenderWorkerSender(job, transmit);
+    const preparation = { kind: "progress", progress: { phase: "preparation" } } as const;
+    const bundling = { kind: "progress", progress: { phase: "bundling" } } as const;
+    send(preparation);
+    vi.advanceTimersByTime(1);
+    send(bundling);
+    expect(transmit.mock.calls.map(([raw]) => readRenderWorkerMessage(raw, job))).toEqual([preparation, bundling]);
+  });
 });
 
 it("accepts only a bounded start request with a canonical-shaped project path", () => {

@@ -1,5 +1,6 @@
 import childProcess, { type ChildProcess, type SpawnOptions } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
+import { constants } from "node:os";
 
 export function keepRenderProcessesInWorkerGroup(signal?: AbortSignal) {
 	const { spawn } = childProcess;
@@ -20,6 +21,7 @@ export function keepRenderProcessesInWorkerGroup(signal?: AbortSignal) {
 		const closed = Promise.withResolvers<void>();
 		pending.add(closed.promise);
 		child.once("close", () => {
+			if (child.pid && detached.get(child.pid) === child) detached.delete(child.pid);
 			pending.delete(closed.promise);
 			closed.resolve();
 		});
@@ -29,8 +31,11 @@ export function keepRenderProcessesInWorkerGroup(signal?: AbortSignal) {
 
 	// Remotion 4.0.549 assumes its Chromium PID is also a process group ID.
 	process.kill = (pid, signal) => {
+		if (pid > 0 || signal === 0) return kill(pid, signal);
 		const child = detached.get(-pid);
-		if (!child || signal !== "SIGKILL") return kill(pid, signal);
+		if (!child || (signal !== "SIGKILL" && signal !== constants.signals.SIGKILL)) {
+			throw Object.assign(new Error("Refusing to signal an unverified render process group."), { code: "ESRCH" });
+		}
 		if (!child.kill(signal)) throw Object.assign(new Error("The render subprocess has exited."), { code: "ESRCH" });
 		return true;
 	};

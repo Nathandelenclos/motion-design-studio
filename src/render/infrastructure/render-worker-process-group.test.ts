@@ -1,23 +1,38 @@
-import childProcess, { type ChildProcess } from "node:child_process";
-import { EventEmitter } from "node:events";
+import childProcess, { type ChildProcess, execFileSync } from "node:child_process";
+import { EventEmitter, once } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
 import { keepRenderProcessesInWorkerGroup } from "./render-worker-process-group.js";
 
 afterEach(() => vi.restoreAllMocks());
 
-it("keeps Chromium in the worker group before it starts and redirects Remotion's group kill", async () => {
-	const child = Object.assign(new EventEmitter(), { pid: 321, kill: vi.fn(() => true) });
-	const spawn = vi.spyOn(childProcess, "spawn").mockReturnValue(child as unknown as ChildProcess);
+it("keeps a detached launch in the worker group and redirects its group kill to the child", async () => {
+	if (process.platform !== "darwin" && process.platform !== "linux") {
+		expect(["darwin", "linux"]).not.toContain(process.platform);
+		return;
+	}
+	const groupId = (pid: number) => execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }).trim();
+	const group = keepRenderProcessesInWorkerGroup();
+	const child = childProcess.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true });
+	const closed = once(child, "close");
+	try {
+		await once(child, "spawn");
+		if (child.pid === undefined) throw new Error("Missing child PID.");
+		expect(groupId(child.pid)).toBe(groupId(process.pid));
+		process.kill(-child.pid, "SIGKILL");
+		await expect(closed).resolves.toEqual([null, "SIGKILL"]);
+	} finally {
+		child.kill("SIGKILL");
+		await closed;
+		group.restore();
+	}
+});
+
+it.each(["SIGKILL", "SIGTERM", 9, undefined] as const)("refuses signal %s to an unknown group", (signal) => {
 	const kill = vi.spyOn(process, "kill").mockReturnValue(true);
 	const group = keepRenderProcessesInWorkerGroup();
 	try {
-		childProcess.spawn("chromium", ["--headless"], { detached: true });
-		expect(spawn).toHaveBeenCalledWith("chromium", ["--headless"], { detached: false });
-		process.kill(-321, "SIGKILL");
+		expect(() => process.kill(-321, signal)).toThrow("Refusing to signal an unverified render process group.");
 		expect(kill).not.toHaveBeenCalled();
-		expect(child.kill).toHaveBeenCalledWith("SIGKILL");
-		child.emit("close");
-		await group.drain();
 	} finally {
 		group.restore();
 	}

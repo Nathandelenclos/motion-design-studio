@@ -62,8 +62,8 @@ export async function runRenderWorker(
 		}
 		send(result);
 		await delivered.promise;
-		await group.drain();
 	} finally {
+		await group.drain();
 		process.off("SIGTERM", stop);
 		process.off("disconnect", stop);
 	}

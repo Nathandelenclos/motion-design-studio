@@ -212,9 +212,15 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 								: { phase: "rendering", renderedFrames, totalFrames, percentage: 100 * renderedFrames / totalFrames });
 						},
 					});
-				} finally {
-					await browser?.close({ silent: true });
+				} catch (error) {
+					try {
+						await browser?.close({ silent: true });
+					} catch {
+						// Preserve the render failure if browser cleanup also fails.
+					}
+					throw error;
 				}
+				await browser?.close({ silent: true });
 			}, worker,
 		);
 		worker?.signal.throwIfAborted();
@@ -403,6 +409,19 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 		const { bundle } = await import("@remotion/bundler");
 		reportProgress?.("bundle", 0);
 		let compilationError: string | undefined;
+		let refusedImport = false;
+		const importRefusal = "Scene imports must resolve to project files or installed dependencies.";
+		const bundlerPath = await realpath(fileURLToPath(import.meta.resolve("@remotion/bundler")));
+		// pnpm places the bundler and its dependency tree under the outer node_modules.
+		const dependencies = join(bundlerPath.split(`${sep}node_modules${sep}`, 1)[0], "node_modules");
+		const assertRenderImport = async (resource: string) => {
+			if (resource.startsWith("data:")) return;
+			const [path] = resource.split(/[?#]/, 1);
+			const file = isAbsolute(path) ? await realpath(path).catch(() => undefined) : undefined;
+			if (file && (isWithin(root, file) || isWithin(dependencies, file) || file === entryPoint || file === this.runtime)) return;
+			refusedImport = true;
+			throw new Error(importRefusal);
+		};
 		return bundle({
 			entryPoint,
 			outDir: join(work, "bundle"),
@@ -436,6 +455,20 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 							},
 						);
 					},
+				}, {
+					apply(compiler: ReturnType<typeof BundlerInternals.createRspackCompiler>) {
+						const name = "MotionDesignStudioImportBoundary";
+						compiler.hooks.normalModuleFactory.tap(name, (factory) => {
+							factory.hooks.afterResolve.tapPromise(name, async ({ createData }) => {
+								if (createData) await assertRenderImport(createData.resource);
+							});
+						});
+						compiler.hooks.contextModuleFactory.tap(name, (factory) => {
+							factory.hooks.afterResolve.tapPromise(name, async (data) => {
+								if (data) await assertRenderImport(data.resource);
+							});
+						});
+					},
 				});
 				config.resolve ??= {};
 				config.resolve.alias = {
@@ -447,11 +480,16 @@ export class RemotionVideoRenderer implements VideoRenderer, VideoChecker {
 		}).catch(() => {
 			throw new RenderError(
 				"check-failed",
-				compilationError ?? "Could not bundle the video scenes.",
+				refusedImport ? importRefusal : compilationError ?? "Could not bundle the video scenes.",
 			);
 		});
 
 	}
+}
+
+function isWithin(directory: string, file: string) {
+	const path = relative(directory, file);
+	return !isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`);
 }
 
 function describeCompilationError(

@@ -204,13 +204,13 @@ describe("render command", () => {
 		vi.mocked(bundle).mockImplementationOnce(async (...[options]) => {
 			if (typeof options === "string") throw new Error("Expected bundle options");
 			const config = await options.rspackOverride?.({});
-			for (const plugin of config?.plugins ?? []) {
-				if (plugin && typeof plugin === "object" && "apply" in plugin) {
-					const compiler = { hooks: { done: { tap: (_name: string, callback: (stats: unknown) => void) =>
-						callback({ compilation: { fileDependencies: new Set([dependency]) }, toJson: () => ({}) }) } } };
-					plugin.apply(compiler as unknown as ReturnType<typeof BundlerInternals.createRspackCompiler>);
-				}
+			const [diagnostics] = config?.plugins ?? [];
+			if (!diagnostics || typeof diagnostics !== "object" || !("apply" in diagnostics)) {
+				throw new Error("Missing the diagnostics plugin");
 			}
+			const compiler = { hooks: { done: { tap: (_name: string, callback: (stats: unknown) => void) =>
+				callback({ compilation: { fileDependencies: new Set([dependency]) }, toJson: () => ({}) }) } } };
+			diagnostics.apply(compiler as unknown as ReturnType<typeof BundlerInternals.createRspackCompiler>);
 			return "bundle";
 		});
 		expect(await runCli(["render", "example"], output, project)).toBe(0);
@@ -749,42 +749,113 @@ describe("render command", () => {
 	});
 });
 
-it("stages a sampled GIF with the same restricted browser and waits for it to close", async () => {
-	const { videos: [video] } = await prepareVideoCompositions({ projectDirectory: project });
-	if (!video) throw new Error("Missing example composition.");
-	const work = await mkdtemp(join(temporary, "worker-"));
-	const closing = Promise.withResolvers<void>();
-	const close = vi.fn(() => closing.promise);
+describe("worker staging", () => {
+	const close = vi.fn(async () => {});
 	const browser = { close } as unknown as Awaited<ReturnType<typeof openBrowser>>;
-	vi.mocked(ensureBrowser).mockImplementationOnce(async (options) => {
-		options?.onBrowserDownload?.({ chromeMode: "headless-shell" }).onProgress({
-			downloadedBytes: 50, totalSizeInBytes: 100, percent: 0.5, alreadyAvailable: false,
-		});
-		return { type: "user-defined-path", path: "/fake/chromium" };
+
+	beforeEach(() => {
+		vi.mocked(ensureBrowser).mockResolvedValue({ type: "user-defined-path", path: "/fake/chromium" });
+		vi.mocked(openBrowser).mockResolvedValue(browser);
 	});
-	vi.mocked(openBrowser).mockResolvedValue(browser);
-	const report = vi.fn();
-	vi.mocked(renderMedia).mockImplementationOnce(async ({ onStart, onProgress, outputLocation }) => {
-		onStart?.({ frameCount: 12, resolvedConcurrency: 1, parallelEncoding: false });
-		onProgress?.({ renderedFrames: 12, progress: 0.9, encodedFrames: 0, renderedDoneIn: 100,
-			encodedDoneIn: null, renderEstimatedTime: 50, stitchStage: "muxing" });
-		await writeFile(String(outputLocation), "sampled video");
-		return { buffer: null, slowestFrames: [], contentType: "image/gif" };
-	});
-	const staged = vi.fn();
-	const rendering = composeVideoRenderer().stageRender({ projectDirectory: project, video: { ...video, codec: "gif", fps: 60 } }, work,
-		{ signal: new AbortController().signal, report }).then(staged);
-	try {
-		await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
-		expect(selectComposition).toHaveBeenCalledWith(expect.objectContaining({ puppeteerInstance: browser }));
-		expect(renderMedia).toHaveBeenCalledWith(expect.objectContaining({ puppeteerInstance: browser, everyNthFrame: 2 }));
-		expect(openBrowser).toHaveBeenCalledWith("chrome", expect.objectContaining({ chromiumOptions: { flags: expect.objectContaining({ "proxy-bypass-list": "<-loopback>" }) } }));
-		expect(report).toHaveBeenCalledWith({ phase: "browser-download", percentage: 50 });
-		expect(report).toHaveBeenCalledWith({ phase: "encoding", renderedFrames: 12, totalFrames: 12 });
-		expect(staged).not.toHaveBeenCalled();
-	} finally {
-		closing.resolve();
-		await rendering;
+
+	async function stage(report = vi.fn(), runtime?: string) {
+		const { videos: [video] } = await prepareVideoCompositions({ projectDirectory: project });
+		if (!video) throw new Error("Missing example composition.");
+		const work = await mkdtemp(join(await realpath(temporary), "worker-"));
+		return composeVideoRenderer(runtime).stageRender(
+			{ projectDirectory: project, video: { ...video, codec: "gif", fps: 60 } },
+			work,
+			{ signal: new AbortController().signal, report },
+		);
 	}
-	expect(await readFile(join(work, "video.gif"), "utf8")).toBe("sampled video");
+
+	it("uses the same restricted browser to select and render the composition", async () => {
+		await stage();
+		expect(openBrowser).toHaveBeenCalledWith("chrome", expect.objectContaining({
+			chromiumOptions: { flags: expect.objectContaining({ "proxy-bypass-list": "<-loopback>" }) },
+		}));
+		expect(selectComposition).toHaveBeenCalledWith(expect.objectContaining({ puppeteerInstance: browser }));
+		expect(renderMedia).toHaveBeenCalledWith(expect.objectContaining({ puppeteerInstance: browser }));
+	});
+
+	it("reports measured browser download progress", async () => {
+		vi.mocked(ensureBrowser).mockImplementationOnce(async (options) => {
+			options?.onBrowserDownload?.({ chromeMode: "headless-shell" }).onProgress({
+				downloadedBytes: 50, totalSizeInBytes: 100, percent: 0.5, alreadyAvailable: false,
+			});
+			return { type: "user-defined-path", path: "/fake/chromium" };
+		});
+		const report = vi.fn();
+		await stage(report);
+		expect(report).toHaveBeenCalledWith({ phase: "browser-download", percentage: 50 });
+	});
+
+	it("reports encoding with the actual frame count after frame capture", async () => {
+		vi.mocked(renderMedia).mockImplementationOnce(async ({ onStart, onProgress }) => {
+			onStart?.({ frameCount: 12, resolvedConcurrency: 1, parallelEncoding: false });
+			onProgress?.({ renderedFrames: 12, progress: 0.9, encodedFrames: 0, renderedDoneIn: 100,
+				encodedDoneIn: null, renderEstimatedTime: 50, stitchStage: "muxing" });
+			return { buffer: null, slowestFrames: [], contentType: "image/gif" };
+		});
+		const report = vi.fn();
+		await stage(report);
+		expect(report).toHaveBeenCalledWith({ phase: "encoding", renderedFrames: 12, totalFrames: 12 });
+	});
+
+	it("stages a GIF sampled at every second frame at 60 fps", async () => {
+		const { exportPath } = await stage();
+		expect(renderMedia).toHaveBeenCalledWith(expect.objectContaining({ everyNthFrame: 2 }));
+		expect(await readFile(exportPath, "utf8")).toBe("rendered video");
+	});
+
+	it("keeps staging pending until the browser closes", async () => {
+		const closing = Promise.withResolvers<void>();
+		close.mockReturnValueOnce(closing.promise);
+		const staged = vi.fn();
+		const rendering = stage().then(staged);
+		try {
+			await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+			expect(staged).not.toHaveBeenCalled();
+		} finally {
+			closing.resolve();
+			await rendering;
+		}
+	});
+
+	it("preserves the render error if browser cleanup also fails", async () => {
+		const failure = Object.assign(new Error("render failed"), { frame: 3 });
+		vi.mocked(renderMedia).mockRejectedValueOnce(failure);
+		close.mockRejectedValueOnce(new Error("close failed"));
+		await expect(stage()).rejects.toBe(failure);
+	});
+
+	it("reports a browser cleanup error after a successful render", async () => {
+		const failure = new Error("close failed");
+		close.mockRejectedValueOnce(failure);
+		await expect(stage()).rejects.toBe(failure);
+	});
+
+	async function stageWithRealBundler() {
+		const actual = await vi.importActual<typeof import("@remotion/bundler")>("@remotion/bundler");
+		vi.mocked(bundle).mockImplementationOnce(actual.bundle);
+		const runtime = join(await realpath(temporary), "runtime.mjs");
+		await writeFile(runtime, "export function registerVideoCompositions() {}");
+		await writeFile(join(directory, "scenes", "intro.tsx"),
+			'import { label } from "./helper"; export default () => <div>{label}</div>;');
+		await writeFile(join(directory, "scenes", "helper.ts"), 'export { label } from "./label";');
+		return stage(vi.fn(), runtime);
+	}
+
+	it("bundles an indirect project import with the installed render dependencies", async () => {
+		await writeFile(join(directory, "scenes", "label.ts"), 'export const label = "local scene";');
+		await expect(stageWithRealBundler()).resolves.toMatchObject({ extension: "gif" });
+	});
+
+	it("refuses an indirect scene import through a symlink outside the project", async () => {
+		const external = join(temporary, "label.ts");
+		await writeFile(external, 'export const label = "external fixture";');
+		await symlink(external, join(directory, "scenes", "label.ts"), "file");
+		await expect(stageWithRealBundler()).rejects.toThrow("Scene imports must resolve to project files or installed dependencies.");
+		expect(selectComposition).not.toHaveBeenCalled();
+	});
 });
