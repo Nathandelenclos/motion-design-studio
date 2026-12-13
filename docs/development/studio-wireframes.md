@@ -24,12 +24,15 @@ Use Geist for the Studio UI, with 20 px page titles, 16 px section headings, 14 
 | Voice stale           Voice ready                                     |
 | Render missing        Render ready                                    |
 | [Open video]          [Open video]                                    |
+| Waiting for you       2 open comments   [Launch Teaser]               |
 +-----------------------------------------------------------------------+
 ```
 
 **Continue [video title]** resumes the last explicitly opened video in this session. **Choose a video** opens the list when there is no video to resume. Each secondary **Open video** link includes the title in its accessible name. An empty project offers **Copy prompt** as its only primary action and tells users where to paste it.
 
 Cards keep project order and show the full title, aspect ratio, dimensions, fps and duration. They wrap into one column at 320 CSS pixels. Pipeline chips and suggestions appear as reads complete. Suggestions link to the first three actionable videos in project order and use the reported next step. A failed status read offers **Retry** beside **Open video**. Invalid files appear in diagnostics. A failed project read keeps the project-level **Retry** action.
+
+**Waiting for you** counts open frame comments and links each affected video. It distinguishes loading, no open comments, and unavailable reads. If only some reads succeed, it labels the count partial and offers **Retry comments** for failed reads. Permission requests appear in the Video Agent panel. Home has no project-wide permission or activity feed.
 
 ## Video workspace
 

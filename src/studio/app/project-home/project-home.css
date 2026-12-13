@@ -69,3 +69,4 @@
 .home-actions { margin-block-start: auto; }
 .home-suggestions { margin-block-end: var(--space-5); }
 .home-new { border: 1px dashed var(--color-border); }
+.home-waiting { margin-block-start: var(--space-5); }

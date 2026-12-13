@@ -3,6 +3,7 @@ import type { Project, StudioClient, Video, VideoStatus } from "../client.js";
 import { steps, videoHref } from "../shell/model.js";
 import { useHomeReads } from "./home-reads.js";
 import { videoMetadata } from "./video-metadata.js";
+import { WaitingForYou } from "./waiting-for-you.js";
 import "./project-home.css";
 
 const explanations = {
@@ -90,11 +91,13 @@ export function ProjectHomeScreen({ project, client, commentsRevision }: {
   return <ProjectHome project={project} {...reads} />;
 }
 
-export function ProjectHome({ project, chooser = false, status, retry }: {
+export function ProjectHome({ project, chooser = false, status, retry, comments, retryComments }: {
   project: Project;
   chooser?: boolean;
   status?: ReadonlyMap<string, VideoStatus | Error | null>;
   retry?: (id: string) => void;
+  comments?: ReadonlyMap<string, number | null>;
+  retryComments?: () => void;
 }) {
   const empty = project.videos.length === 0;
   const pipeline = chooser ? [] : project.videos.map(({ id }) => status?.get(id));
@@ -156,6 +159,7 @@ export function ProjectHome({ project, chooser = false, status, retry }: {
         )}
         <VideoErrors errors={project.errors} />
       </section>
+      {!chooser && !empty && <WaitingForYou videos={project.videos} comments={comments} retry={retryComments} />}
     </>
   );
 }

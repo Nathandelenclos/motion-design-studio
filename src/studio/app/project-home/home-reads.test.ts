@@ -20,12 +20,12 @@ function fixture() {
 const flush = () => Promise.resolve();
 
 describe("Home reads", () => {
-  it("uses at most two slots for 100 videos and starts each once", async () => {
+  it("shares two slots between status and comment reads for 100 videos", async () => {
     const { calls, queue } = fixture();
-    const keys = Array.from({ length: 100 }, (_, id) => String(id));
-    queue.refresh([...keys, "0"]);
+    const keys = Array.from({ length: 100 }, (_, id) => [`status:${id}`, `comments:${id}`]).flat();
+    queue.refresh([...keys, "status:0"]);
     for (let index = 0; index < keys.length; index++) {
-      expect(calls).toHaveLength(Math.min(index + 2, 100));
+      expect(calls).toHaveLength(Math.min(index + 2, keys.length));
       calls[index]?.resolve("ready");
       await flush();
     }
