@@ -171,6 +171,78 @@ describe("Studio video status access", () => {
 });
 
 describe("Studio loopback access", () => {
+  it("keeps provider credential canaries out of Studio settings HTTP responses", async () => {
+    const root = await mkdtemp(join(tmpdir(), "mds-settings-access-"));
+    directories.push(root);
+    const project = join(root, "project");
+    await composeInit({ load: async () => [] }).run({ directory: project, install: false });
+    const canaries = ["fixture-openai-presence-canary", "fixture-elevenlabs-presence-canary"];
+    vi.stubEnv("OPENAI_API_KEY", canaries[0]);
+    vi.stubEnv("ELEVENLABS_API_KEY", canaries[1]);
+    try {
+      using fetchProvider = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected fetch"));
+      const preparePreview = vi.fn();
+      const { commands } = composeStudio(project, root, preparePreview);
+      using start = vi.spyOn(commands["agent-start"], "run");
+      const app = createStudioApp({
+        origin: studio, previewOrigin: preview, token, appDirectory: project,
+        changes: new EventTarget(), commands, authenticated: async () => {},
+      });
+      const ask = async (input?: unknown, authenticated = true) => {
+        const path = input === undefined ? "/api/commands" : "/api/commands/studio-settings";
+        const response = await app.request(studio + path, {
+          method: input === undefined ? "GET" : "POST",
+          headers: {
+            Host: new URL(studio).host, "Content-Type": "application/json",
+            ...(authenticated && { Authorization: `Bearer ${token}` }),
+          },
+          body: input === undefined ? undefined : JSON.stringify(input),
+        });
+        const body = await response.text();
+        const raw = JSON.stringify([response.status, response.statusText, [...response.headers], body]);
+        expect(canaries.some((canary) => raw.includes(canary))).toBe(false);
+        return { status: response.status, data: body ? JSON.parse(body) : undefined };
+      };
+      const discovery = await ask();
+      expect(discovery.status).toBe(200);
+      expect(discovery.data).toContainEqual(expect.objectContaining({ name: "studio-settings", effects: ["read"] }));
+      expect(await ask({ scope: "computer" })).toEqual({ status: 200, data: {
+        scope: "computer", agent: { status: "missing" }, providers: [
+          { id: "openai", configured: true, source: "environment" },
+          { id: "elevenlabs", configured: true, source: "environment" },
+        ],
+      } });
+      expect(await ask({ scope: "project" })).toMatchObject({ status: 200, data: { scope: "project" } });
+      const executable = join(root, "codex-acp");
+      await writeFile(executable, "", { mode: 0o700 });
+      await writeFile(join(root, "agent.json"), JSON.stringify({
+        adapter: "codex", executable, credentials: ["OPENAI_API_KEY"],
+      }));
+      expect(await ask({ scope: "computer" })).toMatchObject({ status: 200, data: { agent: {
+        status: "configured", executable: "codex-acp", forwardedVariables: ["OPENAI_API_KEY"],
+      } } });
+      for (const input of [{ scope: canaries[0] }, { scope: "project", key: canaries[1] }]) {
+        expect(await ask(input)).toEqual({ status: 400, data: { code: "invalid-input", message: "Invalid command input." } });
+      }
+      await writeFile(join(root, "agent.json"), JSON.stringify({ adapter: "codex", executable: canaries[0] }));
+      await writeFile(join(project, "theme", "sounds.json"), JSON.stringify({ [canaries[1]]: true }));
+      expect(await ask({ scope: "computer" })).toMatchObject({ status: 200, data: { agent: { status: "invalid" } } });
+      expect(await ask({ scope: "project" })).toEqual({ status: 200, data: { scope: "project", theme: { status: "invalid" } } });
+      expect((await ask({ scope: "computer" }, false)).status).toBe(401);
+      vi.stubEnv("OPENAI_API_KEY", undefined);
+      vi.stubEnv("ELEVENLABS_API_KEY", "");
+      expect(await ask({ scope: "computer" })).toMatchObject({ status: 200, data: { providers: [
+        { id: "openai", configured: false, source: null },
+        { id: "elevenlabs", configured: false, source: null },
+      ] } });
+      expect(fetchProvider).not.toHaveBeenCalled();
+      expect(preparePreview).not.toHaveBeenCalled();
+      expect(start).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("allows same-origin fonts in the Studio document and serves WOFF2 assets", async () => {
     const appDirectory = await mkdtemp(join(tmpdir(), "mds-studio-fonts-"));
     directories.push(appDirectory);
@@ -556,6 +628,7 @@ describe("Studio loopback access", () => {
         "studio-preview",
         "studio-project",
         "studio-script",
+        "studio-settings",
         "studio-undo",
         "studio-undo-state",
         "studio-video-status",

@@ -71,20 +71,21 @@ export function agentDigest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-export async function configuredAgent(options: {
+export type AgentConfiguration<Tool extends string = string> = {
   configuration: string;
   project: string;
-  secrets: string[];
-  tools: readonly string[];
+  tools: readonly Tool[];
   readAllowlist(path: string): Promise<string[]>;
-  mcp(allowed: readonly string[]): McpServer;
-}): Promise<AgentLaunch> {
+};
+
+async function resolveAgentSettings(options: AgentConfiguration) {
   const { project } = options;
-  if (process.platform !== "darwin" && process.platform !== "linux") {
-    throw new Error("Agent process groups are unavailable on this platform.");
-  }
-  const projectIdentity = await stat(project, { bigint: true });
-  const path = await trustedPath(project, join(options.configuration, "agent.json"));
+  const path = await trustedPath(project, join(options.configuration, "agent.json"))
+    .catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+  if (!path) return undefined;
   const config = await readSettings(path);
   const adapter = adapters[config.adapter];
   if (basename(config.executable) !== adapter.executable) throw new Error("Unexpected adapter executable.");
@@ -92,15 +93,47 @@ export async function configuredAgent(options: {
   const binary = await stat(executable, { bigint: true });
   if (!binary.isFile()) throw new Error("Expected an adapter file.");
   await access(executable, constants.X_OK);
-  const node = await trustedPath(project, process.execPath);
   const allowed = config.mcpAllowlist === undefined ? options.tools :
     await options.readAllowlist(config.mcpAllowlist);
   if (allowed.some((tool) => !options.tools.includes(tool))) throw new Error("Unsupported agent MCP command.");
+  const supported: readonly string[] = adapter.credentials;
+  if (config.credentials.some((name) => !supported.includes(name))) throw new Error("Unsupported agent credential.");
+  return { path, config, adapter, executable, binary, allowed };
+}
+
+export async function readAgentSettings<Tool extends string>(options: AgentConfiguration<Tool>) {
+  try {
+    const resolved = await resolveAgentSettings(options);
+    if (!resolved) return { status: "missing" } as const;
+    const { config, adapter, allowed } = resolved;
+    return {
+      status: "configured" as const,
+      adapter: config.adapter,
+      executable: adapter.executable,
+      forwardedVariables: adapter.credentials.filter((name) => config.credentials.includes(name)),
+      mcpCommands: options.tools.filter((name) => allowed.includes(name)),
+    };
+  } catch {
+    return { status: "invalid" } as const;
+  }
+}
+
+export async function configuredAgent(options: AgentConfiguration & {
+  secrets: string[];
+  mcp(allowed: readonly string[]): McpServer;
+}): Promise<AgentLaunch> {
+  const { project } = options;
+  if (process.platform !== "darwin" && process.platform !== "linux") {
+    throw new Error("Agent process groups are unavailable on this platform.");
+  }
+  const projectIdentity = await stat(project, { bigint: true });
+  const resolved = await resolveAgentSettings(options);
+  if (!resolved) throw new Error("Agent settings are missing.");
+  const { path, config, adapter, executable, binary, allowed } = resolved;
+  const node = await trustedPath(project, process.execPath);
   const env: NodeJS.ProcessEnv = {
     PATH: [dirname(node), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter),
   };
-  const supported: readonly string[] = adapter.credentials;
-  if (config.credentials.some((name) => !supported.includes(name))) throw new Error("Unsupported agent credential.");
   for (const [name, value] of Object.entries(process.env)) {
     if (name === "HOME" || name === "LANG" || name === "LC_ALL" || /^LC_[A-Z_]+$/.test(name) ||
       config.credentials.includes(name)) env[name] = value;
