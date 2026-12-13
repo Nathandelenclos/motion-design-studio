@@ -110,7 +110,7 @@ describe("project MCP server", () => {
     });
   });
 
-  it.each(["init", "costs-settle", "spending-grant", "render", "keys", "script-write", "theme-write"])(
+  it.each(["init", "costs-settle", "spending-grant", "render", "voice", "keys", "script-write", "theme-write"])(
     "denies a direct call to %s",
     async (name) => {
       await connect();
@@ -162,6 +162,27 @@ describe("project MCP server", () => {
     await writeFile(allowed, JSON.stringify(["render"]));
     await expect(connect(allowed)).rejects.toThrow("unavailable command");
   });
+
+  it("allows an empty list to disable every tool", async () => {
+    const allowed = join(fixture, "allowed.json");
+    await writeFile(allowed, "[]");
+    await connect(allowed);
+    expect((await client.listTools()).tools).toEqual([]);
+    expect(await client.callTool({ name: "costs" })).toMatchObject({ isError: true });
+  });
+
+  it("refuses a relative allowlist path", async () => {
+    await expect(connect("allowed.json")).rejects.toThrow("absolute MCP allowlist path");
+  });
+
+  it.each(["malformed JSON", `["costs"]${" ".repeat(4096)}`])(
+    "refuses invalid allowlist contents",
+    async (contents) => {
+      const allowed = join(fixture, "allowed.json");
+      await writeFile(allowed, contents);
+      await expect(connect(allowed)).rejects.toThrow("UTF-8 JSON file");
+    },
+  );
 
   it("refuses project-owned allowlists, including an external symlink to one", async () => {
     const inside = join(project, "allowed.json");

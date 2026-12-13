@@ -1,19 +1,11 @@
 import { z } from "zod";
 import { SpendingError } from "../spending/index.js";
-import { CommandError } from "./command.js";
-
-type ProjectScope = Readonly<{ project: string; projectRoot: string; entryPoint: "mcp" }>;
-
-type Command = {
-  name: string;
-  description: string;
-  inputSchema: z.ZodType;
-  outputSchema: z.ZodType;
-  effects: readonly string[];
-  cliOnly?: boolean;
-  mcpRead?: boolean;
-  run(input: unknown, scope: ProjectScope): Promise<unknown>;
-};
+import {
+  CommandError,
+  type DispatchErrorCode,
+  type McpProjectScope,
+  type McpReadCommand,
+} from "./command.js";
 
 const errorMessages = {
   "budget-exceeded": "The project budget was exceeded.",
@@ -25,24 +17,25 @@ const errorMessages = {
   "internal": "Could not run the command.",
   "invalid-input": "The arguments do not match the command schema.",
   "not-found": "The requested resource does not exist.",
+  "provider-failed": "The provider call failed.",
+  "provider-outcome-uncertain": "The provider call outcome is uncertain.",
   "unknown-command": "This command is unavailable.",
-} as const;
+} satisfies Record<DispatchErrorCode, string>;
 
-type ErrorCode = keyof typeof errorMessages;
 type DispatchResult =
   | { result: Record<string, unknown>; error?: never }
-  | { result?: never; error: { code: ErrorCode; message: string } };
+  | { result?: never; error: { code: DispatchErrorCode; message: string } };
 
-const failure = (code: ErrorCode) => ({
+const failure = (code: DispatchErrorCode) => ({
   error: { code, message: errorMessages[code] },
 });
 
 export function createReadDispatcher(
-  definitions: readonly Command[],
-  scope: ProjectScope,
+  definitions: readonly McpReadCommand[],
+  scope: McpProjectScope,
   allowedNames?: readonly string[],
 ) {
-  const allowed = new Map<string, Command>();
+  const allowed = new Map<string, McpReadCommand>();
   const names = new Set(allowedNames);
   for (const command of definitions) {
     if (

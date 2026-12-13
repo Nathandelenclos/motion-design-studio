@@ -63,4 +63,5 @@ refuses to start if a supplied allowlist is invalid or names an unavailable comm
 Keep provider credentials out of the client's MCP configuration. The read tools use project
 data and require no provider credentials. Keep secrets out of authored script text, which
 the server reads as project data. The server sends invocation outcomes to stderr for the
-client's logs. Stdout carries MCP messages.
+client's logs. Stdout carries MCP messages. A message over 1 MiB produces a stderr diagnostic
+and a non-zero exit status when the client closes stdin. Other messages still receive responses.
