@@ -70,23 +70,29 @@ GitHub blocks `pull_request_target` by default on public repositories since 2 De
 
 #### Risk gate
 
-A risky PR passes `risk-gate` only when the protected workflow has recorded a valid approval for its current revision and risk metadata; the `human-approved` label displays that approval. A PR is risky when it:
+A risky PR passes `risk-gate` once the protected workflow records a valid approval for its current revision and risk metadata. The `human-approved` label displays that approval. The following changes require approval.
 
-- touches `.github/**`;
-- changes agent or hook tooling in `.lefthook/**`, `.claude/**`, `.codex/**`, `.agents/**`, `.grace/**`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md` or `mise.toml`;
-- adds a code path that runs project code or shell commands (agent bridge, render workers);
-- changes how provider API keys are read, stored or sent;
-- touches the project domain or infrastructure until MDS-9 narrows the paths;
-- changes test, coverage or lint configuration;
-- changes release or dependency configuration, including `tsdown.config.*` and `.pnpmfile.cjs`, outside the verified Dependabot exception;
-- deletes a test file;
-- declares a breaking change (`type!:` or `BREAKING CHANGE:`).
+| Rule | Detection |
+| --- | --- |
+| Workflows | `.github/**` |
+| Agent, hook and tool configuration | At any depth, `.lefthook/`, `.claude/`, `.codex/`, `.agents/`, `.grace/`, `.mcp.json`, `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `.tool-versions`, Lefthook YAML, TOML, JSON and JSONC files including `lefthook-local.yml`, mise TOML variants including `.mise.toml` and `mise.*.toml`, and the `mise/`, `.mise/` and `.config/mise/` directories |
+| Code or shell execution | New code paths that run project code or shell commands, including agent bridge and render workers |
+| Provider API keys | Changes to how keys are read, stored or sent |
+| Project format | Project domain or infrastructure changes until MDS-9 narrows the paths |
+| Test, coverage and lint configuration | Configuration changes, including nested `biome.json` and `biome.jsonc` |
+| Release and dependencies | Configuration changes including `tsdown.config.*` and `.pnpmfile.cjs`. For the npm minor and patch exception, every PR commit must have `dependabot[bot]` as both GitHub author and committer, with a GitHub-verified signature. |
+| Test deletion | Deletion of a test file |
+| Breaking change | A title or commit with `type!:`, or a breaking-change footer |
+
+Path rules are case-insensitive. [ADR-0012](../adr/0012-tighten-risk-gate-controls-before-rollout.md) records the changes to the risk rules and approval procedure.
 
 A PR declares a breaking change when its title has `!` before the colon (`feat!:`, `feat(api)!:`), when its body has a `BREAKING CHANGE:` or `BREAKING-CHANGE:` footer at the start of a line, or when one of its commits has either. `risk-gate` checks PR metadata and the effective squash title and body, including auto-merge overrides. An incomplete file list, an unreadable patch or more than 250 commits fails the gate until the maintainer approves. A pure rename can be classified from its paths. Unknown squash defaults still block evaluation.
 
-The maintainer explicitly approves the PR number, the reviewed head SHA, the base ref and SHA, and the reviewed risk metadata. The approval covers the head shown when the maintainer applies the label. Immediately before labelling, compare the current head SHA with the one reviewed and review any new commits before approving. Only the protected `risk-gate` workflow may record that approval; `human-approved` displays it. A missing, revoked or mismatched record blocks the merge, so new commits, a rebase, a new base or edited risk metadata require a new approval. `risk-gate` becomes a required check only after the dry run of [ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md) succeeds. Until then, only the maintainer starts a merge, by merging a reviewed pull request or enabling auto-merge on it; agents do not enable auto-merge themselves. During rollout, `dependabot-auto-merge` may merge a verified Dependabot npm minor or patch update only after required checks pass and only if GitHub enforces the verified head SHA at merge time (the auto-merge request carries the expected head commit). Otherwise, the maintainer merges it. Deleting a test file triggers `risk-gate`; `test-guard` permits it only with a valid recorded approval for the current revision. Anyone with write access to the repository can still forge the label (MDS-51).
+The maintainer explicitly approves the PR number, the reviewed head SHA, the base ref and SHA, and the reviewed risk metadata. Approval stays bound to the exact reviewed head SHA. Immediately before labelling, compare the current head SHA with the reviewed SHA. The workflow verifies the head in the label event against the live head. Before a manual merge, confirm that the recorded approval covers the reviewed SHA. A mismatch requires review and fresh approval. Only the protected `risk-gate` workflow may record that approval; `human-approved` displays it. A missing, revoked or mismatched record blocks the merge, so new commits, a rebase, a new base or edited risk metadata require a new approval. `risk-gate` becomes a required check only after the dry run of [ADR-0004](../adr/0004-merge-pull-requests-autonomously-behind-a-risk-gate.md) succeeds. Until then, only the maintainer starts a merge, by merging a reviewed pull request or enabling auto-merge on it; agents do not enable auto-merge themselves. During rollout, `dependabot-auto-merge` may merge a verified Dependabot npm minor or patch update only after required checks pass and only if GitHub enforces the verified head SHA at merge time (the auto-merge request carries the expected head commit). Otherwise, the maintainer merges it. Deleting a test file triggers `risk-gate`; `test-guard` permits it only with a valid recorded approval for the current revision. Anyone with write access to the repository can still forge the label (MDS-51).
 
 The workflow checks out the protected `main` SHA and reads PR data through the GitHub API. For an owner label event it writes an immutable Actions artifact named `risk-approval-v1-<pr>-<sha256>`. Its name binds the repository, PR number, head and base, GitHub's test merge SHA, PR and effective squash title and body, rule matches and latest label event ID. The reader verifies the artifact's workflow path, event, repository and head through the Actions API. Removing the label revokes the approval. Expiry or deletion of the artifact requires a fresh approval. The workflow cleans up stale labels after evaluation and revisits open PRs on pushes to `main`, hourly, and on manual dispatch.
+
+An owner label can be removed before its approval artifact is visible. A sweep or an evaluation already running can see the label before the labelled-event run uploads the artifact. The publish step can see the same condition if the artifact list lags behind the upload. The evaluation blocks the PR and can remove the label. If this happens, wait for the runs to finish, verify the reviewed head SHA and apply the label again.
 
 The workflow publishes the `risk-gate` commit status on the verified test merge SHA. The status is an asynchronous GitHub signal. A label or metadata change can leave the prior status visible until GitHub runs the workflow. A ruleset can select the GitHub Actions app as a status source. That setting authenticates the app identity and gives no guarantee about the workflow path. Keep the rollout manual unless the dry run establishes both source enforcement and immediate invalidation. Before a manual squash, verify the current risk-gate result and use the exact title and body that were reviewed.
 
@@ -94,7 +100,15 @@ The workflow publishes the `risk-gate` commit status on the verified test merge 
 
 ##### Post-merge dry run
 
-Use disposable PRs in a public test repository with the workflow on its protected default branch. Apply the Actions event policies in the rollout PR. Use a disposable ruleset to exercise the required `risk-gate` context. Check the ruleset and the result GitHub uses:
+Use disposable PRs in a public test repository with the workflow on its protected default branch. Apply the Actions event policies in the rollout PR. Use a disposable ruleset to exercise the required `risk-gate` context.
+
+Verify these platform assumptions first, with the permissions and events used in production.
+
+1. With the workflow's `GITHUB_TOKEN`, read the repository API and check for `allow_squash_merge`, `squash_merge_commit_title` and `squash_merge_commit_message`. Repeat with the token used by `test-guard` on a fork PR. [Get a repository](https://docs.github.com/en/rest/repos/repos#get-a-repository)
+2. Publish `risk-gate` on the test merge SHA and verify that `gate`, `pr-title`, `gitleaks` and `osv-scan` on the head SHA still satisfy the disposable ruleset. Inspect the merge box and record the SHA GitHub evaluates. [Required status checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks#conflicts-between-head-commit-and-test-merge-commit)
+3. Read the owner-label `pull_request_target` run from the Actions API. Compare its `head_sha` to the PR head and verify that the approval reader finds the record. [Get a workflow run](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run)
+
+Check the ruleset and the result GitHub uses.
 
 ```sh
 repo=OWNER/TEST_REPO
@@ -117,7 +131,7 @@ gh api "repos/$repo/actions/artifacts" \
 - [ ] With an approved risky PR, edit the title with `gh pr edit "$pr" -R "$repo" --title 'fix: update reviewed title'` and edit the body with `gh pr edit "$pr" -R "$repo" --body 'Updated review text'` in separate probes. Check immediate invalidation at the same head SHA.
 - [ ] On a routine PR, introduce a breaking footer without a commit using `gh pr edit "$pr" -R "$repo" --body 'BREAKING CHANGE: dry run'`. Verify the original passing result no longer satisfies the requirement immediately.
 - [ ] On a disposable PR with a separate required check deliberately held, have the maintainer enable a squash request with `gh pr merge "$pr" -R "$repo" --auto --squash --subject 'fix: reviewed squash' --body 'Reviewed body'`. Apply owner approval and verify it. Disable auto-merge with `gh pr merge "$pr" -R "$repo" --disable-auto`, then repeat with a changed subject or body. Verify that neither change can use the earlier approval. Inspect the live `autoMergeRequest` with `gh pr view "$pr" -R "$repo" --json autoMergeRequest`. Disable auto-merge before removing the held check.
-- [ ] Review the head of a risky PR, then push a commit just before the maintainer applies the label. Read the current head SHA and compare it with the reviewed SHA. Withhold the label when they differ, verify the gate still blocks the PR, then review the new head and verify that approval applies to that SHA.
+- [ ] Review the head of a risky PR, then push a commit just before the maintainer applies the label. Read the current head SHA and compare it with the reviewed SHA. Withhold the label when they differ and verify the gate still blocks the PR. Review the new head, then verify that the recorded approval applies to the SHA you reviewed.
 - [ ] In a disposable test repository, open the manual squash confirmation for an approved risky PR and change the squash title. Record whether GitHub still offers to merge with the existing approval. Cancel, restore the reviewed title and verify that the confirmation matches the reviewed title and body.
 - [ ] Confirm an approved test deletion passes `test-guard` and the same deletion fails once approval is revoked.
 

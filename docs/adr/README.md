@@ -7,7 +7,7 @@ One file per durable decision that is costly to undo: `docs/adr/NNNN-title-in-ke
 | [0001](0001-build-on-node-typescript-and-remotion-in-one-npm-package.md) | Build on Node, TypeScript and Remotion in one npm package | Accepted |
 | [0002](0002-organize-code-in-bounded-contexts-with-clean-layers.md) | Organize code in bounded contexts with clean layers | Accepted |
 | [0003](0003-store-projects-as-json-data-and-tsx-scenes.md) | Store projects as JSON data and TSX scenes | Accepted |
-| [0004](0004-merge-pull-requests-autonomously-behind-a-risk-gate.md) | Merge pull requests autonomously behind a risk gate | Accepted |
+| [0004](0004-merge-pull-requests-autonomously-behind-a-risk-gate.md) | Merge pull requests autonomously behind a risk gate | Accepted, amended by [ADR-0012](0012-tighten-risk-gate-controls-before-rollout.md) |
 | [0005](0005-require-up-to-date-branches-with-auto-merge.md) | Require up-to-date branches with auto-merge | Accepted |
 | [0006](0006-host-the-studio-in-a-custom-spa-with-a-preview-compiled-by-rspack.md) | Host the studio in a custom SPA with a preview compiled by Remotion's Rspack bundler | Accepted |
 | [0007](0007-expose-commands-to-the-studio-through-a-loopback-api-with-a-launch-token.md) | Expose commands to the studio through a loopback API with a per-launch token | Accepted |
@@ -15,6 +15,7 @@ One file per durable decision that is costly to undo: `docs/adr/NNNN-title-in-ke
 | [0009](0009-define-commands-once-in-the-catalog.md) | Define commands once in the catalog | Accepted |
 | [0010](0010-bake-physics-with-rapiers-deterministic-build-and-replay-it-by-frame.md) | Bake physics with Rapier's deterministic build and replay it by frame | Accepted |
 | [0011](0011-synthesize-openai-narration-over-the-realtime-api-on-nodes-built-in-websocket.md) | Synthesize OpenAI narration over the Realtime API on Node's built-in WebSocket | Accepted |
+| [0012](0012-tighten-risk-gate-controls-before-rollout.md) | Tighten risk gate controls before rollout | Accepted |
 
 ## Lifecycle
 
