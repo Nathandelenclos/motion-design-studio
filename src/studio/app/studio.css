@@ -68,6 +68,8 @@
   --color-focus: #ffcf76;
   --color-danger: #ffabb5;
   --color-warning: #ffd082;
+  --color-success: #89e0b0;
+  --color-info: #9ad8ff;
 }
 
 :root[data-appearance="light"] {
@@ -93,6 +95,8 @@
   --color-focus: #7a3d00;
   --color-danger: #a42b42;
   --color-warning: #7b4200;
+  --color-success: #17613d;
+  --color-info: #175a85;
 }
 
 @media (prefers-color-scheme: light) {
@@ -119,6 +123,8 @@
     --color-focus: #7a3d00;
     --color-danger: #a42b42;
     --color-warning: #7b4200;
+    --color-success: #17613d;
+    --color-info: #175a85;
   }
 }
 
@@ -258,6 +264,62 @@ a.primary:where(:hover) {
   background: var(--color-panel);
   border-bottom: 1px solid var(--color-divider);
 }
+#studio:has(.studio-rail) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto 1fr;
+  min-height: 100dvh;
+}
+.studio-rail {
+  grid-row: 1 / 4;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-inline-end: 1px solid var(--color-divider);
+}
+.studio-rail a {
+  padding: var(--space-2);
+  border-inline-start: var(--focus-width) solid transparent;
+  text-decoration: none;
+}
+.studio-rail a:where(:hover, [aria-current]) {
+  background: var(--color-selected);
+}
+.studio-rail a:where([aria-current]) {
+  border-color: var(--color-selection);
+  font-weight: var(--weight-strong);
+}
+.palette-trigger {
+  flex: 1 1 16rem;
+  justify-content: space-between;
+  gap: var(--space-2);
+  text-align: start;
+  background: var(--color-canvas);
+}
+.palette-trigger:hover { background: var(--color-raised); }
+.agent-pill {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-lg);
+  color: var(--color-info);
+  background: var(--color-raised);
+}
+.budget-gauge {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  font-family: var(--font-time);
+  font-variant-numeric: tabular-nums;
+}
+.budget-gauge meter {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--space-7);
+}
+.budget-gauge meter::-webkit-meter-bar { background: var(--color-raised); border: 1px solid var(--color-border); }
+.budget-gauge meter::-webkit-meter-optimum-value { background: var(--color-success); }
+.budget-gauge meter::-moz-meter-bar { background: var(--color-success); }
 .project-bar nav {
   font-weight: var(--weight-strong);
 }
@@ -280,6 +342,7 @@ a.primary:where(:hover) {
 .project-page {
   max-width: var(--layout-content);
 }
+#studio:has(.studio-rail) main { width: 100%; max-width: none; }
 .panel {
   padding: var(--space-4);
   background: var(--color-panel);
@@ -465,6 +528,16 @@ dialog::backdrop {
 @media (pointer: coarse) {
   :root {
     --target: 2.75rem;
+  }
+}
+
+@media (max-width: 36rem) {
+  #studio:has(.studio-rail) { display: block; }
+  .studio-rail {
+    flex-direction: row;
+    flex-wrap: wrap;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--color-divider);
   }
 }
 

@@ -4,16 +4,16 @@ import { StudioErrorBoundary } from "./error-boundary.js";
 import { VideoWorkspace } from "./preview/index.js";
 import type { ChangeDraft, ScriptDrafts } from "./script/index.js";
 import { ProjectHome } from "./project-home/index.js";
+import {
+  BudgetGauge,
+  PrimaryAction,
+  readRoute,
+  shellAction,
+  ShellEmptyState,
+  StudioRail,
+  useStudioShell,
+} from "./shell/index.js";
 import { CommandPaletteButton, StudioUndoControls, UndoFeedback } from "./undo/index.js";
-
-function currentVideo() {
-  const value = location.hash.match(/^#video\/(.+)$/)?.[1];
-  try {
-    return value && decodeURIComponent(value);
-  } catch {
-    return;
-  }
-}
 
 function AppearanceMenu({ client }: { client: StudioClient }) {
   const [appearance, setAppearance] = useState<Appearance>("dark");
@@ -101,7 +101,7 @@ function Shortcuts() {
           <dd>Shuttle backward, pause, or shuttle forward</dd>
         </dl>
         <form method="dialog">
-          <button type="submit">Close</button>
+          <button className="primary" type="submit">Close</button>
         </form>
       </dialog>
     </>
@@ -111,7 +111,8 @@ function Shortcuts() {
 const noDrafts: ScriptDrafts = new Map();
 
 export function Studio({ client }: { client: StudioClient }) {
-  const [selected, setSelected] = useState(currentVideo);
+  const [route, setRoute] = useState(() => readRoute(location.hash));
+  const { screen, videoId } = route;
   const [revision, setRevision] = useState(0);
   const [commentsRevision, setCommentsRevision] = useState(0);
   const [{ project, openVideos }, setProject] = useState<{ project?: Project; openVideos: Video[] }>({
@@ -133,35 +134,45 @@ export function Studio({ client }: { client: StudioClient }) {
   }, []);
   const [failure, setFailure] = useState("");
   const [connection, setConnection] = useState<ConnectionState>("connected");
+  const video = openVideos.find(({ id }) => id === videoId);
+  const firstVideo = project?.videos[0];
+  const { budget, nextStep, lastVideo, agentStatus, setAgentStatus, refreshShell } = useStudioShell(
+    client, video ? route : undefined, project, commentsRevision,
+  );
 
   const refreshDocument = useCallback((path: string) => {
     if (path.endsWith("/comments.json")) setCommentsRevision((value) => value + 1);
-    else setRevision((value) => value + 1);
-  }, []);
+    else {
+      setRevision((value) => value + 1);
+      refreshShell();
+    }
+  }, [refreshShell]);
 
   useEffect(() => {
-    const change = (event: HashChangeEvent) => {
-      if (location.hash === "#main") {
-        history.replaceState(history.state, "", new URL(event.oldURL).hash || location.pathname);
-        return;
-      }
-      setSelected(currentVideo());
-    };
+    const change = () => setRoute(readRoute(location.hash));
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
   useEffect(() => {
     const controller = new AbortController();
+    let initialChange = true;
     void client.watch(
       controller.signal,
       (event) => {
         if (event === "comments") setCommentsRevision((value) => value + 1);
-        else setRevision((value) => value + 1);
+        else {
+          setRevision((value) => value + 1);
+          if (!initialChange) refreshShell();
+        }
+        initialChange = false;
       },
-      setConnection,
+      (state) => {
+        if (state === "reconnecting") initialChange = false;
+        setConnection(state);
+      },
     );
     return () => controller.abort();
-  }, [client]);
+  }, [client, refreshShell]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: File events and Retry trigger a fresh project read.
   useEffect(() => {
     const controller = new AbortController();
@@ -188,25 +199,39 @@ export function Studio({ client }: { client: StudioClient }) {
     return () => controller.abort();
   }, [client, revision]);
 
-  const video = openVideos.find(({ id }) => id === selected);
+  const action = project && shellAction(screen, video?.id, lastVideo, firstVideo, nextStep);
+  const retry = () => setRevision((value) => value + 1);
   return (
     <StudioUndoControls client={client} onRestored={refreshDocument}>
-      <a className="skip" href="#main">
+      {/* biome-ignore lint/a11y/useValidAnchor: This skip link navigates within the current route. */}
+      <a className="skip" href="#main" onClick={(event) => {
+        event.preventDefault();
+        const main = document.getElementById("main");
+        main?.focus({ preventScroll: true });
+        main?.scrollIntoView();
+      }}>
         Skip to main content
       </a>
+      <StudioRail screen={screen} lastVideo={lastVideo?.id} />
       <header id="project" className="project-bar">
-        <nav aria-label="Project">
-          <a href="#project" aria-current={selected ? undefined : "page"}>
-            Project Home
-          </a>
+        <nav aria-label="Breadcrumb">
+          {project && <><a href="#project">{project.name}</a> <span aria-hidden="true">/</span> </>}
+          <span aria-current="page">{video?.title ?? screen}</span>
         </nav>
+        <CommandPaletteButton />
+        <span className="agent-pill" role="status" aria-label="Agent">
+          {video ? agentStatus?.videoId === video.id ? agentStatus.label : "Connecting…" :
+            firstVideo ? "Agent available in Video" : "No video selected"}
+        </span>
+        <BudgetGauge budget={budget} />
+        {failure && !project ? <button className="primary" type="button" onClick={retry}>Retry</button> :
+          action && <PrimaryAction action={action} />}
         <div className="bar-controls">
           <AppearanceMenu client={client} />
           <Shortcuts />
-          <CommandPaletteButton />
         </div>
       </header>
-      <UndoFeedback />
+      <div><UndoFeedback /></div>
       <main id="main" tabIndex={-1} className={video ? "video-page" : "project-page"}>
         {connection === "reconnecting" && <p role="status">Reconnecting to project changes…</p>}
         {connection === "expired" && (
@@ -218,9 +243,7 @@ export function Studio({ client }: { client: StudioClient }) {
         {failure && (
           <section className="panel" aria-label="Project error">
             <p role="alert">{failure}</p>
-            <button type="button" onClick={() => setRevision((value) => value + 1)}>
-              Retry
-            </button>
+            {project && <button type="button" onClick={retry}>Retry</button>}
           </section>
         )}
         {project && video ? (
@@ -240,10 +263,14 @@ export function Studio({ client }: { client: StudioClient }) {
               client={client}
               drafts={draftsByVideo.get(video.id) ?? noDrafts}
               changeDraft={changeDraft}
+              onAgentStatus={setAgentStatus}
+              onAgentFinished={refreshShell}
             />
           </StudioErrorBoundary>
         ) : project ? (
-          <ProjectHome project={project} />
+          screen === "Render" || screen === "Settings" ? (
+            <ShellEmptyState screen={screen} />
+          ) : <ProjectHome project={project} chooser={screen === "Video"} />
         ) : (
           !failure && <p role="status">Loading project…</p>
         )}

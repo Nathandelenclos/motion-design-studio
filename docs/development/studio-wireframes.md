@@ -4,7 +4,7 @@ Brackets mark controls. The bold action described below each wireframe gets the 
 
 Use coral for the active view's primary action or the confirmation action in an open dialog. Blue marks current navigation, the selected scene, the scrubber and the playhead. Pair current items with an outline or marker. Violet identifies labelled agent content. The panel, row and clip lines shown below are structural dividers. Buttons and fields retain contrasting outlines.
 
-The MDS-66 project bar reads the project's spent amount and budget through `studio-budget` via the authenticated Studio client. For example, `{ "spent": 240000, "budget": 1000000, "currency": "USD" }` displays **$0.24 / $1.00**. When `budget` is `null`, show **No budget set**. A configured zero displays as $0.
+Home, Video, Render and Settings share a navigation rail and top bar. The bar shows the breadcrumb, **Ask the agent or run a command… ⌘K**, agent state and the budget. A spend of 240,000 USD millionths against a limit of 1,000,000 displays **$0.24 / $1.00** with a meter. The Render and Settings placeholders offer **Back to video** or **Back to Home**.
 
 Use Geist for the Studio UI, with 20 px page titles, 16 px section headings, 14 px body text and controls, 13 px secondary labels and 11 px captions at the default root size. Use weight 400 for regular text and 600 for emphasis. Use Geist Mono with tabular figures for frame, time and cost readouts. The project Theme controls typography inside the preview.
 
@@ -12,7 +12,7 @@ Use Geist for the Studio UI, with 20 px page titles, 16 px section headings, 14 
 
 ```text
 +-----------------------------------------------------------------------+
-| [Project Home]  [Render Queue]                  [Dark v]  [Shortcuts] |
+| Launch Film / Home   [⌘K]   Agent available in Video   [Choose a video] |
 +-----------------------------------------------------------------------+
 | Launch Film                                                           |
 |                                                                       |
@@ -22,7 +22,7 @@ Use Geist for the Studio UI, with 20 px page titles, 16 px section headings, 14 
 +-----------------------------------------------------------------------+
 ```
 
-**Open video** on the selected row resumes work. Other video links stay secondary. Include the video title in each **Open video** accessible name. With no videos, use the list region for “Create the first video with your agent” and **Copy prompt**.
+**Continue [video title]** resumes the last explicitly opened video in this session. **Choose a video** opens the list when there is no video to resume. Each secondary **Open video** link includes the title in its accessible name. An empty project offers **Copy prompt**.
 
 Project Home cards (MDS-73) use the per-video `studio-video-status` response for labels such as **Script ready**, **Voice stale**, or **Not rendered**.
 
@@ -30,7 +30,7 @@ Project Home cards (MDS-73) use the per-video `studio-video-status` response for
 
 ```text
 +---------------------------------------------------------------------------------------+
-| [Project Home]  Launch Teaser          [Render Queue] [Dark v] [Shortcuts]            |
+| Launch Film / Launch Teaser             [⌘K]   Ready   $0.24 / $1.00   [Review script] |
 +-----------------+---------------------------------------------------+-----------------+
 | Videos          | Preview                              16:9  30 fps | Inspector       |
 | [Launch Teaser] | +-----------------------------------------------+ | [Details]       |
@@ -50,7 +50,7 @@ Project Home cards (MDS-73) use the per-video `studio-video-status` response for
 
 **Review script** is primary when the script is the next step. Playback and seeking stay available alongside review. The inspector's Comments view shows the start and end frames, comment text and status and can open a comment at its pinned frame. A preview error replaces the frame area with its status and recovery action. The transport shows when the preview is reloading or unavailable.
 
-The planned workspace shell (MDS-66) uses `nextStep` from `studio-video-status` to choose the primary pipeline action. If `nextStep` is `null`, the pipeline has no pending step.
+The shell uses `nextStep` from `studio-video-status` to choose the primary action. Voice and music lead to the agent request, review leads to Comments and render opens the Render screen. **Review video** focuses the preview while status is loading or unavailable, or when all five reported steps are ready.
 
 ## Script review
 

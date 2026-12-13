@@ -11,16 +11,16 @@ const explanations = {
   "invalid-video-script": "The video script is missing or invalid.",
 } satisfies Record<Project["errors"][number]["code"], string>;
 
-export function ProjectHome({ project }: { project: Project }) {
+export function ProjectHome({ project, chooser = false }: { project: Project; chooser?: boolean }) {
   const [copy, setCopy] = useState("");
   return (
     <>
-      <h1>{project.name}</h1>
+      <h1>{chooser ? "Choose a video" : project.name}</h1>
       <section className="panel" aria-labelledby="videos">
-        <h2 id="videos">Videos</h2>
+        <h2 id="videos" tabIndex={-1}>Videos</h2>
         {project.videos.length ? (
           <ul className="video-list">
-            {project.videos.map((video, index) => (
+            {project.videos.map((video) => (
               <li key={video.id}>
                 <span>
                   <strong>{video.title}</strong>
@@ -29,7 +29,7 @@ export function ProjectHome({ project }: { project: Project }) {
                   </small>
                 </span>
                 <a
-                  className={index === 0 ? "primary button" : "button"}
+                  className="button"
                   href={`#video/${encodeURIComponent(video.id)}`}
                   aria-label={`Open video ${video.title}`}
                 >
@@ -44,7 +44,7 @@ export function ProjectHome({ project }: { project: Project }) {
             <p>Create the first video with your agent.</p>
             <button
               type="button"
-              className="primary"
+              className={chooser ? undefined : "primary"}
               onClick={async () => {
                 try {
                   await navigator.clipboard.writeText(

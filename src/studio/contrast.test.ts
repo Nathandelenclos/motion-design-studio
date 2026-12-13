@@ -57,6 +57,8 @@ describe("Studio design tokens", () => {
           "agent-hover",
           "danger",
           "warning",
+          "success",
+          "info",
         ]) {
           expect(
             contrast(tokens[content], tokens[surface]),
@@ -93,6 +95,8 @@ describe("Studio design tokens", () => {
         ["waveform", "text", "raised"],
         ["ducking hatching", "muted", "raised"],
         ["ducking legend", "muted", "panel"],
+        ["budget fill", "success", "raised"],
+        ["budget outline", "border", "panel"],
       ]) {
         expect(contrast(tokens[ink], tokens[surface]), graphic).toBeGreaterThanOrEqual(3);
       }

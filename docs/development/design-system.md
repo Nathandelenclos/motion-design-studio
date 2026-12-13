@@ -10,13 +10,13 @@ Use this guide for the studio shell, preview, timeline, comments, script and ren
 
 ## Layout and hierarchy
 
-A project bar links to Project Home and Render Queue and holds the appearance and shortcut controls. On the video workspace, video navigation sits left, the preview and its transport sit in the center, the timeline sits below the preview and the inspector sits right. The inspector hosts details and frame comments. Keep timeline labels visible while the time axis scrolls. Preserve the video's aspect ratio with letterboxing and put controls on solid studio surfaces.
+The viewport-height shell has a left rail for Home, Video, Render and Settings. On narrow screens the rail sits above the top bar. The top bar shows the project and screen or video, the command palette trigger, the agent state, the budget and the primary navigation or focus action. An empty Home keeps **Copy prompt** in the empty state. Appearance and Shortcuts are available in the top bar. Dividers mark the shell boundaries. The video workspace keeps its preview, transport, timeline, script and inspector. Preserve the video's aspect ratio with letterboxing and put controls on solid studio surfaces.
 
-For the MDS-66 project bar budget gauge, call `readBudget()` on the Studio client. The authenticated `studio-budget` command returns `spent` and `budget` as integer USD millionths and `currency` as `"USD"`. Format the amounts as dollars. Show **No budget set** when `budget` is `null` and display a configured zero budget as $0. The spent amount comes from recorded costs. Open reservations count toward spending authorization separately.
+The top bar calls `readBudget()` on startup, after project changes and reconnects, and when an agent run finishes. Format the recorded spend and limit in dollars. A positive limit uses a meter capped at 100%, with actual spend in the readout. Show **No budget set** for a null limit, **$0** for a configured zero limit and **Budget unavailable** if the read fails. Open reservations count toward spending authorization separately.
 
 Use grid columns above `--layout-wide`. Under that width, stack navigation, preview and transport, timeline, then inspector in reading order. Give the preview the flexible width and let panels and controls wrap. At 320 CSS px, keep page controls within the viewport and confine horizontal scrolling to inherently two-dimensional content such as the timeline. Keep keyboard focus clear of sticky headers and tracks.
 
-Give each screen one accent-filled action for the next available step. Place secondary actions close to the objects they affect. Use type weight and spacing to group content and keep advanced settings in a labeled disclosure.
+Give each screen one coral primary action for the next available step. In an open modal, use its primary action. Place secondary actions close to the objects they affect. Use type weight and spacing to group content and keep advanced settings in a labeled disclosure.
 
 | Token | Value | Use |
 | --- | --- | --- |
@@ -102,6 +102,9 @@ Keep transitions under 300 ms. Transition opacity or transforms to clarify an in
 | Primitives | Button, link, field, label, icon, status | Experimental | Default, hover, pressed or selected as applicable, focus-visible and unavailable. Give unavailable actions a nearby reason and recovery when possible. Keep status text readable |
 | Control groups | Frame/time entry, transport, field with error, comment marker, job progress, empty state | Experimental | A shared label and adjacent feedback. Fields show invalid input and preserve the draft. Transport shows playing, paused or unavailable. Progress shows a value when known, otherwise a textual phase. Comment marker: open, resolved, selected, focus-visible |
 | Regions | Video list, preview with transport, timeline, inspector, script form, render job list, confirmation dialog, command palette | Experimental | Reuse header, content and action slots where regions share a layout. Each data region shows initial loading, ready, empty and recoverable error. Pending writes, stale data and reconnecting jobs have their own labeled states |
+| Region | Studio rail | Experimental | Home, Video, Render and Settings are always available. The active link marks the current page. Video opens the most recently viewed video if it is still listed, or the chooser |
+| Region | Studio top bar | Experimental | Breadcrumb follows the current screen or video. The primary action follows the current pipeline step and keeps its label during a status refresh. Loading and empty Home have no header action. A project read error offers Retry |
+| Control group | Budget gauge | Experimental | Shows loading, unavailable, spent without a limit, spent with a zero limit, or spent with a meter for a positive limit. Unavailability is announced as a status. The meter caps at 100% and the amount shows the actual spend |
 | Templates | Project home, video workspace, script review, render queue | Experimental | Use the same placement and labels for the same action at each scope. See the [wireframes](studio-wireframes.md) |
 | Region | Timeline | Experimental | Scene and marker buttons seek when the preview is ready. The current scene has an underline. Comments pinned to the same start frame share a marker. Audio clips show their waveform or report its loading or unavailable state. Music uses hatching during ducked intervals. Follow playhead starts enabled and preserves keyboard focus |
 | Screen examples | Populated project and video, empty project, empty script and render queue | Experimental | Exercise a 200-character video title, long localized labels, empty lists and 100-item lists before marking a component stable. Exercise these command palette states: match, no match with Clear search, reopen with an empty query |
@@ -121,7 +124,7 @@ Use this guide as the component reference. All components listed above are exper
 
 Use **Ready** for `fresh`, **Stale** for `stale`, and **Missing** for `missing`. Labels can name the stage, such as **Script ready**, **Voice stale**, or **Not rendered**.
 
-Request `studio-video-status` for one video when its pipeline status is needed. Receipt verification can hash source and media files, so the project list keeps this read on demand. The response reports script, voice, music, review and render in that order. A stage is missing if any of its items are missing. Otherwise it is stale if any item is stale. Use `nextStep` from the response for the planned primary action. It identifies the first stage that needs work and is `null` when all five are ready.
+Request `studio-video-status` for the open video on demand. Receipt verification can hash source and media files. The response reports script, voice, music, review and render in that order. A stage is missing if any item is missing. Otherwise it is stale if any item is stale. The primary action uses `nextStep` to navigate or focus a control. When `nextStep` is null, those five stages are ready. Captions, timing, physics and ducking can still be stale.
 
 ### Confirm exact effects
 

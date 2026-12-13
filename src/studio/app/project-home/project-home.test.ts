@@ -37,4 +37,32 @@ describe("Project Home", () => {
     expect(html).toContain("No videos yet");
     expect(html).toContain("Copy prompt");
   });
+
+  it("gives the empty chooser a next step", () => {
+    const html = renderToStaticMarkup(
+      createElement(ProjectHome, {
+        project: { name: "Kitchen demo", videos: [], errors: [] },
+        chooser: true,
+      }),
+    );
+    expect(html).toContain("Choose a video");
+    expect(html).toContain("No videos yet");
+    expect(html).toContain("Copy prompt");
+  });
+
+  it.each([false, true])("shows the errors when all videos are invalid (chooser: %s)", (chooser) => {
+    const html = renderToStaticMarkup(
+      createElement(ProjectHome, {
+        project: {
+          name: "Kitchen demo",
+          videos: [],
+          errors: [{ code: "invalid-video-json", path: "videos/invalid/video.json" }],
+        },
+        chooser,
+      }),
+    );
+    expect(html).toContain("The video file is not valid JSON.");
+    expect(html).not.toContain("No videos yet");
+    expect(html).not.toContain("Copy prompt");
+  });
 });
