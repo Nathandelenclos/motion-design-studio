@@ -42,6 +42,10 @@ beforeEach(async () => {
 	const script = JSON.parse(await readFile(scriptPath, "utf8"));
 	script.scenes = script.scenes.slice(0, 1);
 	await writeFile(scriptPath, JSON.stringify(script));
+	const videoPath = join(directory, "video.json");
+	const video = JSON.parse(await readFile(videoPath, "utf8"));
+	delete video.musicBeds;
+	await writeFile(videoPath, JSON.stringify(video));
 	vi.mocked(bundle).mockResolvedValue("bundle");
 	vi.mocked(selectComposition).mockResolvedValue({
 		id: "example",

@@ -18,6 +18,7 @@ const scriptPath = "videos/example/script.json";
 const video = JSON.parse(readFileSync(videoPath, "utf8"));
 const script = JSON.parse(readFileSync(scriptPath, "utf8"));
 video.format = { width: 320, height: 180 };
+delete video.musicBeds;
 script.scenes = [{ ...script.scenes[0], targetDurationSeconds: 2 }];
 writeFileSync(videoPath, JSON.stringify(video));
 writeFileSync(scriptPath, JSON.stringify(script));
