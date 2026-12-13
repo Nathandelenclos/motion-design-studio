@@ -128,6 +128,24 @@ describe("init command", () => {
     expect(await read(".claude/skills/custom.md")).toBe("keep me");
   });
 
+  it("adds a missing bundled skill to an existing Claude Code skills directory", async () => {
+    await mkdir(join(project, ".claude", "skills"), { recursive: true });
+
+    expect(await runCli(["init", project, "--force", "--no-install"], output)).toBe(0);
+    expect(await read(".claude/skills/create-theme/SKILL.md")).toBe(
+      await read(".agents/skills/create-theme/SKILL.md"),
+    );
+  });
+
+  it("preserves a custom Claude Code skill with the same name as a bundled skill", async () => {
+    const skill = join(project, ".claude", "skills", "create-theme");
+    await mkdir(skill, { recursive: true });
+    await writeFile(join(skill, "SKILL.md"), "custom theme skill");
+
+    expect(await runCli(["init", project, "--force", "--no-install"], output)).toBe(0);
+    expect(await read(".claude/skills/create-theme/SKILL.md")).toBe("custom theme skill");
+  });
+
   it("creates a music library and uses its licensed loop in the example", async () => {
     expect(await runCli(["init", project, "--no-install"], output)).toBe(0);
 

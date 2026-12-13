@@ -77,12 +77,22 @@ export class NodeProjectDirectory implements ProjectDirectory {
           replace: overwrite,
         })),
       ];
+      const claudeSkills = join(directory, ".claude", "skills");
+      const existingClaudeSkills = await entry(claudeSkills);
       for (const skill of skills) {
+        const content = await readFile(join(this.bundledSkillsDirectory, skill.name, "SKILL.md"), "utf8");
         files.push({
           path: join(skill.directory, "SKILL.md"),
-          content: await readFile(join(this.bundledSkillsDirectory, skill.name, "SKILL.md"), "utf8"),
+          content,
           replace: overwrite,
         });
+        if (existingClaudeSkills?.isDirectory()) {
+          const legacyDirectory = join(".claude", "skills", skill.name);
+          if (!(await entry(join(directory, legacyDirectory)))) {
+            directories.push(legacyDirectory);
+            files.push({ path: join(legacyDirectory, "SKILL.md"), content, replace: false });
+          }
+        }
       }
 
       for (const [index, { path, content }] of files.entries()) {
@@ -95,8 +105,7 @@ export class NodeProjectDirectory implements ProjectDirectory {
       for (const path of directories) {
         await mkdir(join(directory, path), { recursive: true });
       }
-      const claudeSkills = join(directory, ".claude", "skills");
-      if (!(await entry(claudeSkills))) {
+      if (!existingClaudeSkills) {
         const target =
           process.platform === "win32" ? resolve(directory, ".agents/skills") : "../.agents/skills";
         await symlink(target, claudeSkills, "junction");

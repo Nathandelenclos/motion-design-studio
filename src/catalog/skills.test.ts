@@ -74,35 +74,35 @@ describe("user-facing skill sources", () => {
     }
   });
 
-  it.each(skills)(
-    "%s declares its name and uses shipped catalog commands",
-    async (name) => {
-      const source = await readSkill(name);
-      const frontmatter = source.match(
-        /^---\nname: ([a-z0-9]+(?:-[a-z0-9]+)*)\ndescription: ([A-Za-z][^\n]*)\n---\n/,
-      );
-      expect(frontmatter?.[1]).toBe(name);
-      expect(name.length).toBeLessThanOrEqual(64);
-      const description = frontmatter?.[2] ?? "";
-      expect(description.trim().length).toBeGreaterThan(0);
-      expect(description.length).toBeLessThanOrEqual(1024);
-      expect(description).not.toMatch(/:(?:\s|$)|\s#|\t/);
-      const examples = [...source.matchAll(shellBlock)].flatMap(([, shell]) => [
-        ...shell.matchAll(cliExample),
-      ]);
-      expect(examples.length).toBeGreaterThan(0);
-      for (const [, command, args] of examples) {
-        expect(Object.hasOwn(commands, command)).toBe(true);
-        const entry = commands[command as keyof typeof commands];
-        for (const flag of args.matchAll(/--([a-z-]+)/g)) {
-          expect(
-            Object.hasOwn(entry.cli.flags, flag[1]) ||
-              (flag[1] === "json" && entry.cli.json),
-          ).toBe(true);
-        }
+  it.each(skills)("%s declares valid skill frontmatter", async (name) => {
+    const source = await readSkill(name);
+    const frontmatter = source.match(
+      /^---\nname: ([a-z0-9]+(?:-[a-z0-9]+)*)\ndescription: ([A-Za-z][^\n]*)\n---\n/,
+    );
+    expect(frontmatter?.[1]).toBe(name);
+    expect(name.length).toBeLessThanOrEqual(64);
+    const description = frontmatter?.[2] ?? "";
+    expect(description.trim().length).toBeGreaterThan(0);
+    expect(description.length).toBeLessThanOrEqual(1024);
+    expect(description).not.toMatch(/:(?:\s|$)|\s#|\t/);
+  });
+
+  it.each(skills)("%s invokes shipped catalog commands", async (name) => {
+    const source = await readSkill(name);
+    const examples = [...source.matchAll(shellBlock)].flatMap(([, shell]) => [
+      ...shell.matchAll(cliExample),
+    ]);
+    expect(examples.length).toBeGreaterThan(0);
+    for (const [, command, args] of examples) {
+      expect(Object.hasOwn(commands, command)).toBe(true);
+      const entry = commands[command as keyof typeof commands];
+      for (const flag of args.matchAll(/--([a-z-]+)/g)) {
+        expect(
+          Object.hasOwn(entry.cli.flags, flag[1]) || (flag[1] === "json" && entry.cli.json),
+        ).toBe(true);
       }
-    },
-  );
+    }
+  });
 
   it.each([
     ["create-theme", "theme-write"],
