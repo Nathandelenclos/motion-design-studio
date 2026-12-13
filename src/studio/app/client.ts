@@ -5,6 +5,7 @@ type Commands = ReturnType<typeof composeStudio>["commands"];
 type Input<Name extends keyof Commands> = z.input<Commands[Name]["inputSchema"]>;
 type Result<Name extends keyof Commands> = Awaited<ReturnType<Commands[Name]["run"]>>;
 
+export type Settings = Result<"studio-settings">;
 export type Project = Result<"studio-project">;
 export type Video = Project["videos"][number];
 export type VideoStatus = Result<"studio-video-status">;

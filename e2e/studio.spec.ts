@@ -479,6 +479,58 @@ test("Home reads keep two slots and ignore superseded pipeline responses", async
   }
 });
 
+test("Settings retries the selected scope and ignores an obsolete response", async ({ page }) => {
+  const project = await fixture(page);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>();
+  let computerReads = 0;
+  let projectReads = 0;
+  try {
+    await page.route("**/api/commands/studio-settings", async (route) => {
+      if (route.request().postDataJSON().scope === "computer" && ++computerReads === 1) {
+        started.resolve();
+        try {
+          await release.promise;
+          await route.fulfill({ json: {
+            scope: "computer", agent: { status: "invalid" }, providers: [
+              { id: "openai", configured: false, source: null },
+              { id: "elevenlabs", configured: false, source: null },
+            ],
+          } });
+        } finally {
+          finished.resolve();
+        }
+      } else if (route.request().postDataJSON().scope === "project" && ++projectReads === 1) {
+        await route.fulfill({ status: 500, json: { message: "Internal fixture error" } });
+      } else {
+        await route.continue();
+      }
+    });
+    const main = page.getByRole("main");
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
+    await expect(main.getByRole("status")).toHaveText("Loading settings…");
+    await started.promise;
+    await main.getByRole("radio", { name: "This computer" }).press("ArrowRight");
+    await expect(main.getByRole("radio", { name: "Project" })).toBeChecked();
+    await expect(main.getByRole("status")).toHaveText("Settings unavailable.");
+    await main.getByRole("button", { name: "Retry settings" }).press("Enter");
+    await expect(main.getByRole("heading", { name: "Render defaults" })).toBeVisible();
+    release.resolve();
+    await finished.promise;
+    await expect(main.getByRole("heading", { name: "Render defaults" })).toBeVisible();
+    await expect(main.getByText("Agent settings invalid.")).toHaveCount(0);
+    expect(projectReads).toBe(2);
+
+    await main.getByRole("radio", { name: "This computer" }).click();
+    await expect(main.getByRole("heading", { name: "Providers & keys" })).toBeVisible();
+    expect(computerReads).toBe(2);
+  } finally {
+    release.resolve();
+    await project.close();
+  }
+});
+
 for (const appearance of ["Dark", "Light"]) {
   test(`audits Studio and its preview in ${appearance} appearance`, async ({ page }) => {
     const project = await fixture(page);
@@ -551,8 +603,28 @@ for (const appearance of ["Dark", "Light"]) {
         await expect(primaries).toHaveCount(1);
         expect((await new AxeBuilder({ page }).withTags(wcag).analyze()).violations).toEqual([]);
       }
-      await page.getByRole("button", { name: "Go to Appearance" }).click();
-      await expect(page.getByLabel("Appearance")).toBeFocused();
+      const settings = page.getByRole("main");
+      await expect(settings.getByRole("heading", { name: "Providers & keys" })).toBeVisible();
+      await expect(settings.getByRole("heading", { name: "Shortcuts" })).toBeVisible();
+      const computer = settings.getByRole("radio", { name: "This computer" });
+      await expect(computer).toBeChecked();
+      await computer.press("ArrowRight");
+      await expect(settings.getByRole("radio", { name: "Project" })).toBeFocused();
+      await expect(settings.getByRole("heading", { name: "Theme" })).toBeVisible();
+      await expect(settings.getByText(/fps · h264/)).toBeVisible();
+      await page.setViewportSize({ width: 320, height: 900 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+      expect((await new AxeBuilder({ page }).withTags(wcag).analyze()).violations).toEqual([]);
+      await settings.getByRole("radio", { name: "Project" }).press("ArrowLeft");
+      await expect(settings.getByRole("heading", { name: "Providers & keys" })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+      expect((await new AxeBuilder({ page }).withTags(wcag).analyze()).violations).toEqual([]);
+      const change = page.waitForRequest((request) =>
+        request.url().endsWith("/api/commands/appearance") && request.postDataJSON().appearance !== undefined);
+      const next = appearance === "Dark" ? "light" : "dark";
+      await settings.getByLabel("Color scheme").selectOption(next);
+      expect((await change).postDataJSON()).toEqual({ appearance: next });
+      await expect(page.locator("html")).toHaveAttribute("data-appearance", next);
       await page.goBack();
       await expect(page.getByRole("heading", { name: "Render", exact: true })).toBeVisible();
       await expect(page.getByRole("link", { name: "Choose a video to render" })).toHaveAttribute("href", "#video");

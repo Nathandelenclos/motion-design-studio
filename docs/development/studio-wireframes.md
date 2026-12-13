@@ -4,9 +4,9 @@ Brackets mark controls. The bold action described below each wireframe gets the 
 
 Use coral for the active view's primary action or the confirmation action in an open dialog. Blue marks current navigation, the selected scene, the scrubber and the playhead. Pair current items with an outline or marker. Violet identifies labelled agent content. The panel, row and clip lines shown below are structural dividers. Buttons and fields retain contrasting outlines.
 
-Home, Video, Render and Settings share a navigation rail and top bar. The bar shows the breadcrumb, **Ask the agent or run a command… ⌘K**, agent state, the budget and a connection pill labeled Connected, Reconnecting, Expired, or Disconnected. A spend of 240,000 USD millionths against a limit of 1,000,000 displays **$0.24 / $1.00** with a meter. The Render and Settings placeholders offer **Back to video** or **Back to Home**.
+Home, Video, Render and Settings share a navigation rail and top bar. The bar shows the breadcrumb, **Ask the agent or run a command… ⌘K**, agent state, the budget and a connection pill labeled Connected, Reconnecting, Expired, or Disconnected. A spend of 240,000 USD millionths against a limit of 1,000,000 displays **$0.24 / $1.00** with a meter. Render and Settings offer **Back to video** or **Back to Home**.
 
-**Studio options** expands within the top bar and contains the Appearance selector and the Shortcuts button. **Go to Appearance** opens the same disclosure and focuses the selector. The Shortcuts dialog returns focus to its button on Close or Escape, leaving the disclosure open.
+**Studio options** expands within the top bar and contains the Appearance selector and the Shortcuts button. The Shortcuts dialog returns focus to its button on Close or Escape, leaving the disclosure open.
 
 Project feedback stacks at the bottom right without moving the content. Reconnect and recovery are polite. Status toasts expire after 10 seconds. Expiry, disconnect and command failures are assertive. Actions wrap at narrow widths and stay keyboard accessible in the scrollable stack. Dismiss or recover from a persistent error using **Retry** for failed refreshes or **Review latest version** for undo conflicts. When the project has never loaded, the main area shows an error state and the top bar offers **Retry**.
 
@@ -107,3 +107,24 @@ The preview bar wraps in reading order. Its icons shuttle backward, step back, p
 ```
 
 **Start render** is primary when the selected video can render. The queue lives below the form and keeps results visible during other work. Include the video title in each **Cancel render** accessible name. An empty queue shows an icon, the title **No renders yet**, a note that renders appear here after they start, and **Back to video**. An output conflict opens the shared confirmation dialog with the exact file and replacement effect.
+
+## Settings
+
+```text
+Settings                                           [Back to video]
+Settings scope  (•) This computer  ( ) Project
+
+Agent                         Providers & keys
+Adapter         Codex         OpenAI        Configured · Environment
+Executable      codex-acp     ElevenLabs    Not configured
+Forwarded variables
+MCP allowlist
+
+Shortcuts                     Appearance
+Studio and preview bindings   Color scheme [Dark v]
+```
+
+Project scope shows **Spending**, **Render defaults** per video, and **Theme**.
+Cards stack on narrow screens. The scope switch supports Tab and arrow keys.
+A failed scope read offers **Retry settings**. The color scheme applies immediately
+and shares the saved preference with the top bar.

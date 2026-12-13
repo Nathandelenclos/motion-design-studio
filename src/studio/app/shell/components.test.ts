@@ -35,12 +35,9 @@ describe("Studio shell components", () => {
     expect(button).toContain('type="button">Review script</button>');
   });
 
-  it.each([
-    ["Render", "No renders yet", "Choose a video to render"],
-    ["Settings", "No project settings yet", "Go to Appearance"],
-  ] as const)("shows a title and next step in the %s empty state", (screen, title, action) => {
-    const html = renderToStaticMarkup(createElement(ShellEmptyState, { screen }));
-    expect(html).toContain(`<h2 id="shell-empty-title">${title}</h2>`);
-    expect(html).toContain(`>${action}</`);
+  it("shows a title and next step in the Render empty state", () => {
+    const html = renderToStaticMarkup(createElement(ShellEmptyState));
+    expect(html).toContain('<h2 id="shell-empty-title">No renders yet</h2>');
+    expect(html).toContain(">Choose a video to render</a>");
   });
 });

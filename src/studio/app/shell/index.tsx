@@ -28,24 +28,13 @@ export function BudgetGauge({ budget }: { budget: Budget | null | undefined }) {
   );
 }
 
-export function ShellEmptyState({ screen }: { screen: "Render" | "Settings" }) {
+export function ShellEmptyState() {
   return (
     <>
-      <h1>{screen}</h1>
+      <h1>Render</h1>
       <section className="empty" aria-labelledby="shell-empty-title">
-        <h2 id="shell-empty-title">{screen === "Render" ? "No renders yet" : "No project settings yet"}</h2>
-        {screen === "Render" ? (
-          <a className="button" href="#video">Choose a video to render</a>
-        ) : (
-          <button type="button" onClick={() => {
-            const appearance = document.getElementById("appearance");
-            const options = appearance?.closest("details");
-            if (options) options.open = true;
-            appearance?.focus();
-          }}>
-            Go to Appearance
-          </button>
-        )}
+        <h2 id="shell-empty-title">No renders yet</h2>
+        <a className="button" href="#video">Choose a video to render</a>
       </section>
     </>
   );
