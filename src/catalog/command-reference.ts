@@ -1,8 +1,8 @@
 import { commands } from "./compose.js";
-import { studioLaunchCommand } from "./studio-launch-command.js";
+import { launcherCommands } from "./launcher-commands.js";
 
 export function commandReference(): string {
-  const sections = [...Object.values(commands), studioLaunchCommand].map(({ name, description, cli }) =>
+  const sections = [...Object.values(commands), ...launcherCommands].map(({ name, description, cli }) =>
     [
       `## \`${name}\``,
       "",

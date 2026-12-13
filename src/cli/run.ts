@@ -4,7 +4,7 @@ import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 import { CommandError } from "../catalog/command.js";
 import { maxDocumentBytes } from "../catalog/application/ports/document-writer.js";
 import { type Confirm, commands, dollars, SpendingError } from "../catalog/compose.js";
-import { studioLaunchCommand } from "../catalog/studio-launch-command.js";
+import { launcherCommands, mcpLaunchCommand, studioLaunchCommand } from "../catalog/launcher-commands.js";
 import { runHelp } from "./help.js";
 import { formatCosts } from "./spending.js";
 
@@ -330,7 +330,7 @@ export async function runCli(
       stdoutIsTTY: scope.terminal?.stdoutIsTTY ?? process.stdout.isTTY,
     });
   }
-  if (name === "mcp") {
+  if (name === mcpLaunchCommand.name) {
     const { runMcp } = await import("../mcp/launch.js");
     return runMcp(commandArgs, output, scope.project ?? process.cwd());
   }
@@ -340,10 +340,9 @@ export async function runCli(
     return runHelp(
       args,
       output,
-      [
-        ...[...catalog, studioLaunchCommand].map((entry) => `  ${entry.name}  ${entry.description}`),
-        "  mcp  Start a project MCP server over stdio",
-      ].join("\n"),
+      [...catalog, ...launcherCommands]
+        .map((entry) => `  ${entry.name}  ${entry.description}`)
+        .join("\n"),
     );
   }
 

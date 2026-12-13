@@ -14,15 +14,26 @@ it("keeps the published CLI reference in sync with the command catalog", async (
   );
 });
 
-it("includes the Studio launcher documented by the CLI help", async () => {
+it.each([
+  {
+    name: "studio",
+    description: "Open the local Studio",
+    usage: "studio",
+  },
+  {
+    name: "mcp",
+    description: "Start a project MCP server over stdio",
+    usage: "mcp [--project <dir>] [--allowlist <file>]",
+  },
+])("includes the $name launcher documented by the CLI help", async ({ name, description, usage }) => {
   const output = { log: vi.fn(), error: vi.fn() };
   await expect(runCli(["--help"], output)).resolves.toBe(0);
   expect(output.log).toHaveBeenCalledWith(
-    expect.stringContaining("  studio  Open the local Studio"),
+    expect.stringContaining(`  ${name}  ${description}`),
   );
-  await expect(runCli(["studio", "--help"], output)).resolves.toBe(0);
-  expect(output.log).toHaveBeenLastCalledWith("Usage: motion-design-studio studio");
+  await expect(runCli([name, "--help"], output)).resolves.toBe(0);
+  expect(output.log).toHaveBeenLastCalledWith(`Usage: motion-design-studio ${usage}`);
   expect(commandReference()).toContain(
-    "## `studio`\n\nOpen the local Studio\n\n```sh\nmotion-design-studio studio\n```",
+    `## \`${name}\`\n\n${description}\n\n\`\`\`sh\nmotion-design-studio ${usage}\n\`\`\``,
   );
 });
