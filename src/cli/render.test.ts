@@ -124,6 +124,51 @@ describe("render command", () => {
 		);
 	});
 
+	it.each(["burn", "srt", "both"] as const)("renders with --subtitles %s", async (mode) => {
+		const scriptPath = join(directory, "script.json");
+		const script = JSON.parse(await readFile(scriptPath, "utf8"));
+		script.scenes[0].narration = "Follow the word timings.";
+		await writeFile(scriptPath, JSON.stringify(script));
+		let entry = "";
+		vi.mocked(bundle).mockImplementation(async (...[options]) => {
+			entry = await readFile(typeof options === "string" ? options : options.entryPoint, "utf8");
+			return "bundle";
+		});
+
+		expect(await runCli(["render", "example", "--subtitles", mode, "--json"], output, project)).toBe(0);
+		const result = JSON.parse(output.log.mock.lastCall?.[0]);
+		expect(result.warnings).toEqual([expect.stringContaining("Evenly spaced")]);
+		expect(output.error).toHaveBeenCalledWith(expect.stringContaining("Evenly spaced"));
+		expect(entry.includes('"burnSubtitles":true')).toBe(mode !== "srt");
+		if (mode === "burn") {
+			expect(result.subtitlesPath).toBeUndefined();
+			return;
+		}
+		expect(result.subtitlesPath).toBe("videos/example/out/example.srt");
+		expect(await readFile(join(project, result.subtitlesPath), "utf8")).toContain(
+			"1\n00:00:00,000 --> ",
+		);
+	});
+
+	it("rejects an unsupported subtitle mode before bundling", async () => {
+		expect(await runCli(["render", "example", "--subtitles", "vtt"], output, project)).toBe(2);
+		expect(bundle).not.toHaveBeenCalled();
+	});
+
+	it("chooses a common free name when a previous SRT occupies the first name", async () => {
+		const previous = join(directory, "out", "example.srt");
+		await writeFile(previous, "previous subtitles");
+		expect(await runCli(["render", "example", "--subtitles=srt", "--json"], output, project)).toBe(0);
+		expect(JSON.parse(output.log.mock.lastCall?.[0])).toMatchObject({
+			path: "videos/example/out/example-2.mp4",
+			subtitlesPath: "videos/example/out/example-2.srt",
+		});
+		expect(await readFile(previous, "utf8")).toBe("previous subtitles");
+		expect((await readdir(join(directory, "out"))).sort()).toEqual([
+			"example-2.mp4", "example-2.srt", "example.srt",
+		]);
+	});
+
 	it("uses the GIF codec saved in the video and preserves earlier exports", async () => {
 		const file = join(directory, "video.json");
 		const video = JSON.parse(await readFile(file, "utf8"));

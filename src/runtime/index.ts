@@ -8,6 +8,8 @@ import {
   staticFile,
 } from "remotion";
 import { MusicBeds } from "../mix/interface/remotion/music-beds.js";
+import type { WordTiming } from "../narration/index.js";
+import { SubtitleOverlay } from "../render/interface/remotion/subtitle-overlay.js";
 import type { VideoComposition } from "../render/index.js";
 import type { BakedPhysicsAsset } from "../staging/index.js";
 import { PhysicsRenderGate } from "../staging/interface/remotion/physics-provider.js";
@@ -27,9 +29,10 @@ export {
   type ThemeTokens,
   useTheme,
 } from "../theme/interface/remotion/theme-provider.js";
-export type { VideoComposition };
 export { decodePhysicsBake, type PhysicsBake, useBakedTransform } from "../staging/interface/remotion/physics-replay.js";
 export { loadPhysicsBakes, PhysicsBakesProvider, usePhysicsBake } from "../staging/interface/remotion/physics-provider.js";
+export type { VideoComposition, WordTiming };
+export type SceneTimingProps = { wordTimings: readonly WordTiming[] };
 export type VideoCompositionProps = { video: VideoComposition };
 
 export function useProductShot() {
@@ -63,7 +66,7 @@ function ThemedScene(
   },
   props: VideoCompositionProps,
 ) {
-  const { musicBeds, narration } = props.video;
+  const { musicBeds, narration, captions, burnSubtitles, fps } = props.video;
   const scene = createElement(
     ThemeProvider,
     { theme },
@@ -81,6 +84,7 @@ function ThemedScene(
         narration: narration ?? [],
         duckingAmount: theme.musicDucking,
       }),
+    burnSubtitles && captions && createElement(SubtitleOverlay, { captions, fps, tokens: theme.tokens }),
   );
   return physicsBakes.length > 0 ? createElement(PhysicsRenderGate, { assets: physicsBakes }, scene) : scene;
 }

@@ -50,6 +50,17 @@ async function script(...narrations: string[]) {
 	);
 }
 
+function timedHelloFixture() {
+	return elevenLabsSpeechFixture(async () => Response.json({
+		audio_base64: elevenLabsWaveBase64(),
+		alignment: {
+			characters: [..."Hello"],
+			character_start_times_seconds: [0, 0.1, 0.2, 0.3, 0.4],
+			character_end_times_seconds: [0.1, 0.2, 0.3, 0.4, 0.5],
+		},
+	}, { headers: { "character-cost": "5" } }));
+}
+
 beforeEach(async () => {
 	root = await mkdtemp(join(tmpdir(), "mds-voice-"));
 	project = join(root, "project");
@@ -83,14 +94,7 @@ describe("voice command", () => {
 		const eldrin = "6WwXjDDEMyNmFG95zycZ";
 		const talia = "OZ0L6eISlOejga3XjDFt";
 		const wordTimings = [{ word: "Hello", startSeconds: 0, endSeconds: 0.5 }];
-		const { canary, fetcher, open } = elevenLabsSpeechFixture(async () => Response.json({
-			audio_base64: elevenLabsWaveBase64(),
-			alignment: {
-				characters: [..."Hello"],
-				character_start_times_seconds: [0, 0.1, 0.2, 0.3, 0.4],
-				character_end_times_seconds: [0.1, 0.2, 0.3, 0.4, 0.5],
-			},
-		}, { headers: { "character-cost": "5" } }));
+		const { canary, fetcher, open } = timedHelloFixture();
 		const voice = composeVoice(undefined, open);
 		const scope = { project, configuration, confirm: async () => true };
 		await script("Hello", "Hello");
@@ -111,6 +115,45 @@ describe("voice command", () => {
 		const ledgerFile = await readFile(join(project, ".mds/costs.jsonl"), "utf8");
 		expect(ledgerFile.includes(canary)).toBe(false);
 		expect(ledgerFile.trim().split("\n").map((line) => JSON.parse(line).usage.credits)).toEqual([5, 5]);
+	});
+
+	it("uses measured scene timing until an edited script makes the clip stale", async () => {
+		const wordTimings = [{ word: "Hello", startSeconds: 0, endSeconds: 0.5 }];
+		const voice = composeVoice(undefined, timedHelloFixture().open);
+		await script("Hello", "Hello");
+		await voice.run({ ...input, elevenlabsVoice: "6WwXjDDEMyNmFG95zycZ" }, {
+			project, configuration, confirm: async () => true,
+		});
+		expect(await prepareVideoCompositions({ projectDirectory: project })).toMatchObject({
+			videos: [{
+				durationInFrames: 30,
+				scenes: [
+					{ from: 0, durationInFrames: 15, wordTimings },
+					{ from: 15, durationInFrames: 15, wordTimings },
+				],
+				captions: [
+					{ text: "Hello", startSeconds: 0, endSeconds: 0.5 },
+					{ text: "Hello", startSeconds: 0.5, endSeconds: 1 },
+				],
+			}],
+		});
+		await script("Hello", "New line");
+		expect(await prepareVideoCompositions({ projectDirectory: project })).toMatchObject({
+			videos: [{
+				durationInFrames: 75,
+				narration: [{ sceneId: "scene-0" }],
+				scenes: [{ wordTimings }, {
+					from: 15,
+					durationInFrames: 60,
+					wordTimings: [
+						{ word: "New", startSeconds: 0, endSeconds: 1 },
+						{ word: "line", startSeconds: 1, endSeconds: 2 },
+					],
+				}],
+				warnings: [expect.stringContaining("the script target")],
+			}],
+		});
+
 	});
 
 	it.each(["incorrect", "missing"])("reuses paid audio when the sidecar timings are %s", async (timings) => {

@@ -24,7 +24,7 @@ import { readWaveforms } from "./waveform.js";
 type ThemeRuntime = Pick<typeof Runtime, "readTheme" | "ThemeProvider">;
 type ScenesContext = {
   runtime: ThemeRuntime;
-  components: Map<string, ComponentType>;
+  components: Map<string, ComponentType<Runtime.SceneTimingProps>>;
 };
 type SceneProps = Pick<LoadPreview, "scenes"> & { theme: Runtime.Theme };
 
@@ -36,12 +36,12 @@ function Scenes({ scenes, theme }: SceneProps) {
   const { runtime, components } = sources;
   return (
     <runtime.ThemeProvider theme={theme}>
-      {scenes.map(({ id, from, duration }) => {
+      {scenes.map(({ id, from, duration, wordTimings }) => {
         const Scene = components.get(id);
         if (!Scene || duration === 0) return null;
         return (
           <Sequence key={id} from={from} durationInFrames={duration}>
-            <Scene />
+            <Scene wordTimings={wordTimings ?? []} />
           </Sequence>
         );
       })}
@@ -167,7 +167,7 @@ function PreviewPlayer({
 
 export function mountPreview(
   runtime: ThemeRuntime & Pick<typeof Runtime, "loadPhysicsBakes" | "PhysicsBakesProvider">,
-  components: Map<string, ComponentType>,
+  components: Map<string, ComponentType<Runtime.SceneTimingProps>>,
   physicsBakes: readonly BakedPhysicsAsset[],
 ) {
   const origin = document.querySelector<HTMLMetaElement>('meta[name="studio-origin"]')?.content;

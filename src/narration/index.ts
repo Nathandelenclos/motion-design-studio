@@ -10,3 +10,5 @@ export {
 } from "./application/ports/speech-synthesizer.js";
 export { GenerateNarrationUseCase } from "./application/use-cases/generate-narration.js";
 export { voiceCommand } from "./interface/commands.js";
+export { type Caption, captionsForScene, estimateWordTimings } from "./domain/caption.js";
+export type { WordTiming } from "./domain/word-timing.js";
