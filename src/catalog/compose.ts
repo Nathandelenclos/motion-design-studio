@@ -44,11 +44,13 @@ import { NodeStudioProjectFiles } from "../project/infrastructure/node-studio-pr
 import { NodeDependencyInstaller } from "../project/infrastructure/node-dependency-installer.js";
 import { NodeProjectDirectory } from "../project/infrastructure/node-project-directory.js";
 import {
+  CancelRenderJobUseCase,
   checkCommand,
   CheckVideoUseCase,
   compositionIdPattern,
   PrepareVideoCompositionsUseCase,
   type PreviewVideo,
+  ReadRenderQueueUseCase,
   ReadVideoStatusSummaryUseCase,
   ReadVideoStatusUseCase,
   renderCommand,
@@ -60,6 +62,8 @@ import {
   type StagePhysicsAssets,
   StartRenderJobUseCase,
   statusCommand,
+  studioRenderQueueCommands,
+  studioRenderQueueLimits,
   studioVideoCommands,
   studioVideoStatusCommand,
 } from "../render/index.js";
@@ -255,8 +259,8 @@ export function composeRenderJobQueue(projectDirectory: string, renderer: Guarde
   return new RenderJobQueue(projectDirectory, { renderer, publication, id: randomUUID }, limits);
 }
 
-export function composeRenderStart(queue: RenderJobQueue, now = Date.now) {
-  return renderStartCommand(new StartRenderJobUseCase(queue, now), videoSlugSchema);
+export function composeRenderStart(queue: RenderJobQueue | undefined, now = Date.now) {
+  return renderStartCommand(queue && new StartRenderJobUseCase(queue, now), videoSlugSchema);
 }
 
 export function composeInit(
@@ -413,6 +417,7 @@ export function composeStudio(
   prepareBundle: (video: PreviewVideo) => Promise<string>,
   agentOptions?: StudioAgentOptions,
   voice = commands.voice,
+  renderOptions?: { renderer: GuardedRenderJobRenderer; now?: () => number },
 ) {
   const files = new NodeStudioProjectFiles(projectDirectory);
   const appearance = new FileAppearanceSettings(configuration);
@@ -441,7 +446,11 @@ export function composeStudio(
     if (!parsed.success) throw new CommandError("invalid-input", "Invalid Studio edit.");
     return parsed.data.id;
   }
+  const renderQueue = renderOptions && composeRenderJobQueue(projectDirectory, renderOptions.renderer, studioRenderQueueLimits);
+  const renderCommands = studioRenderQueueCommands(new CancelRenderJobUseCase(renderQueue), new ReadRenderQueueUseCase(renderQueue));
   const commands = {
+    "render-start": composeRenderStart(renderQueue, renderOptions?.now),
+    ...renderCommands,
     "studio-settings": studioSettingsCommand({
       readAgent: () => readAgentSettings(agentConfiguration),
       providerPresence: () => ({ openai: Boolean(process.env[providerKeyEnvironment.openai]), elevenlabs: Boolean(process.env[providerKeyEnvironment.elevenlabs]) }),
@@ -515,6 +524,11 @@ export function composeStudio(
   return {
     commands,
     agent,
+    renderQueue,
+    renderEvents: renderQueue && {
+      read: () => renderCommands["render-queue"].run({}),
+      subscribe: renderQueue.subscribe.bind(renderQueue),
+    },
     watch: files.watch.bind(files),
     record: files.record.bind(files),
   };

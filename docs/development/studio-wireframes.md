@@ -97,7 +97,7 @@ The top bar carries the primary action for the next pipeline step. It shows **Re
 +-----------------------------------------------------------------------------+
 | [Project Home]  Render Queue                           [Studio options v]   |
 +-----------------------------------------------------------------------------+
-| Video [Launch Teaser v]  File type [MP4 v]  [Advanced >]  [Start render]    |
+| Video [Launch Teaser v]  Saved format: MP4                [Start render]     |
 |                                                                             |
 | Video            State                    Output / Action                   |
 | Launch Teaser    Rendering 48%            [Cancel render]                   |
@@ -107,7 +107,7 @@ The top bar carries the primary action for the next pipeline step. It shows **Re
 +-----------------------------------------------------------------------------+
 ```
 
-**Start render** is primary when the selected video can render. The queue lives below the form and keeps results visible during other work. Include the video title in each **Cancel render** accessible name. An empty queue shows an icon, the title **No renders yet**, a note that renders appear here after they start, and **Back to video**. An output conflict opens the shared confirmation dialog with the exact file and replacement effect.
+**Start render** uses the video's saved MP4 or GIF format. When rendering is unavailable, disable the action and show **Rendering unavailable**. The queue lives below the form and keeps results visible during other work. Include the video title in each **Cancel render** accessible name. An empty queue shows an icon, the title **No renders yet**, a note that renders appear here after they start, and **Back to video**. If the media or its receipt already exists, show both paths and their replacement effects in the shared confirmation dialog. On reconnect, refresh the queue and resume progress from the latest revision.
 
 ## Settings
 

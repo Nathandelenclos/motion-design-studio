@@ -12,17 +12,19 @@ const refusal = {
   "queue-closed": "The render queue is closed.",
 };
 
-export function renderStartCommand(start: StartRenderJobUseCase, videoSlug: z.ZodType<string>) {
+export function renderStartCommand(start: StartRenderJobUseCase | undefined, videoSlug: z.ZodType<string>) {
   const inputSchema = z.strictObject({ videoSlug });
   return {
     name: "render-start" as const,
     description: "Queue a render using the saved video settings",
+    requiresOrigin: true,
     effects: ["runs-code", "write-project-files"] as const,
     inputSchema,
     outputSchema,
     async run(value: unknown, approval?: StudioApproval) {
       const input = inputSchema.safeParse(value);
       if (!input.success) throw new CommandError("invalid-input", "Provide a valid video slug.");
+      if (!start) throw new CommandError("conflict", "Studio rendering is unavailable.");
       const request = { ...input.data, approvalExpiresAt: approval?.expiresAt };
       try {
         let result = await start.execute({ ...request, approvedRevision: approval?.approvedRevision });

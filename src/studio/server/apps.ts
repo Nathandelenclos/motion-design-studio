@@ -7,7 +7,7 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { maxDocumentBytes } from "../../catalog/application/ports/document-writer.js";
 import { CommandError } from "../../catalog/command.js";
-import type { AgentEvent, StudioApproval } from "../../catalog/compose.js";
+import type { AgentEvent, composeStudio, StudioApproval } from "../../catalog/compose.js";
 import { type VoiceEvent, voiceEvent } from "../protocol.js";
 import { publicFile, sendFile } from "./files.js";
 
@@ -17,6 +17,7 @@ type StudioCommand = {
   effects: readonly ("read" | "runs-code" | "write-project-files" | "paid-call")[];
   run(input: unknown, approval?: StudioApproval): Promise<unknown>;
   requiresApproval?: boolean;
+  requiresOrigin?: boolean;
 };
 
 function matches(candidate: string | undefined, expected: string) {
@@ -51,6 +52,7 @@ export function createStudioApp({
   authenticated,
   trace,
   subscribeAgent,
+  renderEvents,
   now = () => Date.now(),
   signal,
 }: {
@@ -62,6 +64,7 @@ export function createStudioApp({
   changes: EventTarget;
   authenticated(): Promise<void>;
   subscribeAgent?(send: (event: AgentEvent) => void): (() => void) | undefined;
+  renderEvents?: ReturnType<typeof composeStudio>["renderEvents"];
   now?: () => number;
   trace?(command: string, decision: "accepted" | "refused", outcome: number, invocationId?: string): Promise<void>;
   signal?: AbortSignal;
@@ -105,8 +108,10 @@ export function createStudioApp({
   });
   app.use("/api/*", async (c, next) => {
     const requestOrigin = c.req.header("Origin");
-    const requiresOrigin = c.req.method === "POST" &&
-      (c.req.path.startsWith("/api/commands/agent-") || c.req.path === "/api/commands/voice");
+    const commandPrefix = "/api/commands/";
+    const name = c.req.path.slice(commandPrefix.length);
+    const requiresOrigin = c.req.method === "POST" && c.req.path.startsWith(commandPrefix) &&
+      (name.startsWith("agent-") || name === "voice" || (Object.hasOwn(commands, name) && commands[name].requiresOrigin));
     if ((requiresOrigin || requestOrigin !== undefined) && requestOrigin !== origin) return c.body(null, 403);
     if (!matches(c.req.header("Authorization"), `Bearer ${token}`)) return c.body(null, 401);
     if (
@@ -304,10 +309,19 @@ export function createStudioApp({
         notify?.();
       };
       let notify: (() => void) | undefined;
-      const changed = (event: Event) => {
-        pending.add(event.type);
+      const enqueue = (event: string) => {
+        pending.add(event);
         notify?.();
       };
+      const changed = (event: Event) => enqueue(event.type);
+      let renderTimer: ReturnType<typeof setTimeout> | undefined;
+      let renderRevision = -1;
+      const unsubscribeRender = renderEvents?.subscribe(() => {
+        renderTimer ??= setTimeout(() => {
+          renderTimer = undefined;
+          enqueue("render-queue");
+        }, 50);
+      });
       changes.addEventListener("change", changed);
       changes.addEventListener("comments", changed);
       if (wantsVoice) changes.addEventListener("voice", changedVoice);
@@ -328,10 +342,22 @@ export function createStudioApp({
           pending.clear();
           const updates = [...voice.values()];
           voice.clear();
-          for (const event of events) await stream.writeSSE({ event, data: "{}" });
+          for (const event of events) {
+            if (event === "render-queue" && renderEvents) {
+              const snapshot = await renderEvents.read().catch(() => undefined);
+              if (!snapshot) return;
+              if (snapshot.revision <= renderRevision) continue;
+              renderRevision = snapshot.revision;
+              await stream.writeSSE({ event, data: JSON.stringify(snapshot) });
+            } else {
+              await stream.writeSSE({ event, data: "{}" });
+            }
+          }
           for (const event of updates) await stream.writeSSE({ event: "voice", data: JSON.stringify(event) });
         }
       } finally {
+        clearTimeout(renderTimer);
+        unsubscribeRender?.();
         changes.removeEventListener("change", changed);
         changes.removeEventListener("comments", changed);
         changes.removeEventListener("voice", changedVoice);
