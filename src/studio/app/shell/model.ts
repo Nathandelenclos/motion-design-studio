@@ -4,7 +4,7 @@ type Screen = "Home" | "Video" | "Render" | "Settings";
 export type Route = { screen: Screen; videoId?: string };
 type NextStep = VideoStatus["nextStep"];
 export type StatusRead = { route: Route; step: NextStep };
-export type ShellAction = { label: string } & ({ href: string } | { focus: string });
+export type ShellAction = { label: string } & ({ href: string } | { focus: string } | { voice: true });
 type VideoLink = Pick<Video, "id" | "title">;
 
 export function readRoute(hash: string): Route {
@@ -26,7 +26,7 @@ export function currentStep(status: StatusRead | undefined, route: Route | undef
 export const videoHref = (id: string) => `#video/${encodeURIComponent(id)}`;
 export const steps: Readonly<Record<NonNullable<NextStep>, ShellAction>> = {
   script: { label: "Review script", focus: "script-title" },
-  voice: { label: "Ask agent about voice", focus: "agent-request" },
+  voice: { label: "Generate voice", voice: true },
   music: { label: "Ask agent about music", focus: "agent-request" },
   review: { label: "Review comments", focus: "comments-title" },
   render: { label: "Open Render", href: "#render" },
@@ -54,11 +54,13 @@ const usd = new Intl.NumberFormat("en-US", {
   style: "currency", currency: "USD", maximumFractionDigits: 6,
 });
 
+export const formatUsd = (micros: number) => usd.format(micros / 1_000_000);
+
 export function budgetDisplay({ spent, budget }: { spent: number; budget: number | null }) {
-  const amount = usd.format(spent / 1_000_000);
+  const amount = formatUsd(spent);
   return {
     text: budget === null ? `${amount} spent · No budget set` :
-      `${amount} / ${budget === 0 ? "$0" : usd.format(budget / 1_000_000)}`,
+      `${amount} / ${budget === 0 ? "$0" : formatUsd(budget)}`,
     fill: budget ? Math.min(1, spent / budget) : null,
   };
 }

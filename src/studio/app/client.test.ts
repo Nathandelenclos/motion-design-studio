@@ -147,7 +147,7 @@ describe("Studio connection", () => {
     await vi.waitFor(() => expect(receive).toHaveBeenLastCalledWith(snapshot(2)));
     await vi.advanceTimersByTimeAsync(1_000);
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      "/api/events", "/api/commands/render-queue", "/api/events", "/api/commands/render-queue",
+      "/api/events?voice=1", "/api/commands/render-queue", "/api/events?voice=1", "/api/commands/render-queue",
     ]);
     second.send(4);
     await vi.waitFor(() => expect(receive).toHaveBeenLastCalledWith(snapshot(4)));
@@ -219,6 +219,68 @@ describe("Studio video status", () => {
       body: JSON.stringify({ videoSlug: "example" }),
       signal,
     });
+  });
+});
+
+describe("Studio voice requests", () => {
+  const quote = {
+    operation: "generate-narration", provider: "openai", scenes: ["intro"], replacements: [],
+    estimate: 240_000, maxCost: null, remainingBudget: 500_000, canExecute: true,
+  } as const;
+  const invocationId = "22222222-2222-4222-8222-222222222222";
+
+  it("reads a quote and sends the identical ceiling and input when the user confirms", async () => {
+    const input = { videoSlug: "example", maxCost: quote.estimate };
+    const preview = { ...quote, maxCost: input.maxCost };
+    const result = { invocationId, estimate: input.maxCost, result: { clips: [] } };
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json(quote))
+      .mockResolvedValueOnce(Response.json({
+        code: "confirmation-required", message: "Confirm narration generation.", approval: "one-use", preview,
+      }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json(result));
+    vi.stubGlobal("fetch", fetch);
+    const client = studioClient("fixture");
+
+    await expect(client.readVoiceQuote(input.videoSlug)).resolves.toEqual(quote);
+    await expect(client.generateVoice(input)).resolves.toEqual({ kind: "confirm", approval: "one-use", quote: preview });
+    await expect(client.generateVoice(input, "one-use")).resolves.toEqual({ kind: "succeeded", ...result });
+    const requests = fetch.mock.calls.map(([, request]) => request);
+    expect(requests.map((request) => new Headers(request?.headers).get("X-Studio-Approval")))
+      .toEqual([null, null, "one-use"]);
+    expect(requests.map((request) => JSON.parse(String(request?.body))))
+      .toEqual([{ videoSlug: input.videoSlug, estimateOnly: true }, input, input]);
+  });
+
+  it("refuses a preview with a different ceiling and never retries a lost reply", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({
+        code: "confirmation-required", message: "Confirm narration generation.", approval: "one-use",
+        preview: { ...quote, maxCost: quote.estimate + 1 },
+      }, { status: 409 }))
+      .mockRejectedValueOnce(new TypeError("Connection closed"));
+    vi.stubGlobal("fetch", fetch);
+    const client = studioClient("fixture");
+    const input = { videoSlug: "example", maxCost: quote.estimate };
+    await expect(client.generateVoice(input)).rejects.toThrow("confirmation");
+    await expect(client.generateVoice(input, "one-use")).rejects.toThrow("Could not reach Studio");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses validated terminal events only to refresh reads", async () => {
+    const controller = new AbortController();
+    const event = (id: string, phase: string) =>
+      `event: voice\ndata: ${JSON.stringify({ invocationId: id, phase })}\n\n`;
+    const fetch = vi.fn(async () => new Response(
+      event("invalid", "succeeded") + event(invocationId, "running") + event(invocationId, "uncertain"),
+    ));
+    vi.stubGlobal("fetch", fetch);
+    const refresh = vi.fn(() => controller.abort());
+    await studioClient("fixture").watch(controller.signal, refresh, vi.fn());
+    expect(fetch).toHaveBeenCalledWith("/api/events?voice=1", expect.objectContaining({
+      headers: { Authorization: "Bearer fixture" },
+    }));
+    expect(refresh).toHaveBeenCalledExactlyOnceWith("voice");
   });
 });
 

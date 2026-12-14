@@ -152,6 +152,7 @@ function PreviewArea({
   revision,
   commentsRevision,
   drafts,
+  scriptFeedback,
   changeDraft,
   agent,
   inspectorRef,
@@ -161,6 +162,7 @@ function PreviewArea({
   revision: number;
   commentsRevision: number;
   drafts: ScriptDrafts;
+  scriptFeedback?: ReactNode;
   changeDraft: ChangeDraft;
   agent: ReactNode;
   inspectorRef?: Ref<InspectorHandle>;
@@ -464,7 +466,9 @@ function PreviewArea({
                   drafts={drafts}
                   changeDraft={changeDraft}
                   active={active}
-                />
+                >
+                  {scriptFeedback}
+                </ScriptPanel>
               </StudioErrorBoundary>
             );
           case "Comments":
@@ -508,6 +512,7 @@ export function VideoWorkspace({
   revision,
   commentsRevision,
   drafts,
+  scriptFeedback,
   changeDraft,
   client,
   onAgentStatus,
@@ -519,6 +524,7 @@ export function VideoWorkspace({
   revision: number;
   commentsRevision: number;
   drafts: ScriptDrafts;
+  scriptFeedback?: ReactNode;
   changeDraft: ChangeDraft;
   client: StudioClient;
   onAgentStatus(status: AgentStatus): void;
@@ -550,6 +556,7 @@ export function VideoWorkspace({
         revision={revision}
         commentsRevision={commentsRevision}
         drafts={drafts}
+        scriptFeedback={scriptFeedback}
         changeDraft={changeDraft}
         inspectorRef={inspectorRef}
         agent={

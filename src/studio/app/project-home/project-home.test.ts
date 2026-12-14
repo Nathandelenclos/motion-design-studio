@@ -25,7 +25,7 @@ describe("Project Home", () => {
     expect(html).toContain("Voice stale");
     expect(html).toContain("Render missing");
     expect(html).toContain("Suggested next steps");
-    expect(html).toContain("Ask agent about voice");
+    expect(html).toContain("Generate voice · Landscape");
     expect(html).toContain("Pipeline status unavailable");
     expect(html).toContain('aria-label="Open video Portrait"');
     expect(html.match(/role="status" aria-label="Pipeline status"/g)).toHaveLength(1);

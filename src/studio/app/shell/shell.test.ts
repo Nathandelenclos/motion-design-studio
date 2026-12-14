@@ -13,7 +13,7 @@ describe("Studio shell", () => {
 
   it.each([
     ["script", { label: "Review script", focus: "script-title" }],
-    ["voice", { label: "Ask agent about voice", focus: "agent-request" }],
+    ["voice", { label: "Generate voice", voice: true }],
     ["music", { label: "Ask agent about music", focus: "agent-request" }],
     ["review", { label: "Review comments", focus: "comments-title" }],
     ["render", { label: "Open Render", href: "#render" }],

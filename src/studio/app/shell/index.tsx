@@ -41,7 +41,7 @@ export function ShellEmptyState() {
 }
 
 export function PrimaryAction({ action, onFocusTarget }: {
-  action: ShellAction;
+  action: Exclude<ShellAction, { voice: true }>;
   onFocusTarget?(target: string): boolean | undefined;
 }) {
   if ("href" in action) return <a className="primary button" href={action.href}>{action.label}</a>;

@@ -1,10 +1,11 @@
-import { type FormEvent, memo, type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, memo, type ReactNode, type RefObject, useCallback, useRef, useState } from "react";
 import {
   type EditScene,
   StudioApprovalRequired,
   type StudioClient,
   StudioCommandFailure,
 } from "../client.js";
+import { ConfirmationDialog } from "../confirmation-dialog.js";
 import { UndoButton } from "../undo/index.js";
 import {
   type ChangeDraft,
@@ -61,9 +62,7 @@ function SceneEditor({
       }
     };
   }, [title]);
-  const dialog = useRef<HTMLDialogElement>(null);
   const save = useRef<HTMLButtonElement>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
   const latest = { narration: scene.narration, intent: scene.intent };
   const narration = draft?.narration ?? latest.narration;
   const intent = draft?.intent ?? latest.intent;
@@ -106,12 +105,6 @@ function SceneEditor({
       }
     }
   };
-
-  useEffect(() => {
-    if (!active || !pending) return;
-    dialog.current?.showModal();
-    cancel.current?.focus();
-  }, [active, pending]);
 
   const review = (event: FormEvent) => {
     event.preventDefault();
@@ -244,33 +237,13 @@ function SceneEditor({
       <div aria-live="polite">
         {scene.stale && !missing && <span className="script-stale">Narration clip: Stale</span>}
       </div>
-      {active && <dialog
-        ref={dialog}
-        aria-label="Replace script"
-        onClose={() => {
-          setStatus((previous) => (previous.kind === "confirm" ? { kind: "idle" } : previous));
-          save.current?.focus();
-        }}
-      >
-        <h2>Replace script?</h2>
-        <p>{pending?.confirmation.message}</p>
-        <div className="transport-row">
-          <button ref={cancel} type="button" onClick={() => dialog.current?.close()}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="primary"
-            onClick={() => {
-              if (!pending) return;
-              dialog.current?.close();
-              void submit(pending.input, pending.draft, pending.confirmation.approval);
-            }}
-          >
-            Replace script
-          </button>
-        </div>
-      </dialog>}
+      {active && pending && (
+        <ConfirmationDialog title="Replace script?" label="Replace script" confirmLabel="Replace script"
+          trigger={save} onCancel={() => setStatus({ kind: "idle" })}
+          onConfirm={() => void submit(pending.input, pending.draft, pending.confirmation.approval)}>
+          <p>{pending.confirmation.message}</p>
+        </ConfirmationDialog>
+      )}
     </li>
   );
 }
@@ -283,6 +256,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   drafts,
   changeDraft,
   active,
+  children,
 }: {
   client: StudioClient;
   videoSlug: string;
@@ -291,6 +265,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   drafts: ScriptDrafts;
   changeDraft: ChangeDraft;
   active: boolean;
+  children?: ReactNode;
 }) {
   const { snapshot, error, refresh, write } = useScript(client, videoSlug, revision, changeDraft);
   const title = useRef<HTMLHeadingElement>(null);
@@ -302,6 +277,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       <h2 id="script-title" ref={title} tabIndex={-1}>
         Script
       </h2>
+      {children}
       {error && (
         <>
           <p role="alert">{error}</p>
