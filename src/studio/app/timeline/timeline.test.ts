@@ -39,7 +39,12 @@ it("keeps all five named lanes and places the seconds ruler on the frame axis", 
     .toEqual(["Seconds", "Comments", "Scenes", "Narration", "Music", "Sound effects"]);
   expect(markup.match(/>\d+s</g)).toEqual([">0s<", ">1s<", ">2s<"]);
   expect(markup).toContain(`inset-inline-start:${(29.97 / 65) * 100}%`);
+  expect(markup).not.toContain('data-end="true"');
   expect(markup).toContain("No comments yet");
+});
+
+it("aligns a whole-second endpoint label inside the axis", () => {
+  expect(timeline([])).toContain('data-end="true" style="inset-inline-start:100%"><span>2s</span>');
 });
 
 it("uses fewer ruler ticks for long videos", () => {

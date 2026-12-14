@@ -48,10 +48,15 @@ const SecondsRuler = memo(function SecondsRuler({ duration, fps }: { duration: n
   return (
     <TimelineLane lane="ruler">
       <div className="timeline-axis">
-        {Array.from({ length: Math.ceil(seconds / interval) }, (_, index) => {
+        {Array.from({ length: Math.min(60, Math.floor(seconds / interval) + 1) }, (_, index) => {
           const second = index * interval;
           return (
-            <span key={second} className="timeline-tick" style={{ insetInlineStart: framePosition(second * fps, duration) }}>
+            <span
+              key={second}
+              className="timeline-tick"
+              data-end={second === seconds}
+              style={{ insetInlineStart: framePosition(second * fps, duration) }}
+            >
               <span>{second}s</span>
             </span>
           );

@@ -30,10 +30,10 @@
   border-block-end: 1px solid var(--color-divider);
 }
 
-.timeline-row[data-lane="scenes"] { --timeline-accent: var(--color-border); }
-.timeline-row[data-lane="narration"] { --timeline-accent: var(--color-selection); }
+.timeline-row[data-lane="scenes"] { --timeline-accent: var(--color-track-scenes); }
+.timeline-row[data-lane="narration"] { --timeline-accent: var(--color-track-narration); }
 .timeline-row[data-lane="music"] { --timeline-accent: var(--color-track-music); }
-.timeline-row[data-lane="sound-effects"] { --timeline-accent: var(--color-warning); }
+.timeline-row[data-lane="sound-effects"] { --timeline-accent: var(--color-track-sound-effects); }
 .timeline-row[data-lane="comments"] { --timeline-accent: var(--color-track-comments); }
 
 .timeline-label {
@@ -70,7 +70,7 @@
   padding-inline: var(--space-1);
 }
 
-.timeline-tick:last-child:not(:first-child) span {
+.timeline-tick[data-end="true"] span {
   transform: translateX(-100%);
 }
 
@@ -93,6 +93,10 @@
   text-align: start;
   padding: 0 var(--space-1);
   border-color: var(--timeline-accent);
+}
+
+.timeline-scene:disabled {
+  border-style: dashed;
 }
 
 .timeline-scene[aria-current="true"] {
@@ -130,6 +134,10 @@
   transform: translateX(-100%);
   border-inline-start-width: 1px;
   border-inline-end: 2px solid var(--timeline-accent);
+}
+
+.timeline-marker:disabled {
+  border-style: dashed;
 }
 
 .timeline-clip:focus-visible,

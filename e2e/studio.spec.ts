@@ -154,6 +154,16 @@ test("loads the Studio typefaces locally and applies the editor type scale", asy
   }
 });
 
+function contrastRatio(front: string, back: string) {
+  const luminance = (color: string) => color.match(/\d+/g)?.map((value) => {
+    const channel = Number(value) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  }).reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0) ?? NaN;
+  const a = luminance(front) + 0.05;
+  const b = luminance(back) + 0.05;
+  return Math.max(a, b) / Math.min(a, b);
+}
+
 test("shows timeline frame ranges with names in text and accessible controls", async ({ page }) => {
   const project = await fixture(page, false, async (root) => {
     await addTimelineNarration(root);
@@ -168,20 +178,49 @@ test("shows timeline frame ranges with names in text and accessible controls", a
       comments: [{ id: randomUUID(), status: "open", text: "Review opening", startFrame: 3, endFrame: 8 }],
     }));
   });
+  const previewBundle = Promise.withResolvers<void>();
   try {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.route("**/bundle/*/bundle.js", async (route) => {
+      await previewBundle.promise;
+      await route.continue();
+    });
     await page.getByRole("link", { name: "Open video Hello, motion" }).click();
     const timeline = page.getByRole("region", { name: "Timeline", exact: true });
+    const tracks = timeline.getByRole("region", { name: "Timeline tracks" });
     const scene = timeline.getByRole("button", { name: "intro Frames 0–89" });
+    const marker = tracks.getByRole("group", { name: "Comments" }).getByRole("button", { name: "1 comment at frame 3 (1 open, 0 resolved)" });
+    await expect(scene).toBeDisabled();
+    await expect(marker).toBeDisabled();
+    await page.getByText("Studio options", { exact: true }).press("Enter");
+    const appearanceSelect = page.getByLabel("Appearance");
+    const appearances = ["Dark", "Light"];
+    for (const appearance of appearances) {
+      await appearanceSelect.selectOption({ label: appearance });
+      await expect(page.locator("html")).toHaveAttribute("data-appearance", appearance.toLowerCase());
+      for (const control of [scene, marker]) {
+        await expect(control).toHaveCSS("border-inline-start-style", "dashed");
+        const colors = await control.evaluate((node) => {
+          const control = getComputedStyle(node);
+          const canvas = getComputedStyle(node.parentElement as Element).backgroundColor;
+          return {
+            text: [control.color, control.backgroundColor] as const,
+            boundary: [control.borderInlineStartColor, canvas] as const,
+          };
+        });
+        expect(contrastRatio(...colors.text), `${appearance} disabled text`).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(...colors.boundary), `${appearance} disabled boundary`).toBeGreaterThanOrEqual(3);
+      }
+    }
+    previewBundle.resolve();
     await expect(scene.getByText("Frames 0–89", { exact: true })).toBeVisible();
     const voice = timeline.getByRole("figure", { name: "intro, Frames 0–89" });
     await expect(voice.getByText("Frames 0–89", { exact: true })).toBeVisible();
     const bed = timeline.getByRole("figure", { name: "studio-loop.wav, Frames 90–149" });
     await expect(bed.getByText("Frames 90–149", { exact: true })).toBeVisible();
     await expect(voice.getByRole("img", { name: "Waveform for intro" })).toBeVisible();
-    const tracks = timeline.getByRole("region", { name: "Timeline tracks" });
     await expect(tracks.getByRole("group", { name: "Seconds" }).getByText("1s", { exact: true })).toBeVisible();
     await expect(tracks.getByRole("group", { name: "Sound effects" }).getByRole("img", { name: "Waveform for click.wav" })).toBeVisible();
-    const marker = tracks.getByRole("group", { name: "Comments" }).getByRole("button", { name: "1 comment at frame 3 (1 open, 0 resolved)" });
     await expect(marker).toHaveAccessibleDescription("Frames 3–8");
     await expect(tracks.getByRole("img", { name: "Ducked from frame 0 to 89" })).toBeVisible();
     await marker.press("Space");
@@ -193,21 +232,21 @@ test("shows timeline frame ranges with names in text and accessible controls", a
     await expect(frame).toHaveValue("0");
     await expect.poll(() => position.evaluate((node) => (node as HTMLElement).style.insetInlineStart)).toBe("0%");
 
-    await page.getByText("Studio options", { exact: true }).press("Enter");
-    for (const appearance of ["Dark", "Light"]) {
-      await page.getByLabel("Appearance").selectOption({ label: appearance });
+    await frame.fill("90");
+    await frame.press("Enter");
+    await expect(timeline.getByRole("button", { name: "product-shot Frames 90–149" })).toHaveAttribute("aria-current", "true");
+    await expect.poll(() => position.evaluate((node) => (node as HTMLElement).style.insetInlineStart)).toBe("60%");
+
+    for (const appearance of appearances) {
+      await appearanceSelect.selectOption({ label: appearance });
       await expect(page.locator("html")).toHaveAttribute("data-appearance", appearance.toLowerCase());
       await scene.press("Enter");
-      const ratios = await tracks.evaluate((root) => {
-        const luminance = (color: string) => color.match(/\d+/g)?.map((value) => {
-          const channel = Number(value) / 255;
-          return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
-        }).reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0) ?? NaN;
-        const contrast = (front: string, back: string) => {
-          const a = luminance(front) + 0.05;
-          const b = luminance(back) + 0.05;
-          return Math.max(a, b) / Math.min(a, b);
-        };
+      await marker.focus();
+      await page.keyboard.press("Tab");
+      await expect(scene).toBeFocused();
+      await expect(scene).toHaveAttribute("aria-current", "true");
+      await expect(scene).toHaveCSS("outline-style", "solid");
+      const colors = await tracks.evaluate((root) => {
         const style = (selector: string) => getComputedStyle(root.querySelector(selector) as Element);
         const scene = style('.timeline-scene[aria-current="true"]');
         const canvas = style(".timeline-axis").backgroundColor;
@@ -215,19 +254,24 @@ test("shows timeline frame ranges with names in text and accessible controls", a
         const labels = Array.from(root.querySelectorAll("[data-lane]:not([data-lane=ruler]) .timeline-label"),
           (label) => getComputedStyle(label));
         return {
-          accents: labels.map((label) => Math.min(...[canvas, raised, label.backgroundColor, scene.backgroundColor]
-            .map((surface) => contrast(label.borderInlineStartColor, surface)))),
-          text: labels.map((label) => contrast(label.color, label.backgroundColor)),
-          focus: contrast(scene.outlineColor, scene.backgroundColor),
-          boundary: contrast(style(".timeline-marker").borderInlineStartColor, canvas),
-          ducking: contrast(style(".timeline-ducking").backgroundImage.match(/rgb\([^)]+\)/)?.[0] ?? "", raised),
+          accents: labels.flatMap((label) => [canvas, raised, label.backgroundColor, scene.backgroundColor]
+            .map((surface) => [label.borderInlineStartColor, surface] as const)),
+          text: labels.map((label) => [label.color, label.backgroundColor] as const),
+          focus: [scene.outlineColor, scene.backgroundColor] as const,
+          boundary: [style(".timeline-marker").borderInlineStartColor, canvas] as const,
+          ducking: [style(".timeline-ducking").backgroundImage.match(/rgb\([^)]+\)/)?.[0] ?? "", raised] as const,
         };
       });
-      for (const ratio of [...ratios.accents, ratios.focus, ratios.boundary, ratios.ducking]) expect(ratio).toBeGreaterThanOrEqual(3);
-      for (const ratio of ratios.text) expect(ratio).toBeGreaterThanOrEqual(4.5);
+      for (const [name, pairs] of Object.entries({
+        accents: colors.accents, focus: [colors.focus], boundary: [colors.boundary], ducking: [colors.ducking],
+      })) {
+        for (const pair of pairs) expect(contrastRatio(...pair), `${appearance} ${name} ${pair.join(" on ")}`).toBeGreaterThanOrEqual(3);
+      }
+      for (const pair of colors.text) expect(contrastRatio(...pair)).toBeGreaterThanOrEqual(4.5);
       expect((await new AxeBuilder({ page }).withTags(wcag).include(".timeline").analyze()).violations).toEqual([]);
     }
   } finally {
+    previewBundle.resolve();
     await project.close();
   }
 });
@@ -332,7 +376,7 @@ test("keeps the playhead following after a scene click during playback", async (
     await expect.poll(async () => Number(await frame.inputValue())).toBeGreaterThan(180);
     expect(await scroll.evaluate((node) => node.scrollLeft)).toBe(0);
     await page.getByRole("button", { name: "Pause", exact: true }).click();
-    await follow.press("Tab");
+    await intro.press("Shift+Tab");
     await expect(scroll).toBeFocused();
     await expect(scroll).toHaveCSS("outline-style", "solid");
     await scroll.press("ArrowRight");
@@ -406,6 +450,7 @@ test("reflows the workspace and navigates its inspector with the keyboard", asyn
       await page.locator("html").evaluate((root, zoom) => { root.style.zoom = String(zoom); }, zoom);
       const [first, second, third, fourth] = await bounds();
       expect([second.x, third.x, fourth.x]).toEqual([first.x, first.x, first.x]);
+      expect(third.width).toBe(first.width);
       expect(second.y).toBeGreaterThan(first.y);
       expect(third.y).toBeGreaterThan(second.y);
       expect(fourth.y).toBeGreaterThan(third.y);
