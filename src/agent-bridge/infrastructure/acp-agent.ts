@@ -5,6 +5,7 @@ import { trackAgentProcesses } from "./agent-process-tree.js";
 import type { secretRedaction } from "./redaction.js";
 
 type Callbacks = Parameters<AgentLaunch["connect"]>[0];
+type PermissionRequest = { duplicate: boolean; rejectOption?: string; denyPending?(): void };
 export type McpServer = { name: string; command: string; args: string[]; env: { name: string; value: string }[] };
 type Options = {
   executable: string;
@@ -142,7 +143,7 @@ export function connectAcp({
   const output = redaction.stream(callbacks.output);
   const pending = new Map<number, { resolve(value: unknown): void; reject(): void }>();
   const steps = new Map<string, { prompt: number; step: Parameters<Callbacks["step"]>[0] }>();
-  const permissions = new Map<string | number, { duplicate: boolean; deny?: string }>();
+  const permissions = new Map<string | number, PermissionRequest>();
   const replyPrompts = new Map<string, number>();
   let requestId = 0;
   let received = 0;
@@ -175,9 +176,11 @@ export function connectAcp({
 
   async function answerPermission(id: string | number, params: unknown) {
     const previous = permissions.get(id);
-    const request: { duplicate: boolean; deny?: string } = { duplicate: false };
-    if (previous) previous.duplicate = true;
-    else if (permissions.size < maxPermissionIds) permissions.set(id, request);
+    const request: PermissionRequest = { duplicate: false };
+    if (previous) {
+      previous.duplicate = true;
+      previous.denyPending?.();
+    } else if (permissions.size < maxPermissionIds) permissions.set(id, request);
     const parsed = permission.safeParse(params);
     const prompt = activePrompt;
     let selected: string | undefined;
@@ -185,18 +188,21 @@ export function connectAcp({
       const { toolCall, options } = parsed.data;
       const offers = options.filter(({ kind }) => kind === "allow_once");
       const deny = options.find(({ kind }) => kind === "reject_once")?.optionId;
-      request.deny = deny;
+      request.rejectOption = deny;
       // Keep used IDs for the whole session. Once full, deny new requests without evicting any ID.
       const review = prompt && permissions.get(id) === request && offers.length === 1
         ? reviewPermission(toolCall, project, redaction) : undefined;
       if (review) {
-        const approved = await callbacks.permission(review);
+        const approval = callbacks.permission(review);
+        request.denyPending = approval?.deny;
+        const approved = await approval?.decision;
+        request.denyPending = undefined;
         if (request.duplicate) return;
         if (!stopping && activePrompt === prompt) selected = approved ? offers[0].optionId : deny;
       } else {
         callbacks.permissionDenied();
         // A conflicting duplicate could reuse the original Allow ID as its Reject ID.
-        if (!previous || previous.deny === deny) selected = deny;
+        if (!previous || previous.rejectOption === deny) selected = deny;
       }
     } else if (!stopping) {
       callbacks.permissionDenied();

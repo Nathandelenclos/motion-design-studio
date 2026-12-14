@@ -156,26 +156,30 @@ export class RunAgentUseCase {
     );
   }
 
-  private permission(session: Session, request: Permission): Promise<boolean> {
-    if (session.finishing || session.permissions.size >= 16) return Promise.resolve(false);
+  private permission(session: Session, request: Permission) {
+    if (session.finishing) return;
+    if (session.permissions.size >= 16) {
+      this.ports.audit(session.id, "permission-denied");
+      return;
+    }
     const id = this.ports.id();
-    return new Promise((resolve) => {
-      const answer = (decision: PermissionOutcome) => {
-        if (!session.permissions.delete(id)) return;
-        const outcome = expiry.expired() ? "expired" : decision;
-        expiry.cancel();
-        const permitted = outcome === "approved" && request.canAllow;
-        this.ports.audit(session.id, outcome === "expired" ? "permission-expired" : permitted ? "permission-allowed" : "permission-denied");
-        this.send(session, {
-          type: "permission-ended", session: session.id, id,
-          outcome: outcome === "approved" && !permitted ? "denied" : outcome,
-        });
-        resolve(permitted);
-      };
-      const expiry = this.ports.expirePermission(() => answer("expired"));
-      session.permissions.set(id, answer);
-      this.send(session, { type: "permission", session: session.id, id, request });
-    });
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const answer = (decision: PermissionOutcome) => {
+      if (!session.permissions.delete(id)) return;
+      const outcome = expiry.expired() ? "expired" : decision;
+      expiry.cancel();
+      const permitted = outcome === "approved" && request.canAllow;
+      this.ports.audit(session.id, outcome === "expired" ? "permission-expired" : permitted ? "permission-allowed" : "permission-denied");
+      this.send(session, {
+        type: "permission-ended", session: session.id, id,
+        outcome: outcome === "approved" && !permitted ? "denied" : outcome,
+      });
+      resolve(permitted);
+    };
+    const expiry = this.ports.expirePermission(() => answer("expired"));
+    session.permissions.set(id, answer);
+    this.send(session, { type: "permission", session: session.id, id, request });
+    return { decision: promise, deny: () => answer("denied") };
   }
 
   answer(controller: string, id: string, permission: string, allow: boolean) {

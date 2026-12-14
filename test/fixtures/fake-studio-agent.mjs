@@ -105,8 +105,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (mode === "permission-id-budget") {
         for (let id = 0; id < 4096; id++) write({ id, method: "session/request_permission", params: null });
       }
+      if (mode === "permission-pending-limit") {
+        for (let id = 0; id < 16; id++) write({ ...permission, id });
+      }
       write(permission);
-      if (mode === "permission-duplicate-pending") write(permission);
+      if (mode === "permission-duplicate-pending" || mode === "permission-duplicate-open-turn") write(permission);
       if (mode === "permission-duplicate-conflict") {
         write({ ...permission, params: {
           ...permission.params,
@@ -150,6 +153,6 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
   if (id === "permit-fake" && !method) {
     sendText(message.result?.outcome.optionId === "allow" ? "Permission accepted." : "Permission denied.");
-    write({ id: turn, result: { stopReason: "end_turn" } });
+    if (mode !== "permission-duplicate-open-turn") write({ id: turn, result: { stopReason: "end_turn" } });
   }
 }

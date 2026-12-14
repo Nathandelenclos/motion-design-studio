@@ -344,6 +344,31 @@ describe("Studio agent launch", () => {
     expect(answers.map(({ result }) => result.outcome.optionId)).toEqual(["deny"]);
   });
 
+  it("closes a duplicate permission in Studio before the turn ends", async () => {
+    const app = await fixture("permission-duplicate-open-turn");
+    await app.post("start", app.input, await app.challenge());
+    const { id, session } = await app.event("permission");
+    await app.event("output");
+    expect((await app.post("permission", {
+      controller: app.input.controller, session, permission: id, allow: true,
+    })).status).toBe(409);
+    expect(await app.event("permission-ended")).toMatchObject({ id, outcome: "denied" });
+    expect(app.audit).not.toHaveBeenCalledWith(session, "permission-allowed");
+    expect(app.events.some(({ type }) => type === "idle")).toBe(false);
+    const answers = (await app.protocol()).filter(({ id, result }) => id === "permit-fake" && result);
+    expect(answers.map(({ result }) => result.outcome)).toEqual([{ outcome: "selected", optionId: "deny" }]);
+  });
+
+  it("audits the refusal of a seventeenth simultaneous permission", async () => {
+    const app = await fixture("permission-pending-limit");
+    const { data: { session } } = await app.post("start", app.input, await app.challenge());
+    await app.event("idle");
+    const response = (await app.protocol()).find(({ id, result }) => id === "permit-fake" && result);
+    expect(response?.result.outcome).toEqual({ outcome: "selected", optionId: "deny" });
+    expect(app.events.filter(({ type }) => type === "permission")).toHaveLength(16);
+    expect(app.audit.mock.calls.filter(([id, decision]) => id === session && decision === "permission-denied")).toHaveLength(1);
+  });
+
   it("cancels a duplicate whose reject option would allow the original request", async () => {
     const app = await fixture("permission-duplicate-conflict");
     await app.post("start", app.input, await app.challenge());

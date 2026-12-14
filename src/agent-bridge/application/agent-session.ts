@@ -61,7 +61,7 @@ export type AgentLaunch = {
   connect(options: {
     output(value: string): void;
     step(summary: z.infer<typeof step>): void;
-    permission(request: Permission): Promise<boolean>;
+    permission(request: Permission): { decision: Promise<boolean>; deny(): void } | undefined;
     permissionDenied(): void;
     terminated(reason: string): void;
   }, signal: AbortSignal): Promise<AgentConnection>;
