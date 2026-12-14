@@ -33,10 +33,18 @@ it.each([
   ["**/Users/test/project**", "**[path]**"],
   ["</Users/test/project>", "<[path]>"],
   [String.raw`\"/Users/test/project\"`, "[path]"],
+  [String.raw`{"file":"\/Users\/test\/project"}`, '{"file":[path]}'],
+  [String.raw`{"message":"See \"/Users/test/my project\" now"}`, '{"message":"See [path] now"}'],
+  [String.raw`{"message":"See:\"\/Users\/test\/my project\" now"}`, '{"message":"See:[path] now"}'],
+  ["//server/share/project", "[path]"],
+  ['"//server/share/my project"', "[path]"],
+  [String.raw`\/\/server\/share\/project`, "[path]"],
+  [String.raw`file:\/\/\/Users\/test\/project`, "[path]"],
   ["-I/Users/test/project", "-I[path]"],
   ["'/Users/test/project'", "[path]"],
   ["*/Users/test/project", "*[path]"],
   ["https://example.test/a", "https://example.test/a"],
+  [String.raw`{"link":"https:\/\/example.test\/a"}`, String.raw`{"link":"https:\/\/example.test\/a"}`],
   ["<b>literal</b>", "<b>literal</b>"],
 ])("preserves the boundaries of %s in direct and streamed displays", (source, expected) => {
   const redaction = secretRedaction([]);

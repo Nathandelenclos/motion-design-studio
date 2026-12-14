@@ -1,6 +1,10 @@
 // Quoted paths can contain spaces. Preserve surrounding markup and URL schemes.
-const absolutePath = /(?<![\w.~/\\-])(?:(\\?"|['`])(?:file:[\\/]+|[a-z]:[\\/]|\\\\|\/(?!\/))(?:(?!\1)[^\r\n])*(?:\1|(?=[\r\n]|$))|(-I)?(?!(?<=<)\/[a-z][\w:-]*[ \t]*>)(?:file:[\\/]+|[a-z]:[\\/]|\\\\|\/(?!\/))(?:\\[ \t]|[^\s"'`<>*])*)/giu;
-const pathPrefix = /(?<![\w.~/\\-])((?:\\?"|['`]|-I?)(?:f(?:i(?:l(?:e:?)?)?)?|[a-z]:?|\\)?|f(?:i(?:l(?:e:?)?)?)?|[a-z]:?|\\)$/iu;
+const pathStart = String.raw`(?:file:[\\/]+|[a-z]:[\\/]|\\\\|(?<!:)(?:\\?/){2}|\\?/(?!\\?/))`;
+const absolutePath = new RegExp(
+  String.raw`(?:(\\"|(?<![\w.~/\\-])["'\x60])${pathStart}(?:(?!\1)[^\r\n])*(?:\1|(?=[\r\n]|$))|(?<![\w.~/\\-])(-I)?(?!(?<=<)/[a-z][\w:-]*[ \t]*>)${pathStart}(?:\\[ \t]|[^\s"'\x60<>*])*)`,
+  "giu",
+);
+const pathPrefix = /((?:\\"|(?<![\w.~/\\-])(?:["'`]|-I?))(?:f(?:i(?:l(?:e:?)?)?)?|[a-z]:?|\\)?|(?<![\w.~/\\-])(?:f(?:i(?:l(?:e:?)?)?)?|[a-z]:?)|\\)$/iu;
 
 export function secretRedaction(values: (string | undefined)[]) {
   const secrets = [...new Set(values.filter((value): value is string => Boolean(value)))];
@@ -37,7 +41,7 @@ export function secretRedaction(values: (string | undefined)[]) {
         if (safe) {
           // Retain the preceding boundary without matching a path inside already emitted text.
           const last = safe.slice(-1);
-          context = last === "<" ? "<" : /[\w.~/\\-]/u.test(last) ? "~" : " ";
+          context = last === "<" || last === ":" ? last : /[\w.~/\\-]/u.test(last) ? "~" : " ";
           emit(safe);
         }
       }
