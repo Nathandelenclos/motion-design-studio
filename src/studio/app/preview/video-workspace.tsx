@@ -446,6 +446,7 @@ function PreviewArea({
           waveforms={waveforms && waveforms.generation === loaded.generation ? waveforms.peaks : noWaveforms}
           musicDucking={status?.musicDucking ?? 0}
           staleSceneIds={staleSceneIds}
+          narrationStatus={script.error ? "error" : script.snapshot ? undefined : "loading"}
         />
       ) : (
         <section className="timeline" aria-labelledby="timeline-title">

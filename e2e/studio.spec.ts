@@ -1825,86 +1825,125 @@ test("keeps a second Studio scene draft saveable after saving the first", async 
   }
 });
 
-test("undoes a script edit and preserves an already stale narration clip", async ({ page }) => {
-  const project = await fixture(page, false, async (root) => {
-    const scriptPath = join(root, "videos/example/script.json");
-    const videoPath = join(root, "videos/example/video.json");
-    const video = JSON.parse(await readFile(videoPath, "utf8"));
-    // The fake narration shortens the video past the start of the second music bed.
-    await writeFile(videoPath, JSON.stringify({ ...video, musicBeds: [] }));
-    const configuration = join(await realpath(dirname(root)), "config");
-    const script = JSON.parse(await readFile(scriptPath, "utf8"));
-    script.scenes[0].narration = "Original";
-    script.scenes[1].narration = "Recorded ending";
-    await writeFile(scriptPath, JSON.stringify(script));
-    const manifest = join(root, "motion.json");
-    const motion = JSON.parse(await readFile(manifest, "utf8"));
-    await writeFile(manifest, JSON.stringify({ ...motion, budget: { usdMicros: 1000 } }));
-    const provider = new FakeSpeechSynthesizer();
-    await composeSpending(root, configuration).grant.execute(1000);
-    await composeVoice(provider).run({ videoSlug: "example", maxCost: 100 }, {
-      project: root, configuration,
-    });
-    script.scenes[1].narration = "Already edited ending";
-    await writeFile(scriptPath, JSON.stringify(script, null, 2) + "\n");
-  });
+test("shows the narration lane loading, error and empty states for the saved script", async ({ page }) => {
+  const project = await fixture(page);
+  const failRead = Promise.withResolvers<void>();
+  const scriptRead = "**/api/commands/studio-script";
   try {
-    const original = await readFile(project.script, "utf8");
-    const scriptReads: string[] = [];
-    page.on("request", (request) => {
-      if (request.url().endsWith("/api/commands/studio-script")) scriptReads.push(request.url());
-    });
+    await page.route(scriptRead, async (route) => {
+      await failRead.promise;
+      await route.fulfill({ status: 503, json: { error: "Script temporarily unavailable" } });
+    }, { times: 1 });
     await page.getByRole("link", { name: "Open video Hello, motion" }).click();
-    const narrationLane = page.getByRole("region", { name: "Timeline", exact: true }).getByRole("group", { name: "Narration" });
-    const staleIntro = narrationLane.getByRole("figure", { name: /^intro, Frames .* Stale$/ });
-    const staleOutro = narrationLane.getByRole("figure", { name: /^product-shot, Frames .* Stale$/ });
-    const introWaveform = narrationLane.getByRole("img", { name: "Waveform for intro", exact: true });
-    await expect(staleOutro).toBeVisible();
-    await expect(introWaveform).toBeVisible();
-    await page.getByRole("tab", { name: "Script" }).click();
-    const scene = page.getByRole("region", { name: "Script", exact: true }).getByRole("listitem").filter({
-      has: page.getByRole("heading", { name: "intro", level: 3, exact: true }),
-    });
-    const narration = scene.getByRole("textbox", { name: "Narration for intro" });
-    await expect(narration).toHaveValue("Original");
-    const badge = scene.getByText("Narration clip: Stale");
-    const ending = page.getByRole("region", { name: "Script", exact: true })
-      .getByRole("listitem").filter({ has: page.getByRole("heading", { name: "product-shot", level: 3, exact: true }) });
-    const staleEnding = ending.getByText("Narration clip: Stale");
-    await expect(badge).toHaveCount(0);
-    await expect(staleEnding).toBeVisible();
-    expect(scriptReads).toHaveLength(1);
-    await narration.fill("Revised");
-    await expect(staleIntro).toHaveCount(0);
-    await expect(introWaveform).toBeVisible();
-    await scene.getByRole("button", { name: "Save scene" }).click();
-    await page.getByRole("dialog", { name: "Replace script" })
-      .getByRole("button", { name: "Replace script" }).click();
-    await expect(badge).toBeVisible();
-    await expect(staleIntro).toBeVisible();
-    await expect(staleIntro.getByText("Frames 0–89", { exact: true })).toBeVisible();
-    await expect(introWaveform).toHaveCount(0);
-    await expect(staleOutro).toBeVisible();
+    const timeline = page.getByRole("region", { name: "Timeline", exact: true });
+    const narration = timeline.getByRole("group", { name: "Narration" });
+    await expect(narration.getByRole("status")).toHaveText("Loading narration status…");
+    await expect(narration.getByText("No narration clips")).toHaveCount(0);
+    await expect(timeline.getByRole("group", { name: "Scenes" }).getByRole("button", { name: /intro/ })).toBeEnabled();
 
-    await scene.getByRole("button", { name: "Undo last edit" }).click();
-    await page.getByRole("dialog", { name: "Undo last edit" })
-      .getByRole("button", { name: "Confirm undo" }).click();
-    await expect(narration).toHaveValue("Original");
-    await expect(badge).toHaveCount(0);
-    await expect(staleEnding).toBeVisible();
-    await expect(staleIntro).toHaveCount(0);
-    await expect(introWaveform).toBeVisible();
-    await expect(staleOutro).toBeVisible();
-    expect(await readFile(project.script, "utf8")).toBe(original);
-    await page.getByRole("tab", { name: "Details" }).click();
-    const external = JSON.parse(original);
-    external.scenes[0].narration = "Edited outside Studio";
-    await writeFile(project.script, JSON.stringify(external));
-    await expect(staleIntro).toBeVisible();
+    failRead.resolve();
+    await expect(narration.getByRole("status")).toHaveText(/Could not read narration status/);
+    await expect(narration.getByText("No narration clips")).toHaveCount(0);
+    await page.getByRole("tab", { name: "Script" }).click();
+    await page.getByRole("button", { name: "Reload script" }).click();
+    await expect(narration.getByText("No narration clips")).toBeVisible();
+    await expect(narration.getByRole("status")).toHaveCount(0);
   } finally {
+    failRead.resolve();
     await project.close();
   }
 });
+
+for (const endingStartsStale of [false, true]) {
+  const endingStatus = endingStartsStale ? "stale" : "fresh";
+  test(`saves and undoes a script edit while the other scene stays ${endingStatus}`, async ({ page }) => {
+    const project = await fixture(page, false, async (root) => {
+      const scriptPath = join(root, "videos/example/script.json");
+      const videoPath = join(root, "videos/example/video.json");
+      const video = JSON.parse(await readFile(videoPath, "utf8"));
+      // The fake narration shortens the video past the start of the second music bed.
+      await writeFile(videoPath, JSON.stringify({ ...video, musicBeds: [] }));
+      const configuration = join(await realpath(dirname(root)), "config");
+      const script = JSON.parse(await readFile(scriptPath, "utf8"));
+      script.scenes[0].narration = "Original";
+      script.scenes[1].narration = "Recorded ending";
+      await writeFile(scriptPath, JSON.stringify(script));
+      const manifest = join(root, "motion.json");
+      const motion = JSON.parse(await readFile(manifest, "utf8"));
+      await writeFile(manifest, JSON.stringify({ ...motion, budget: { usdMicros: 1000 } }));
+      const provider = new FakeSpeechSynthesizer();
+      await composeSpending(root, configuration).grant.execute(1000);
+      await composeVoice(provider).run({ videoSlug: "example", maxCost: 100 }, {
+        project: root, configuration,
+      });
+      if (endingStartsStale) {
+        script.scenes[1].narration = "Already edited ending";
+        await writeFile(scriptPath, JSON.stringify(script, null, 2) + "\n");
+      }
+    });
+    try {
+      const original = await readFile(project.script, "utf8");
+      const scriptReads: string[] = [];
+      page.on("request", (request) => {
+        if (request.url().endsWith("/api/commands/studio-script")) scriptReads.push(request.url());
+      });
+      await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+      const narrationLane = page.getByRole("region", { name: "Timeline", exact: true }).getByRole("group", { name: "Narration" });
+      const staleIntro = narrationLane.getByRole("figure", { name: /^intro, Frames .* Stale$/ });
+      const staleProductShot = narrationLane.getByRole("figure", { name: /^product-shot, Frames .* Stale$/ });
+      const introWaveform = narrationLane.getByRole("img", { name: "Waveform for intro", exact: true });
+      await expect(staleProductShot).toBeVisible({ visible: endingStartsStale });
+      await expect(introWaveform).toBeVisible();
+      await page.getByRole("tab", { name: "Script" }).click();
+      const scene = page.getByRole("region", { name: "Script", exact: true }).getByRole("listitem").filter({
+        has: page.getByRole("heading", { name: "intro", level: 3, exact: true }),
+      });
+      const narration = scene.getByRole("textbox", { name: "Narration for intro" });
+      await expect(narration).toHaveValue("Original");
+      const badge = scene.getByText("Narration clip: Stale");
+      const ending = page.getByRole("region", { name: "Script", exact: true })
+        .getByRole("listitem").filter({ has: page.getByRole("heading", { name: "product-shot", level: 3, exact: true }) });
+      const staleEnding = ending.getByText("Narration clip: Stale");
+      await expect(badge).toHaveCount(0);
+      await expect(staleEnding).toBeVisible({ visible: endingStartsStale });
+      expect(scriptReads).toHaveLength(1);
+      await narration.fill("Revised");
+      await expect(staleIntro).toHaveCount(0);
+      await expect(introWaveform).toBeVisible();
+      await scene.getByRole("button", { name: "Save scene" }).click();
+      await page.getByRole("dialog", { name: "Replace script" })
+        .getByRole("button", { name: "Replace script" }).click();
+      await expect(badge).toBeVisible();
+      await expect(staleIntro).toBeVisible();
+      await expect(staleIntro.getByText("Frames 0–89", { exact: true })).toBeVisible();
+      await expect(introWaveform).toHaveCount(0);
+      if (endingStartsStale) {
+        await expect(staleProductShot).toBeVisible();
+      } else {
+        await expect(staleProductShot).toHaveCount(0);
+        await expect(narrationLane.getByRole("img", { name: "Waveform for product-shot" })).toBeVisible();
+      }
+
+      await scene.getByRole("button", { name: "Undo last edit" }).click();
+      await page.getByRole("dialog", { name: "Undo last edit" })
+        .getByRole("button", { name: "Confirm undo" }).click();
+      await expect(narration).toHaveValue("Original");
+      await expect(badge).toHaveCount(0);
+      await expect(staleEnding).toBeVisible({ visible: endingStartsStale });
+      await expect(staleIntro).toHaveCount(0);
+      await expect(introWaveform).toBeVisible();
+      await expect(staleProductShot).toBeVisible({ visible: endingStartsStale });
+      expect(await readFile(project.script, "utf8")).toBe(original);
+      await page.getByRole("tab", { name: "Details" }).click();
+      const external = JSON.parse(original);
+      external.scenes[0].narration = "Edited outside Studio";
+      await writeFile(project.script, JSON.stringify(external));
+      await expect(staleIntro).toBeVisible();
+    } finally {
+      await project.close();
+    }
+  });
+}
 
 test("retains Studio script drafts when the video becomes unavailable or the user navigates away", async ({ page }) => {
   const project = await fixture(page);

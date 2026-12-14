@@ -13,11 +13,16 @@ const preview = {
   sounds: {},
 } satisfies Preview;
 
-function timeline(audio: Preview["audio"], video = preview.video, staleSceneIds?: ReadonlySet<string>) {
+function timeline(
+  audio: Preview["audio"],
+  video = preview.video,
+  staleSceneIds?: ReadonlySet<string>,
+  narrationStatus?: Parameters<typeof Timeline>[0]["narrationStatus"],
+) {
   return renderToStaticMarkup(createElement(Timeline, {
     preview: { ...preview, video, audio },
     frame: 0, ready: true, playing: false, seek: vi.fn(), comments: [], waveforms: { 0: [1] }, musicDucking: 0,
-    staleSceneIds,
+    staleSceneIds, narrationStatus,
   }));
 }
 
@@ -71,4 +76,15 @@ it.each([
 
 it("keeps missing narration distinct from stale clips", () => {
   expect(timeline([], preview.video, new Set(["removed-scene"]))).toContain("No narration clips");
+});
+
+it.each([
+  ["loading", "Loading narration status…"],
+  ["error", "Could not read narration status."],
+] as const)("shows %s in the narration lane while the script is unavailable", (status, message) => {
+  const markup = timeline([], preview.video, undefined, status);
+  expect(markup).toContain(`role="status">${message}`);
+  expect(markup).not.toContain("No narration clips");
+  expect(markup).toContain("No music beds");
+  expect(markup).toContain("No timed cues");
 });

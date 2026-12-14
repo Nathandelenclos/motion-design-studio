@@ -4,6 +4,7 @@ import type { Comments, Preview } from "../client.js";
 import "./timeline.css";
 
 type AudioTrackItem = Preview["audio"][number];
+type NarrationStatus = "loading" | "error";
 type Waveforms = Readonly<Partial<Record<number, readonly number[] | null>>>;
 const trackLabels = {
   ruler: "Seconds",
@@ -73,6 +74,7 @@ const AudioTrack = memo(function AudioTrack({
   duration,
   musicDucking,
   staleSceneIds,
+  narrationStatus,
   scenes,
 }: {
   track: AudioTrackItem["track"];
@@ -81,6 +83,7 @@ const AudioTrack = memo(function AudioTrack({
   duration: number;
   musicDucking: number;
   staleSceneIds?: ReadonlySet<string>;
+  narrationStatus?: NarrationStatus;
   scenes?: Preview["scenes"];
 }) {
   const placements = audio
@@ -95,7 +98,12 @@ const AudioTrack = memo(function AudioTrack({
   return (
     <TimelineLane lane={track}>
       <div className="timeline-axis">
-        {items.length === 0 && (
+        {narrationStatus && (
+          <span className="timeline-empty muted" role="status">
+            {narrationStatus === "loading" ? "Loading narration status…" : "Could not read narration status."}
+          </span>
+        )}
+        {!narrationStatus && items.length === 0 && (
           <span className="timeline-empty muted">
             {emptyTracks[track]}
           </span>
@@ -185,6 +193,7 @@ export function Timeline({
   waveforms,
   musicDucking,
   staleSceneIds,
+  narrationStatus,
 }: {
   preview: Preview;
   frame: number;
@@ -197,6 +206,7 @@ export function Timeline({
   waveforms: Waveforms;
   musicDucking: number;
   staleSceneIds?: ReadonlySet<string>;
+  narrationStatus?: NarrationStatus;
 }) {
   const [follow, setFollow] = useState(true);
   const scroll = useRef<HTMLElement>(null);
@@ -358,6 +368,7 @@ export function Timeline({
             waveforms={waveforms}
             musicDucking={0}
             staleSceneIds={staleSceneIds}
+            narrationStatus={narrationStatus}
             scenes={preview.scenes}
           />
           <AudioTrack
