@@ -24,6 +24,7 @@ import { StudioErrorBoundary } from "../error-boundary.js";
 import { VideoErrors } from "../project-home/index.js";
 import { type ChangeDraft, ScriptPanel, type ScriptDrafts, useScript } from "../script/index.js";
 import { Timeline } from "../timeline/index.js";
+import type { VoiceApprovalActions } from "../voice/index.js";
 import { Inspector, type InspectorHandle } from "./inspector.js";
 import { clampFrame, formatTimecode, frameAtTime, shortcutAction } from "./transport.js";
 
@@ -165,9 +166,10 @@ function PreviewArea({
   drafts: ScriptDrafts;
   scriptFeedback?: ReactNode;
   changeDraft: ChangeDraft;
-  agent: ReactNode;
+  agent(active: boolean, announce: (message: string) => void): ReactNode;
   inspectorRef?: Ref<InspectorHandle>;
 }) {
+  const [agentAnnouncement, setAgentAnnouncement] = useState("");
   const [{ loaded, loading, error }, setRequest] = useState<{
     loaded?: LoadedPreview;
     loading: boolean;
@@ -458,10 +460,10 @@ function PreviewArea({
           </p>
         </section>
       )}
-      <Inspector ref={inspectorRef} panel={(tab, active) => {
+      <Inspector ref={inspectorRef} announcement={agentAnnouncement} panel={(tab, active) => {
         switch (tab) {
           case "Agent":
-            return agent;
+            return agent(active, setAgentAnnouncement);
           case "Script":
             return (
               <StudioErrorBoundary fallback={<p role="alert">Could not display the script panel.</p>}>
@@ -523,6 +525,7 @@ export function VideoWorkspace({
   client,
   onAgentStatus,
   onAgentFinished,
+  voiceApproval,
   inspectorRef,
 }: {
   video: Video;
@@ -535,6 +538,7 @@ export function VideoWorkspace({
   client: StudioClient;
   onAgentStatus(status: AgentStatus): void;
   onAgentFinished(): void;
+  voiceApproval?: VoiceApprovalActions;
   inspectorRef?: Ref<InspectorHandle>;
 }) {
   return (
@@ -565,14 +569,15 @@ export function VideoWorkspace({
         scriptFeedback={scriptFeedback}
         changeDraft={changeDraft}
         inspectorRef={inspectorRef}
-        agent={
+        agent={(active, onAnnouncement) => (
           <StudioErrorBoundary
             fallback={<p role="alert">Could not display the agent panel.</p>}
             onError={() => onAgentStatus({ videoId: video.id, label: "Agent unavailable" })}
           >
-            <AgentPanel client={client} videoSlug={video.id} onStatus={onAgentStatus} onFinished={onAgentFinished} />
+            <AgentPanel client={client} videoSlug={video.id} active={active} voice={voiceApproval}
+              onAnnouncement={onAnnouncement} onStatus={onAgentStatus} onFinished={onAgentFinished} />
           </StudioErrorBoundary>
-        }
+        )}
       />
     </div>
   );

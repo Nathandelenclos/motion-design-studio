@@ -9,24 +9,51 @@ const launchDetails = z.object({
 });
 type Launch = { input: { controller: string; videoSlug: string; request: string }; approval: string; warning: string; details: z.infer<typeof launchDetails> };
 type Result = Extract<AgentEvent, { type: "finished" }>;
-type Permission = Extract<AgentEvent, { type: "permission" }>;
-type Session = { id: string; working: boolean; output: string; outputTurn?: number; permissions: Permission[]; result?: Result };
+type PermissionOutcome = Extract<AgentEvent, { type: "permission-ended" }>["outcome"];
+export type Entry = {
+  at: number;
+  event: Extract<AgentEvent, { type: "message" | "output" | "tool-step" | "permission" | "finished" }>;
+  outcome?: PermissionOutcome;
+};
+type Session = { id: string; working: boolean; entries: Entry[]; result?: Result };
 
-export function applyAgentEvent(current: Session | undefined, event: Exclude<AgentEvent, { type: "ready" }>): Session | undefined {
-  if (event.type === "started") return { id: event.session, working: true, output: "", permissions: [] };
-  if (!current || current.id !== event.session) return current;
+function expirePermissions(entries: Entry[]): Entry[] {
+  return entries.map((entry) => entry.event.type === "permission" && !entry.outcome
+    ? { ...entry, outcome: "expired" } : entry);
+}
+
+export function applyAgentEvent(current: Session | undefined, event: Exclude<AgentEvent, { type: "ready" }>, at: number): Session | undefined {
+  if (event.type === "started") {
+    if (current && (!current.result || current.id === event.session)) return current;
+    return { id: event.session, working: true, entries: [] };
+  }
+  if (!current || current.id !== event.session || current.result) return current;
+  const { entries } = current;
   switch (event.type) {
-    case "message":
-    case "tool-step": return current;
+    case "message": return { ...current, entries: [...entries, { at, event }] };
     case "output": {
-      const separator = current.output && current.outputTurn !== event.turn ? "\n" : "";
-      return { ...current, output: current.output + separator + event.text, outputTurn: event.turn };
+      const index = entries.findLastIndex(({ event: previous }) => previous.type === "output" && previous.turn === event.turn);
+      const previous = entries[index];
+      return { ...current, entries: previous?.event.type === "output"
+        ? entries.with(index, { ...previous, event: { ...event, text: previous.event.text + event.text } })
+        : [...entries, { at, event }] };
+    }
+    case "tool-step": {
+      const index = entries.findIndex(({ event: previous }) => previous.type === "tool-step" && previous.id === event.id);
+      const previous = entries[index];
+      if (!previous) return { ...current, entries: [...entries, { at, event }] };
+      if (previous.event.type !== "tool-step" || previous.event.turn !== event.turn ||
+          previous.event.kind !== event.kind || previous.event.status === "completed" ||
+          previous.event.status === "failed" || (previous.event.status === "in_progress" && event.status === "pending")) return current;
+      return { ...current, entries: entries.with(index, { ...previous, event }) };
     }
     case "working":
     case "idle": return { ...current, working: event.type === "working" };
-    case "permission": return { ...current, permissions: [...current.permissions, event] };
-    case "permission-ended": return { ...current, permissions: current.permissions.filter(({ id }) => id !== event.id) };
-    case "finished": return { ...current, working: false, permissions: [], result: event };
+    case "permission": return entries.some(({ event: previous }) => previous.type === "permission" && previous.id === event.id)
+      ? current : { ...current, entries: [...entries, { at, event }] };
+    case "permission-ended": return { ...current, entries: entries.map((entry) =>
+      entry.event.type === "permission" && entry.event.id === event.id && !entry.outcome ? { ...entry, outcome: event.outcome } : entry) };
+    case "finished": return { ...current, working: false, entries: [...expirePermissions(entries), { at, event }], result: event };
   }
 }
 
@@ -46,7 +73,10 @@ export function useAgent(client: StudioClient, videoSlug: string) {
       if (abort.signal.aborted || !parsed.success) return;
       const event = parsed.data;
       if (event.type === "ready") setController(event.controller);
-      else setSession((current) => applyAgentEvent(current, event));
+      else {
+        const at = performance.now();
+        setSession((current) => applyAgentEvent(current, event, at));
+      }
     }).then(
       () => disconnect("Agent stream closed."),
       (failure: unknown) => disconnect(failure instanceof StudioCommandFailure
@@ -56,6 +86,7 @@ export function useAgent(client: StudioClient, videoSlug: string) {
       if (abort.signal.aborted) return;
       setController(undefined);
       setLaunch(undefined);
+      setSession((current) => current && { ...current, working: false, entries: expirePermissions(current.entries) });
       setError(message);
     }
     return () => abort.abort();
@@ -103,8 +134,12 @@ export function useAgent(client: StudioClient, videoSlug: string) {
     message(text: string) {
       if (controller && session) return submit(() => client.command("agent-message", { controller, session: session.id, text }));
     },
-    answer(permission: string, allow: boolean) {
-      if (controller && session) return submit(() => client.command("agent-permission", { controller, session: session.id, permission, allow }));
+    answer(sessionId: string, permission: string, allow: boolean) {
+      if (!controller || busy || session?.id !== sessionId || session.result) return;
+      const pending = session.entries.find(({ event, outcome }) => event.type === "permission" && event.id === permission && !outcome);
+      if (pending?.event.type === "permission" && (!allow || pending.event.request.canAllow)) {
+        return submit(() => client.command("agent-permission", { controller, session: sessionId, permission, allow }));
+      }
     },
     stop() {
       if (controller && session) return submit(() => client.command("agent-stop", { controller, session: session.id }));

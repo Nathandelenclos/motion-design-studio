@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { StudioClient } from "../client.js";
-import { useAgent } from "./use-agent.js";
+import { type VoiceApprovalActions, VoiceApprovalCard } from "../voice/index.js";
+import { type Entry, useAgent } from "./use-agent.js";
 import "./agent.css";
 
 type Agent = ReturnType<typeof useAgent>;
@@ -40,30 +41,19 @@ function LaunchConfirmation({ launch, start, cancel }: {
 
 function AgentResult({ result }: { result: Result }) {
   const { reason, cleanupUncertain, review } = result;
-  const resultClassName = review.uncertain ? undefined : "agent-result";
   return (
     <>
       <p role="status">{reason}</p>
       {cleanupUncertain && <p role="alert">Studio could not confirm that all agent processes exited.</p>}
-      <h3 className={resultClassName}>Project changes</h3>
+      <h3>Project changes</h3>
       {review.priorEdits && <p>The worktree contained edits before launch.</p>}
       {review.uncertain && <p>Studio cannot reliably attribute changes to this agent session.</p>}
-      {review.staged !== null && (
-        <>
-          <h4 className={resultClassName}>Staged diff</h4>
-          <pre className={resultClassName}>{formatDiff(review.staged, "Staged changes cleared.")}</pre>
-        </>
-      )}
-      {review.unstaged !== null && (
-        <>
-          <h4 className={resultClassName}>Unstaged diff</h4>
-          <pre className={resultClassName}>{formatDiff(review.unstaged, "Unstaged changes cleared.")}</pre>
-        </>
-      )}
+      {review.staged && <FileDiffs diff={review.staged} source="Staged" />}
+      {review.unstaged && <FileDiffs diff={review.unstaged} source="Unstaged" />}
       {review.untracked.length > 0 && (
         <>
-          <h4 className={resultClassName}>Untracked files</h4>
-          <ul className={resultClassName}>{review.untracked.map((path) => <li key={path}>{path}</li>)}</ul>
+          <h4>Untracked files</h4>
+          <ul>{review.untracked.map((path) => <li key={path}><code>{path}</code></li>)}</ul>
         </>
       )}
       {!review.uncertain && review.staged === null && review.unstaged === null && !review.untracked.length && <p>No changes detected.</p>}
@@ -71,28 +61,126 @@ function AgentResult({ result }: { result: Result }) {
   );
 }
 
-function formatDiff(diff: NonNullable<Result["review"]["staged"]>, empty: string) {
-  const files = diff.files.map(({ path, additions, removals, lines }) =>
-    [`${path} (+${additions} −${removals})`, ...(lines ?? ["Text diff unavailable."])].join("\n"));
-  if (diff.omitted) files.push("Some changes could not be displayed safely.");
-  return files.join("\n\n") || empty;
+function FileDiffs({ diff, source }: { diff: NonNullable<Result["review"]["staged"]>; source: "Staged" | "Unstaged" }) {
+  return (
+    <>
+      <h4>{source} diff</h4>
+      {diff.files.map(({ path, additions, removals, lines }) => (
+        <details key={path}>
+          <summary><code>{path}</code> <span>+{additions} / −{removals}</span></summary>
+          {lines?.length ? <pre>{lines.join("\n")}</pre> : <p>Text diff unavailable.</p>}
+        </details>
+      ))}
+      {diff.omitted && <p>Some changes could not be displayed safely.</p>}
+      {!diff.files.length && !diff.omitted && <p>{source} changes cleared.</p>}
+    </>
+  );
+}
+
+const toolStatus = { pending: "Pending", in_progress: "In progress", completed: "Completed", failed: "Failed" };
+const permissionStatus = { approved: "Approved", denied: "Denied", expired: "Expired" };
+
+function ConversationEntry({ entry: { event, outcome }, headingId, disabled, answer }: {
+  entry: Entry;
+  headingId: string;
+  disabled: boolean;
+  answer: Agent["answer"];
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusedAction = useRef(false);
+  useEffect(() => {
+    if (outcome && focusedAction.current && document.activeElement === document.body) heading.current?.focus();
+  }, [outcome]);
+  function decide(allow: boolean) {
+    if (event.type === "permission") void answer(event.session, event.id, allow);
+  }
+  switch (event.type) {
+    case "message":
+    case "output": return <><h3>{event.type === "message" ? "You" : "Agent reply"}</h3><p className="agent-message">{event.text}</p></>;
+    case "tool-step": return <><h3>{event.title}</h3><p>Tool · {event.kind} · {toolStatus[event.status]}</p></>;
+    case "finished": return <AgentResult result={event} />;
+    case "permission": return (
+      <>
+        <h3 id={headingId} ref={heading} tabIndex={-1}>Agent permission</h3>
+        <p>{event.request.title}</p>
+        <p>Effect: {event.request.effect}</p>
+        <pre>{event.request.target}</pre>
+        <p role="status">{outcome ? permissionStatus[outcome] : "Awaiting decision"}</p>
+        {!outcome && <div className="agent-actions">
+          {[false, ...(event.request.canAllow ? [true] : [])].map((allow) => (
+            <button type="button" key={String(allow)} aria-disabled={disabled}
+              onFocus={() => { focusedAction.current = true; }}
+              onBlur={(event) => { if (event.relatedTarget) focusedAction.current = false; }}
+              onClick={() => { if (!disabled) decide(allow); }}>
+              {allow ? "Allow once" : "Deny"}
+            </button>
+          ))}
+        </div>}
+      </>
+    );
+  }
+}
+
+function entryKey({ event }: Entry) {
+  if ("id" in event) return `${event.type}-${event.session}-${event.id}`;
+  if ("turn" in event) return `${event.type}-${event.session}-${event.turn}`;
+  return `${event.type}-${event.session}`;
 }
 
 export type AgentStatus = { videoId: string; label: string };
 
-export function AgentPanel({ client, videoSlug, onStatus, onFinished }: {
+export function AgentPanel({ client, videoSlug, active, voice, onAnnouncement, onStatus, onFinished }: {
   client: StudioClient;
   videoSlug: string;
+  active: boolean;
+  voice?: VoiceApprovalActions;
+  onAnnouncement(message: string): void;
   onStatus(status: AgentStatus): void;
   onFinished(): void;
 }) {
   const agent = useAgent(client, videoSlug);
   const [text, setText] = useState("");
   const request = useRef<HTMLTextAreaElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLFormElement>(null);
+  const prefix = useId();
+  const previous = useRef<string[]>([]);
   const session = agent.session;
   const running = Boolean(session && !session.result && agent.connected);
+  const entries = session?.entries ?? [];
+  const permissions = entries.filter(({ event, outcome }) => event.type === "permission" && !outcome);
+  const items = [
+    ...entries.map((entry) => ({
+      at: entry.at, key: entryKey(entry), pending: entry.event.type === "permission" && !entry.outcome,
+      announcement: "Agent permission requested.",
+      tinted: entry.event.type !== "message",
+      content: <ConversationEntry entry={entry} headingId={`${prefix}-${entryKey(entry)}`}
+        disabled={!running || agent.busy} answer={agent.answer} />,
+    })),
+    ...(voice ? voice.approvals.map((card) => ({
+      at: card.at, key: `voice-${card.id}`, pending: card.status === "pending", tinted: true,
+      announcement: "Studio voice approval requested.",
+      content: <VoiceApprovalCard card={card} headingId={`${prefix}-voice-${card.id}`}
+        cancel={voice.cancel} confirm={voice.confirm} />,
+    })) : []),
+  ].sort((a, b) => a.at - b.at);
+  const pending = items.filter((item) => item.pending);
+  useEffect(() => {
+    const seen = previous.current;
+    const fresh = pending.find(({ key }) => !seen.includes(key));
+    previous.current = pending.map(({ key }) => key);
+    if (!fresh) {
+      if (seen.length && !pending.length) onAnnouncement("");
+      return;
+    }
+    onAnnouncement(fresh.announcement);
+    if (!seen.length && active && (log.current?.contains(document.activeElement) ||
+        composer.current?.contains(document.activeElement))) {
+      document.getElementById(`${prefix}-${fresh.key}`)?.focus();
+    }
+  }, [active, onAnnouncement, pending, prefix]);
   const label = !agent.connected ? agent.error ? "Disconnected" : "Connecting…" :
-    session?.permissions.length ? "Waiting for permission" : session?.working ? "Working" : "Ready";
+    permissions.length ? "Waiting for permission" : session?.working ? "Working" : "Ready";
   useEffect(() => onStatus({ videoId: videoSlug, label }), [onStatus, videoSlug, label]);
   const result = session?.result;
   useEffect(() => { if (result) onFinished(); }, [result, onFinished]);
@@ -102,13 +190,27 @@ export function AgentPanel({ client, videoSlug, onStatus, onFinished }: {
       {!agent.connected && !agent.error && <p role="status">Connecting to Studio…</p>}
       {agent.error && <p role="alert">{agent.error}</p>}
       {!agent.connected && agent.error && <button type="button" onClick={agent.reconnect}>Reconnect</button>}
+      <div id="agent-conversation" ref={log} role="log" aria-label="Agent conversation" aria-live="off" tabIndex={-1}>
+        {items.length > 0 && (
+          // biome-ignore lint/a11y/noRedundantRoles: Safari drops list semantics when list markers are hidden.
+          <ol className="agent-conversation" role="list">
+            {items.map(({ key, tinted, content }) => (
+              <li key={key} className={tinted ? "agent-card agent-card-tinted" : "agent-card"}>{content}</li>
+            ))}
+          </ol>
+        )}
+      </div>
       {agent.launch ? (
-        <LaunchConfirmation launch={agent.launch} start={() => { setText(""); void agent.start(); }} cancel={() => {
+        <LaunchConfirmation launch={agent.launch} start={() => {
+          setText("");
+          void agent.start();
+          log.current?.focus();
+        }} cancel={() => {
           agent.cancel();
           requestAnimationFrame(() => request.current?.focus());
         }} />
       ) : agent.connected && (
-        <form onSubmit={(event) => {
+        <form ref={composer} onSubmit={(event) => {
           event.preventDefault();
           if (!text.trim()) return;
           if (running) {
@@ -128,24 +230,10 @@ export function AgentPanel({ client, videoSlug, onStatus, onFinished }: {
       )}
       {running && (
         <p role="status">
-          {session?.permissions.length ? "Agent is waiting for a permission decision." :
+          {permissions.length ? "Agent is waiting for a permission decision." :
             session?.working ? "Agent is working." : "Agent is ready for a follow-up."}
         </p>
       )}
-      {session?.permissions.map(({ id, request: pending }) => (
-        <div key={id} className="agent-permission">
-          <h3>Agent permission</h3>
-          <p>{pending.title}</p>
-          <p>{pending.effect}</p>
-          <pre>{pending.target}</pre>
-          <div className="agent-actions">
-            <button type="button" disabled={!running || agent.busy} onClick={() => void agent.answer(id, false)}>Deny</button>
-            {pending.canAllow && <button type="button" disabled={!running || agent.busy} onClick={() => void agent.answer(id, true)}>Allow once</button>}
-          </div>
-        </div>
-      ))}
-      {session && <pre className="agent-output" role="log" aria-label="Agent output">{session.output}</pre>}
-      {session?.result && <AgentResult result={session.result} />}
     </section>
   );
 }

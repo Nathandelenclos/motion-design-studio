@@ -529,9 +529,11 @@ for (const loseReply of [false, true]) {
       const origin = new URL(page.url()).origin;
       const token = "voice-fixture";
       const { commands } = composeStudio(project.directory, project.configuration, async () => "", undefined, composeVoice(fake));
+      let approvalClockOffset = 0;
       const app = createStudioApp({
         origin, previewOrigin: origin, token, commands, changes: new EventTarget(),
         appDirectory: project.directory, authenticated: async () => {}, trace: async () => {},
+        now: () => Date.now() + approvalClockOffset,
       });
       let estimateUnavailable = true;
       const executions: unknown[] = [];
@@ -574,9 +576,25 @@ for (const loseReply of [false, true]) {
       await expect(banner.getByRole("button", { name: "Review script" })).toBeVisible();
       await script.getByRole("button", { name: "Discard draft" }).click();
       const dialog = page.getByRole("dialog", { name: "Confirm voice generation" });
-      for (const dismiss of ["Escape", "Enter"]) {
+      const conversation = page.getByRole("log", { name: "Agent conversation" });
+      const pendingVoice = conversation.getByRole("listitem").filter({ hasText: "Awaiting approval" });
+      const requestApproval = async () => {
         await action.click();
+        const heading = pendingVoice.getByRole("heading", { name: "Voice approval" });
+        await expect(heading).toBeFocused();
+        await expect(pendingVoice).toContainText(path);
+        await pendingVoice.getByRole("button", { name: "Approve", exact: true }).press("Enter");
         await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+      };
+      for (const dismiss of ["Escape", "Enter"]) {
+        if (!loseReply) {
+          const appearance = dismiss === "Escape" ? "Dark" : "Light";
+          await page.getByText("Studio options", { exact: true }).press("Enter");
+          await page.getByLabel("Appearance").selectOption({ label: appearance });
+          await expect(page.locator("html")).toHaveAttribute("data-appearance", appearance.toLowerCase());
+          await page.getByText("Studio options", { exact: true }).press("Enter");
+        }
+        await requestApproval();
         await expect(dialog).toContainText("openai");
         await expect(dialog).toContainText("Remaining budget");
         await expect(dialog).toContainText("$0.50");
@@ -584,22 +602,39 @@ for (const loseReply of [false, true]) {
         await expect(dialog).toContainText("$0.00003");
         await expect(dialog).toContainText(path);
         await expect(dialog).toContainText(path.replace(".wav", ".json"));
-        if (dismiss === "Escape" && !loseReply) {
+        if (!loseReply) {
           expect((await new AxeBuilder({ page }).include('dialog[open]').withTags(wcag).analyze()).violations).toEqual([]);
+          await page.keyboard.press("Tab");
+          await expect(dialog.getByRole("button", { name: "Generate voice-over" })).toBeFocused();
+          await page.keyboard.press("Shift+Tab");
+          await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
         }
         await page.keyboard.press(dismiss);
         await expect(dialog).toBeHidden();
-        await expect(action).toBeFocused();
+        await expect(conversation.getByRole("listitem").filter({ hasText: "Approval cancelled" })
+          .last().getByRole("heading", { name: "Voice approval" })).toBeFocused();
       }
       expect(executions).toEqual([]);
       expect(fake.attempts).toBe(0);
       expect(await readFile(join(project.directory, path))).toEqual(before);
 
-      await action.click();
+      if (!loseReply) {
+        await requestApproval();
+        approvalClockOffset = 120_001;
+        await dialog.getByRole("button", { name: "Generate voice-over", exact: true }).click();
+        await expect(conversation.getByText("Approval expired or changed. Request a new quote.")).toBeVisible();
+        expect(fake.attempts).toBe(0);
+        expect(executions.splice(0)).toEqual([{ videoSlug: "example", maxCost: 30 }]);
+        approvalClockOffset = 0;
+      }
+
+      await requestApproval();
       await dialog.getByRole("button", { name: "Generate voice-over", exact: true }).click();
       await expect(banner.getByRole("button", { name: "Generating voice…" })).toBeDisabled();
       await expect.poll(() => fake.attempts).toBe(1);
       release.resolve();
+      await expect(conversation.getByText(loseReply ? "Approval outcome unconfirmed" : "Approval accepted")).toBeVisible();
+      await page.getByRole("tab", { name: "Script", exact: true }).click();
       if (loseReply) {
         await expect(script.getByRole("alert")).toContainText("Studio could not confirm the voice outcome");
         await expect(script.getByText("Voice generation complete.")).toHaveCount(0);
@@ -2106,6 +2141,7 @@ test("retains Studio script drafts when the video becomes unavailable or the use
 test("agent panel confirms a fake session, shows its changes and passes axe", async ({ page }) => {
   let agentStreams = 0;
   let budgetReads = 0;
+  let paidAttempts = 0;
   await page.addInitScript(() => {
     const fetch = window.fetch;
     const change = "event: change\ndata: {}\n\n";
@@ -2121,6 +2157,7 @@ test("agent panel confirms a fake session, shows its changes and passes axe", as
   page.on("request", (request) => {
     if (new URL(request.url()).search === "?agent=1") agentStreams++;
     if (new URL(request.url()).pathname === "/api/commands/studio-budget") budgetReads++;
+    if (new URL(request.url()).pathname === "/api/commands/voice" && !request.postDataJSON()?.estimateOnly) paidAttempts++;
   });
   const restoreNode = await isolateStudioNode();
   try {
@@ -2131,7 +2168,7 @@ test("agent panel confirms a fake session, shows its changes and passes axe", as
       await copyFile(new URL("../test/fixtures/fake-studio-agent.mjs", import.meta.url), executable);
       await chmod(executable, 0o700);
       await writeFile(join(configuration, "agent.json"), JSON.stringify({ adapter: "codex", executable }), { mode: 0o600 });
-      await writeFile(join(root, "agent-mode.txt"), "normal");
+      await writeFile(join(root, "agent-mode.txt"), "studio-thread");
       await writeFile(join(root, "tracked.txt"), "Original\n");
       const git = (args: string[]) => promisify(execFile)("/usr/bin/git", args, { cwd: root });
       await git(["init"]);
@@ -2155,14 +2192,85 @@ test("agent panel confirms a fake session, shows its changes and passes axe", as
       expect((await new AxeBuilder({ page }).withTags(wcag).include(".agent-panel").analyze()).violations).toEqual([]);
 
       await panel.getByRole("button", { name: "Start agent" }).press("Enter");
-      await expect(panel.getByRole("log", { name: "Agent output" })).toHaveText("<b>Agent output</b>");
+      const log = panel.getByRole("log", { name: "Agent conversation" });
+      await expect(log.getByRole("listitem")).toHaveCount(3);
+      await expect(log.getByRole("listitem").nth(0)).toContainText("Review this video's edits.");
+      await expect(log.getByRole("listitem").nth(1)).toContainText("<b>Agent output</b>");
+      await expect(log.locator("b")).toHaveCount(0);
+      await expect(log.getByRole("listitem").nth(2)).toContainText("Tool · edit · Completed");
+      await expect(log).not.toContainText(/foreign reply|hidden payload|untrusted challenge/);
+      await expect(log.getByRole("heading", { name: "Voice approval" })).toHaveCount(0);
+      expect(paidAttempts).toBe(0);
+
+      const followUp = panel.getByRole("textbox", { name: "Follow-up message" });
+      const send = async (text: string) => {
+        await followUp.fill(text);
+        await panel.getByRole("button", { name: "Send message" }).press("Enter");
+      };
+      await send("Review the edit");
+      const pending = log.getByRole("listitem").filter({ hasText: "Awaiting decision" });
+      const permissionHeading = pending.getByRole("heading", { name: "Agent permission" });
+      await expect(permissionHeading).toBeFocused();
+      await expect(pending).toContainText("tracked.txt");
+      for (const appearance of ["Dark", "Light"]) {
+        await page.getByText("Studio options", { exact: true }).press("Enter");
+        await page.getByLabel("Appearance").selectOption({ label: appearance });
+        await expect(page.locator("html")).toHaveAttribute("data-appearance", appearance.toLowerCase());
+        await page.getByText("Studio options", { exact: true }).press("Enter");
+        expect((await new AxeBuilder({ page }).withTags(wcag).include(".agent-panel").analyze()).violations).toEqual([]);
+      }
+      await permissionHeading.focus();
+      await page.keyboard.press("Tab");
+      await expect(pending.getByRole("button", { name: "Deny" })).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(pending.getByRole("button", { name: "Allow once" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      const approved = log.getByRole("listitem").filter({ hasText: "Approved" });
+      await expect(approved.getByRole("heading", { name: "Agent permission" })).toBeFocused();
+      await expect(approved.getByRole("button")).toHaveCount(0);
+      await expect(log.getByText("Permission accepted.", { exact: true })).toBeVisible();
+
+      const dispatched = Promise.withResolvers<void>();
+      const releaseMessage = Promise.withResolvers<void>();
+      await page.route("**/api/commands/agent-message", async (route) => {
+        dispatched.resolve();
+        await releaseMessage.promise;
+        await route.continue();
+      }, { times: 1 });
+      await send("Review while I read the script");
+      await dispatched.promise;
+      const scriptTab = page.getByRole("tab", { name: "Script" });
+      await scriptTab.click();
+      releaseMessage.resolve();
+      await expect(page.getByRole("complementary", { name: "Inspector" }).getByText("Agent permission requested.")).toHaveText("Agent permission requested.");
+      await expect(scriptTab).toBeFocused();
+      await expect(panel).toBeHidden();
+      await page.getByRole("tab", { name: "Agent" }).click();
+      await pending.getByRole("button", { name: "Deny" }).press("Enter");
+      await expect(log.getByText("Permission denied.", { exact: true })).toBeVisible();
+      await expect(log.getByText("Denied", { exact: true })).toBeVisible();
+
       await page.getByRole("tab", { name: "Script" }).click();
       await expect(panel).toBeHidden();
       await page.getByRole("tab", { name: "Agent" }).click();
-      await expect(panel.getByRole("log", { name: "Agent output" })).toHaveText("<b>Agent output</b>");
+      await expect(log.getByText(/<b>Agent output<\/b>/)).toBeVisible();
+      await send("Leave this permission unanswered");
+      await expect(pending).toBeVisible();
       await panel.getByRole("button", { name: "Stop agent" }).click();
+      await expect(log.getByText("Expired", { exact: true })).toBeVisible();
       await expect(panel.getByRole("heading", { name: "Project changes" })).toBeVisible();
+      const file = log.locator("summary").filter({ hasText: "tracked.txt" });
+      await file.press("Enter");
       await expect(panel.getByText("+Changed by fake agent", { exact: false })).toBeVisible();
+      await expect(log.getByText("Untracked files", { exact: true })).toBeVisible();
+      await expect(log.getByText("untracked.txt", { exact: true })).toBeVisible();
+      await expect(log.getByText("Studio cannot reliably attribute changes to this agent session.")).toBeVisible();
+      for (const zoom of [1, 2]) {
+        await page.setViewportSize({ width: 320 * zoom, height: 900 });
+        await page.locator("html").evaluate((root, zoom) => { root.style.zoom = String(zoom); }, zoom);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320 * zoom);
+        await expect(file).toBeVisible();
+      }
       await expect.poll(() => budgetReads).toBe(3);
       expect(agentStreams).toBe(1);
       expect((await new AxeBuilder({ page }).withTags(wcag).include(".agent-panel").analyze()).violations).toEqual([]);

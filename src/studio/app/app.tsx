@@ -50,7 +50,6 @@ export function Studio({ client }: { client: StudioClient }) {
   } = useStudioProject(client, route, notify);
   const studioOptions = useRef<HTMLElement>(null);
   const inspector = useRef<InspectorHandle>(null);
-  const voiceTrigger = useRef<HTMLButtonElement>(null);
   const firstVideo = project?.videos[0];
   const drafts = (video && draftsByVideo.get(video.id)) ?? noDrafts;
   const voice = useVoice(client, route, Boolean(video && !drafts.size && nextStep === "voice"), revision, refreshVideo);
@@ -89,7 +88,7 @@ export function Studio({ client }: { client: StudioClient }) {
         <span className="connection-pill" data-state={connection}>Connection: {connectionLabels[connection]}</span>
         {projectReadError !== undefined && !project ? <button className="primary" type="button" onClick={retry}>Retry</button> :
           action && ("voice" in action
-            ? <VoiceAction voice={voice} trigger={voiceTrigger} openScript={() => inspector.current?.focus("script-title")} />
+            ? <VoiceAction voice={voice} openAgent={() => inspector.current?.focus("agent-conversation")} />
             : <PrimaryAction action={action} onFocusTarget={(target) => inspector.current?.focus(target)} />)}
         <details className="studio-options">
           <summary ref={studioOptions}>Studio options</summary>
@@ -117,6 +116,7 @@ export function Studio({ client }: { client: StudioClient }) {
               client={client}
               drafts={drafts}
               scriptFeedback={<VoiceFeedback voice={voice} refresh={refreshVideo} />}
+              voiceApproval={{ approvals: voice.approvals, cancel: voice.cancel, confirm: voice.confirm }}
               changeDraft={changeDraft}
               inspectorRef={inspector}
               onAgentStatus={setAgentStatus}

@@ -65,7 +65,29 @@ Cards keep project order and show the full title, aspect ratio, dimensions, fps 
 
 Below 72rem, the order is Videos, Preview and transport, Timeline, then Inspector. Inspector opens on Agent. Left, Right, Home and End select tabs, and Tab enters the selected panel. Selecting another tab keeps the current agent session and draft.
 
-The shell's `nextStep` from `studio-video-status` determines the primary action. **Review script** selects Script and focuses its heading. **Generate voice** selects Script and prepares the narration plan. Music selects Agent and focuses the request field or the Agent heading. **Review comments** selects Comments and focuses its heading. A failed inspector panel receives focus on its container. **Open Render** navigates to Render. **Review video** focuses the Preview heading while status is loading or unavailable, or when all reported steps are ready.
+The shell's `nextStep` from `studio-video-status` determines the primary action. **Review script** selects Script and focuses its heading. **Generate voice** prepares the narration plan and focuses the Agent conversation. Music selects Agent and focuses the request field or the Agent heading. **Review comments** selects Comments and focuses its heading. A failed inspector panel receives focus on its container. **Open Render** navigates to Render. **Review video** focuses the Preview heading while status is loading or unavailable, or when all reported steps are ready.
+
+### Agent Inspector
+
+```text
+| [Agent] [Script] [Comments] [Details] |
+| You · Review the intro              |
+| Agent reply · I found one edit      |
+| Edit intro · Tool · Completed       |
+| Agent permission · Awaiting decision|
+| Edit · videos/intro/scene.tsx        |
+| [Deny] [Allow once]                  |
+| Voice approval · Awaiting approval  |
+| Provider, scenes, paths, costs      |
+| [Approve] [Cancel]                   |
+| Project changes                     |
+| Unstaged diff                       |
+| ▸ videos/intro/scene.tsx +1 / −1     |
+| Follow-up message [                ]|
+| [Send message] [Stop agent]          |
+```
+
+The conversation retains permission and voice decisions in place. A file summary opens its plain-text hunks with Enter or Space. Show staged and unstaged diffs separately, then untracked files. Long paths and lines wrap at narrow widths.
 
 The ruler, clips and comment markers share the preview playhead. The five lane labels stay visible while the tracks scroll horizontally. Tab into the tracks to scroll with the arrow keys. Press Enter or Space on a scene or marker to seek. Music uses hatching and a legend for ducking. A preview error replaces the frame area with its status and recovery action. The transport shows when the preview is reloading or unavailable.
 
@@ -91,7 +113,7 @@ The preview bar wraps in reading order. Its icons shuttle backward, step back, p
 
 The playhead opens its scene. Select any scene summary to edit it. A focused editor or a pending approval keeps the scene open as the playhead moves. Collapsing a scene preserves its draft. If a scene with a draft changes on disk or is removed, its editor stays open until the draft conflict is resolved. After saving, the editor shows confirmation and **Undo**.
 
-The top bar shows **Review script** when the script needs attention or has an unsaved draft. When narration is next, **Generate voice ≈ $0.24** uses the live estimate. The confirmation shows the provider, operation, scenes, replacement files, estimate, ceiling and remaining budget. Script shows generation progress and the outcome. **Save scene** applies to its scene.
+The top bar shows **Review script** when the script needs attention or has an unsaved draft. When narration is next, **Generate voice ≈ $0.24** uses the live estimate. The Agent card and its shared confirmation show the provider, operation, scenes, replacement files, estimate, ceiling and remaining budget. Script shows generation progress and the outcome. **Save scene** applies to its scene.
 
 ## Render queue
 

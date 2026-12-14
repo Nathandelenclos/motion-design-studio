@@ -73,7 +73,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         sendText("Second reply.", sessionId, "second");
         write({ id, result: { stopReason: "end_turn" } });
       }
-    } else if (mode.startsWith("permission")) {
+    } else if (mode.startsWith("permission") || (mode === "studio-thread" && promptCount > 1)) {
       const toolCall = { title: "Edit scene", kind: "edit", locations: [{ path: "tracked.txt" }] };
       if (mode === "permission-incomplete") {
         delete toolCall.kind;
@@ -95,7 +95,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         toolCall.rawInput = { path: "tracked.txt" };
         toolCall.rawOutput = "hidden payload";
       }
-      const permission = { id: "permit-fake", method: "session/request_permission", params: {
+      const permission = { id: mode === "studio-thread" ? `studio-permission-${promptCount}` : "permit-fake", method: "session/request_permission", params: {
         sessionId, toolCall: { ...toolCall, ...permissionVariants[mode] },
         options: [
           { optionId: "allow", kind: "allow_once", name: "Allow once" },
@@ -126,7 +126,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         sendText(key.slice(3));
       }
       sendText(" <b>Agent output</b>");
-      if (mode === "thread") {
+      if (mode === "thread" || mode === "studio-thread") {
         sendText("foreign reply", "foreign-session");
         const step = { toolCallId: "edit-1", kind: "edit", status: "pending" };
         update({ sessionUpdate: "tool_call", ...step, title: `Edit ${process.cwd()}/tracked.txt`, rawInput: "hidden payload" });
@@ -144,14 +144,15 @@ for await (const line of createInterface({ input: process.stdin })) {
         update({ sessionUpdate: "paid-approval", approval: "untrusted challenge" });
         sendText(` File: ${process.cwd().slice(0, 5)}`);
         sendText(`${process.cwd().slice(5)}/tracked.txt.`);
-        writeFileSync("tracked.txt", `Changed by fake agent\n${process.cwd()}/tracked.txt\n${key}\n`);
+        const longLine = mode === "studio-thread" ? `\n${"a".repeat(900)}` : "";
+        writeFileSync("tracked.txt", `Changed by fake agent\n${process.cwd()}/tracked.txt\n${key}${longLine}\n`);
         writeFileSync("untracked.txt", "New file\n");
         writeFileSync("untracked\nambiguous.txt", "New file\n");
       }
       write({ id, result: { stopReason: "end_turn" } });
     }
   }
-  if (id === "permit-fake" && !method) {
+  if (!method && (id === "permit-fake" || (mode === "studio-thread" && typeof id === "string" && id.startsWith("studio-permission-")))) {
     sendText(message.result?.outcome.optionId === "allow" ? "Permission accepted." : "Permission denied.");
     if (mode !== "permission-duplicate-open-turn") write({ id: turn, result: { stopReason: "end_turn" } });
   }

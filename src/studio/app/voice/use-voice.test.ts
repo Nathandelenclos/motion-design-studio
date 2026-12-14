@@ -1,11 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type StudioClient, studioClient, type VoiceQuote } from "../client.js";
+import { type StudioClient, studioClient, StudioCommandFailure, type VoiceQuote } from "../client.js";
 import type { Route } from "../shell/index.js";
 import { useVoice } from "./use-voice.js";
 
 vi.mock("react", async (importOriginal) => ({
   ...await importOriginal<typeof import("react")>(),
+  useCallback: <T,>(callback: T) => callback,
   useLayoutEffect: vi.fn(),
   useRef: vi.fn(),
   useState: vi.fn(),
@@ -78,9 +79,9 @@ describe("useVoice", () => {
     preparation.resolve(challenge(10));
     await flush();
     const afterLateReply = studio.render();
-    expect(afterLateReply.confirmation).toBeUndefined();
+    expect(afterLateReply.approvals).toEqual([]);
     expect(afterLateReply.pending).toBe(false);
-    afterLateReply.confirm();
+    afterLateReply.confirm(1);
     expect(generateVoice).toHaveBeenCalledExactlyOnceWith({ videoSlug: "example", maxCost: 10 }, undefined);
 
     nextQuote.resolve({ ...quote, estimate: 20 });
@@ -89,8 +90,7 @@ describe("useVoice", () => {
     await flush();
 
     const voice = studio.render();
-    expect(voice.confirmation?.input.maxCost).toBe(20);
-    expect(voice.confirmation?.approval).toBe("approval-20");
+    expect(voice.approvals).toEqual([expect.objectContaining({ ceiling: 20, status: "pending" })]);
     expect(generateVoice.mock.calls.map(([input, approval]) => [input.maxCost, approval]))
       .toEqual([[10, undefined], [20, undefined]]);
   });
@@ -107,21 +107,22 @@ describe("useVoice", () => {
     studio.render().start();
     await flush();
     const before = studio.render();
-    expect(before.confirmation?.input.maxCost).toBe(10);
+    expect(before.approvals[0]).toMatchObject({ ceiling: 10, status: "pending" });
 
     const revised = studio.revise();
-    expect(revised.confirmation).toBeUndefined();
-    before.confirm();
-    revised.confirm();
+    expect(revised.operation).toBeUndefined();
+    before.confirm(1);
+    revised.confirm(1);
     expect(generateVoice).toHaveBeenCalledExactlyOnceWith({ videoSlug: "example", maxCost: 10 }, undefined);
 
     await flush();
     studio.render().start();
     await flush();
-    studio.render().confirm();
+    studio.render().confirm(2);
     expect(generateVoice).toHaveBeenLastCalledWith({ videoSlug: "example", maxCost: 20 }, "approval-20");
     await flush();
     expect(studio.render().operation?.kind).toBe("succeeded");
+    expect(studio.render().approvals.map(({ status }) => status)).toEqual(["expired", "approved"]);
   });
 
   it.each([
@@ -147,7 +148,7 @@ describe("useVoice", () => {
     expect(studio.refresh).not.toHaveBeenCalled();
     voice.start();
     await flush();
-    expect(studio.render().confirmation?.approval).toBe("one-use");
+    expect(studio.render().approvals[0]?.status).toBe("pending");
     expect(fetch.mock.calls.map(([, request]) => new Headers(request?.headers).get("X-Studio-Approval")))
       .toEqual([null, null]);
   });
@@ -159,12 +160,33 @@ describe("useVoice", () => {
     await flush();
     studio.render().start();
     await flush();
-    studio.render().confirm();
+    studio.render().confirm(1);
     await flush();
 
     const voice = studio.render();
     expect(voice.operation?.kind).toBe("uncertain");
+    expect(voice.approvals[0]?.status).toBe("unconfirmed");
     voice.start();
     expect(generateVoice).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards a cancelled token and records a server refusal without an approved outcome", async () => {
+    const generateVoice = vi.fn<StudioClient["generateVoice"]>()
+      .mockResolvedValueOnce(challenge(10)).mockResolvedValueOnce(challenge(10))
+      .mockRejectedValueOnce(new StudioCommandFailure("Approval expired or changed.", "conflict"));
+    const studio = mountVoice({ ...studioClient("fixture"), readVoiceQuote: async () => quote, generateVoice });
+    await flush();
+    studio.render().start();
+    await flush();
+    const first = studio.render();
+    first.cancel(1);
+    first.confirm(1);
+    expect(generateVoice).toHaveBeenCalledTimes(1);
+    studio.render().start();
+    await flush();
+    studio.render().confirm(2);
+    await flush();
+    expect(studio.render().approvals.map(({ status }) => status)).toEqual(["cancelled", "expired"]);
+    expect(generateVoice).toHaveBeenLastCalledWith({ videoSlug: "example", maxCost: 10 }, "approval-10");
   });
 });
