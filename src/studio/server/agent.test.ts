@@ -65,8 +65,9 @@ async function fixture(mode = "normal", dirty = false) {
   }
   if (dirty) await writeFile(join(project, "tracked.txt"), "User's existing edit\n");
   const server = await listenOnLoopback();
+  const audit = vi.fn();
   const { agent, commands } = composeStudio(project, config, vi.fn(), {
-    token, previewCapability: "test-preview-capability", mcpCli: "/fixture/main.mjs", audit: vi.fn(),
+    token, previewCapability: "test-preview-capability", mcpCli: "/fixture/main.mjs", audit,
   });
   const app = createStudioApp({
     origin: server.origin, previewOrigin: "http://127.0.0.1:3101", token, commands,
@@ -123,6 +124,7 @@ async function fixture(mode = "normal", dirty = false) {
     const { data } = response;
     expect(data.code, data.message).toBe("confirmation-required");
     expect(data.preview.comments[0].text).toBe(comment);
+    expect(data.preview.project).toBe("project");
     return data.approval as string;
   };
   const protocol = async () => {
@@ -131,7 +133,7 @@ async function fixture(mode = "normal", dirty = false) {
   };
   return {
     input, event, events, post, project, challenge, protocol, connection, comments, commentsPath,
-    configurationFile, configData,
+    configurationFile, configData, audit,
   };
 }
 
@@ -269,22 +271,110 @@ describe("Studio agent launch", () => {
     expect((await app.protocol()).filter(({ spawn }) => spawn)).toHaveLength(1);
   });
 
-  it("relays a permission and uses the denied outcome exactly once", async () => {
-    const app = await fixture("permission");
+  it.each([false, true])("relays a permission and accepts exactly one answer (allow = %s)", async (allow) => {
+    const app = await fixture("permission-summary");
     await app.post("start", app.input, await app.challenge());
     const pending = await app.event("permission");
     expect(pending.request).toMatchObject({ title: "Edit scene", effect: "edit", target: "tracked.txt" });
-    const answer = { controller: app.input.controller, session: pending.session, permission: pending.id, allow: false };
+    expect(JSON.stringify(pending)).not.toContain("hidden payload");
+    const answer = { controller: app.input.controller, session: pending.session, permission: pending.id, allow };
+    expect((await app.post("permission", { ...answer, controller: pending.session })).status).toBe(409);
     expect((await app.post("permission", answer)).status).toBe(200);
-    expect((await app.post("permission", { ...answer, allow: true })).status).toBe(409);
-    expect(await app.event("output")).toMatchObject({ text: "Permission denied." });
+    expect((await app.post("permission", { ...answer, allow: !allow })).status).toBe(409);
+    expect(await app.event("permission-ended")).toMatchObject({ id: pending.id, outcome: allow ? "approved" : "denied" });
+    expect(await app.event("output")).toMatchObject({ text: allow ? "Permission accepted." : "Permission denied." });
   });
 
-  it.each(["incomplete", "opaque", "long", "ambiguous"])("denies %s permission requests without offering approval", async (kind) => {
+  it.each(["incomplete", "opaque", "long", "ambiguous", "path"])("denies %s permission requests without offering approval", async (kind) => {
     const app = await fixture(`permission-${kind}`);
     await app.post("start", app.input, await app.challenge());
     expect(await app.event("output")).toMatchObject({ text: "Permission denied." });
     expect(app.events.some(({ type }) => type === "permission")).toBe(false);
+  });
+
+  it.each([
+    "read-multiple", "edit-extra", "unknown-kind", "missing-kind", "execute-cwd", "execute-location",
+    "execute-bidi", "fetch-credentials", "fetch-scheme", "move-missing-direction", "id-budget",
+  ])("rejects %s once and audits the refusal", async (mode) => {
+    const app = await fixture(`permission-${mode}`);
+    const { data: { session } } = await app.post("start", app.input, await app.challenge());
+    await app.event("idle");
+    const response = (await app.protocol()).find(({ id, result }) => id === "permit-fake" && result);
+    expect(response?.result.outcome).toEqual({ outcome: "selected", optionId: "deny" });
+    expect(app.events.some(({ type }) => type === "permission")).toBe(false);
+    expect(app.audit).toHaveBeenCalledWith(session, "permission-denied");
+  });
+
+  it.each([
+    ["execute", "git status --short"],
+    ["fetch", "https://example.test/asset"],
+    ["search", "fixture"],
+    ["move", "tracked.txt\nmoved.txt"],
+  ])("summarizes the validated %s target", async (effect, target) => {
+    const app = await fixture(`permission-${effect}`);
+    await app.post("start", app.input, await app.challenge());
+    expect((await app.event("permission")).request).toMatchObject({ effect, target, canAllow: true });
+  });
+
+  it("bounds the permission title after path masking expands it", async () => {
+    const app = await fixture("permission-display-title");
+    await app.post("start", app.input, await app.challenge());
+    const { request } = await app.event("permission");
+    expect(request.title).toBe(`${"x".repeat(4094)} [`);
+  });
+
+  it("rejects a duplicate permission ID from an earlier turn", async () => {
+    const app = await fixture("permission-duplicate-turn");
+    const { data: { session } } = await app.post("start", app.input, await app.challenge());
+    const { id } = await app.event("permission");
+    await app.post("permission", { controller: app.input.controller, session, permission: id, allow: true });
+    await app.event("idle");
+    await app.post("message", { controller: app.input.controller, session, text: "Next turn" });
+    await vi.waitFor(() => expect(app.events.filter(({ type }) => type === "idle")).toHaveLength(2));
+    const answers = (await app.protocol()).filter(({ id, result }) => id === "permit-fake" && result);
+    expect(answers.map(({ result }) => result.outcome.optionId)).toEqual(["allow", "deny"]);
+    expect(app.events.filter(({ type }) => type === "permission")).toHaveLength(1);
+  });
+
+  it("rejects a duplicate while the first permission is pending", async () => {
+    const app = await fixture("permission-duplicate-pending");
+    await app.post("start", app.input, await app.challenge());
+    await app.event("idle");
+    const answers = (await app.protocol()).filter(({ id, result }) => id === "permit-fake" && result);
+    expect(answers.map(({ result }) => result.outcome.optionId)).toEqual(["deny"]);
+  });
+
+  it("closes a duplicate permission in Studio before the turn ends", async () => {
+    const app = await fixture("permission-duplicate-open-turn");
+    await app.post("start", app.input, await app.challenge());
+    const { id, session } = await app.event("permission");
+    await app.event("output");
+    expect((await app.post("permission", {
+      controller: app.input.controller, session, permission: id, allow: true,
+    })).status).toBe(409);
+    expect(await app.event("permission-ended")).toMatchObject({ id, outcome: "denied" });
+    expect(app.audit).not.toHaveBeenCalledWith(session, "permission-allowed");
+    expect(app.events.some(({ type }) => type === "idle")).toBe(false);
+    const answers = (await app.protocol()).filter(({ id, result }) => id === "permit-fake" && result);
+    expect(answers.map(({ result }) => result.outcome)).toEqual([{ outcome: "selected", optionId: "deny" }]);
+  });
+
+  it("audits the refusal of a seventeenth simultaneous permission", async () => {
+    const app = await fixture("permission-pending-limit");
+    const { data: { session } } = await app.post("start", app.input, await app.challenge());
+    await app.event("idle");
+    const response = (await app.protocol()).find(({ id, result }) => id === "permit-fake" && result);
+    expect(response?.result.outcome).toEqual({ outcome: "selected", optionId: "deny" });
+    expect(app.events.filter(({ type }) => type === "permission")).toHaveLength(16);
+    expect(app.audit.mock.calls.filter(([id, decision]) => id === session && decision === "permission-denied")).toHaveLength(1);
+  });
+
+  it("cancels a duplicate whose reject option would allow the original request", async () => {
+    const app = await fixture("permission-duplicate-conflict");
+    await app.post("start", app.input, await app.challenge());
+    await app.event("idle");
+    const answers = (await app.protocol()).filter(({ id, result }) => id === "permit-fake" && result);
+    expect(answers.map(({ result }) => result.outcome)).toEqual([{ outcome: "cancelled" }]);
   });
 
   it("keeps a multiline credential out of permission events, including its escaped representation", async () => {
@@ -300,7 +390,13 @@ describe("Studio agent launch", () => {
     vi.spyOn(globalThis, "setTimeout").mockImplementation((callback, delay, ...args) =>
       schedule(callback, delay === 30_000 ? 50 : delay, ...args));
     await app.post("start", app.input, await app.challenge());
-    await app.event("permission");
+    const pending = await app.event("permission");
+    expect(await app.event("permission-ended")).toMatchObject({ id: pending.id, outcome: "expired" });
+    expect(app.audit).toHaveBeenCalledWith(pending.session, "permission-expired");
+    expect(app.audit).not.toHaveBeenCalledWith(pending.session, "permission-denied");
+    expect((await app.post("permission", {
+      controller: app.input.controller, session: pending.session, permission: pending.id, allow: true,
+    })).status).toBe(409);
     expect(await app.event("output")).toMatchObject({ text: "Permission denied." });
   });
 
@@ -366,6 +462,91 @@ describe("Studio agent launch", () => {
     expect((await app.post("stop", { controller: app.input.controller, session: started.session })).status).toBe(200);
     const result = await app.event("finished");
     expect(result.review).toMatchObject({ priorEdits: true, uncertain: true });
-    expect(result.review.unstaged).toContain("+Changed by fake agent");
+    expect(result.review.unstaged?.files).toEqual([expect.objectContaining({
+      path: "tracked.txt", additions: 1, removals: 1,
+      lines: expect.arrayContaining(["+Changed by fake agent", "-Original"]),
+    })]);
+  });
+
+  it("orders accepted messages, reply chunks and scoped tool updates without exposing raw payloads", async () => {
+    const app = await fixture("thread");
+    const { data: { session } } = await app.post("start", app.input, await app.challenge());
+    await app.event("idle");
+    expect((await app.post("message", {
+      controller: app.input.controller, session, text: "Second <b>message</b>",
+    })).status).toBe(200);
+    await vi.waitFor(() => expect(app.events.filter(({ type }) => type === "idle")).toHaveLength(2));
+    const turns = app.events.filter((event) => event.type === "message");
+    expect(turns).toEqual([
+      { type: "message", session, turn: 1, text: request },
+      { type: "message", session, turn: 2, text: "Second <b>message</b>" },
+    ]);
+    const chunks = app.events.filter((event) => event.type === "output");
+    for (const message of turns) {
+      const reply = chunks.filter(({ turn }) => turn === message.turn);
+      expect(reply.length).toBeGreaterThan(1);
+      expect(app.events.indexOf(reply[0])).toBeGreaterThan(app.events.indexOf(message));
+      expect(reply.map(({ text }) => text).join("")).toContain("[redacted] <b>Agent output</b>");
+    }
+    const steps = app.events.filter((event) => event.type === "tool-step");
+    expect(steps.map(({ status }) => status)).toEqual(["pending", "in_progress", "completed"]);
+    expect(new Set(steps.map(({ id }) => id)).size).toBe(1);
+    expect(new Set(app.events.map(({ type }) => type))).toEqual(new Set([
+      "ready", "started", "message", "working", "output", "tool-step", "idle",
+    ]));
+    await writeFile(join(app.project, "binary.dat"), Buffer.from([0, 1, 2]));
+    await git("/usr/bin/git", ["add", "--", "binary.dat", "untracked\nambiguous.txt"], { cwd: app.project });
+    await app.post("stop", { controller: app.input.controller, session });
+    const result = await app.event("finished");
+    expect(result.review.untracked).toEqual(["untracked.txt"]);
+    expect(result.review.staged).toEqual({
+      files: [{ path: "binary.dat", additions: 0, removals: 0, lines: null }], omitted: true,
+    });
+    expect(result.review.unstaged?.files[0]?.lines).toEqual(expect.arrayContaining(["+[redacted]", "+[path]"]));
+    const serialized = JSON.stringify(app.events);
+    for (const hidden of [app.project, "fake-agent-credential", "hidden payload", "foreign reply", "untrusted challenge", "ambiguous.txt"]) {
+      expect(serialized).not.toContain(hidden);
+    }
+  });
+
+  it("masks a credential prefix before the next turn can complete it", async () => {
+    const app = await fixture("turn-secret");
+    const { data: { session } } = await app.post("start", app.input, await app.challenge());
+    await app.event("idle");
+    await app.post("message", { controller: app.input.controller, session, text: "Next turn" });
+    await vi.waitFor(() => expect(app.events.filter(({ type }) => type === "idle")).toHaveLength(2));
+    const output = app.events.filter((event) => event.type === "output");
+    expect(output.filter(({ turn }) => turn === 1).map(({ text }) => text).join("")).toBe("Reply: [redacted]");
+    expect(output.map(({ text }) => text).join("")).not.toContain("fake-agent-credential");
+  });
+
+  it("masks a pending credential prefix on Stop", async () => {
+    const app = await fixture("pending-secret");
+    const { data: { session } } = await app.post("start", app.input, await app.challenge());
+    await app.event("output");
+    await app.post("stop", { controller: app.input.controller, session });
+    await app.event("finished");
+    expect(app.events.filter((event) => event.type === "output").map(({ text }) => text).join("")).toBe("Reply: [redacted]");
+  });
+
+  it("keeps a pending credential prefix private when the controlling stream disconnects", async () => {
+    const app = await fixture("pending-secret");
+    const { data: { session } } = await app.post("start", app.input, await app.challenge());
+    await app.event("output");
+    app.connection.abort();
+    await vi.waitFor(() => expect(app.audit).toHaveBeenCalledWith(session, "Controller disconnected."));
+    expect(app.events.filter((event) => event.type === "output").map(({ text }) => text).join("")).toBe("Reply: ");
+  });
+
+  it("drops tagged late chunks received between turns and during a later turn", async () => {
+    const app = await fixture("late-chunks");
+    const { data: { session } } = await app.post("start", app.input, await app.challenge());
+    await app.event("idle");
+    await app.post("message", { controller: app.input.controller, session, text: "Next turn" });
+    await vi.waitFor(() => expect(app.events.filter(({ type }) => type === "idle")).toHaveLength(2));
+    expect(app.events.filter((event) => event.type === "output")).toEqual([
+      { type: "output", session, turn: 1, text: "First reply." },
+      { type: "output", session, turn: 2, text: "Second reply." },
+    ]);
   });
 });

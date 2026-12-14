@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
 import { z } from "zod";
-import type { AgentConnection, AgentLaunch, FrameComment } from "../application/agent-session.js";
+import { type AgentConnection, type AgentLaunch, type FrameComment, projectPath, toolEffect, toolStatus } from "../application/agent-session.js";
 import { trackAgentProcesses } from "./agent-process-tree.js";
 import type { secretRedaction } from "./redaction.js";
 
 type Callbacks = Parameters<AgentLaunch["connect"]>[0];
+type PermissionRequest = { duplicate: boolean; rejectOption?: string; denyPending?(): void };
 export type McpServer = { name: string; command: string; args: string[]; env: { name: string; value: string }[] };
 type Options = {
   executable: string;
@@ -15,6 +16,8 @@ type Options = {
   callbacks: Callbacks;
 };
 const token = z.string().min(1).max(512);
+const title = z.string().trim().min(1).max(4096);
+const stepId = z.string().min(1).max(128).regex(/^[\w.:-]+$/u);
 const rpcId = z.union([z.int(), token]);
 const envelope = z.object({
   jsonrpc: z.literal("2.0"),
@@ -27,8 +30,8 @@ const envelope = z.object({
 const permission = z.object({
   sessionId: token,
   toolCall: z.object({
-    title: z.string().trim().min(1).max(4096),
-    kind: z.enum(["read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other"]).optional(),
+    title,
+    kind: z.unknown().optional(),
     locations: z.array(z.object({ path: z.string().min(1).max(4096) })).max(32).optional(),
     content: z.array(z.object({
       type: z.string(), path: z.string().min(1).max(4096).optional(),
@@ -42,60 +45,94 @@ const permission = z.object({
 });
 const update = z.object({
   sessionId: token,
-  update: z.object({
-    sessionUpdate: z.literal("agent_message_chunk"),
-    content: z.object({ type: z.literal("text"), text: z.string() }),
-  }),
+  update: z.discriminatedUnion("sessionUpdate", [
+    z.object({
+      sessionUpdate: z.literal("agent_message_chunk"),
+      messageId: token.nullish(),
+      content: z.object({ type: z.literal("text"), text: z.string() }),
+    }),
+    z.object({
+      sessionUpdate: z.literal("tool_call"),
+      toolCallId: stepId, title, kind: toolEffect, status: toolStatus.nullish(),
+    }),
+    z.object({
+      sessionUpdate: z.literal("tool_call_update"),
+      toolCallId: stepId, title: title.nullish(), kind: toolEffect.nullish(), status: toolStatus.nullish(),
+    }),
+  ]),
 });
 
-const rawObject = z.record(z.string(), z.unknown());
-const supplied = (value: unknown) => typeof value === "string" && value.trim().length > 0;
+const argument = z.string().refine((value) =>
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: Keep effects and targets legible in the permission dialog.
+  value.trim().length > 0 && !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(value));
+const fileInput = z.union([z.strictObject({ path: argument }), z.strictObject({ file_path: argument })]);
+const moveInput = z.strictObject({ source: argument, destination: argument });
+const executeInput = z.union([argument, z.strictObject({ command: argument })]);
+const fetchInput = z.strictObject({ url: argument });
+const searchInput = z.union([z.strictObject({ query: argument }), z.strictObject({ pattern: argument })]);
+const maxPermissionIds = 4096;
 
-function reviewPermission(tool: z.output<typeof permission>["toolCall"], redact: Options["redaction"]["redact"]) {
-  const paths = [...new Set([
-    ...(tool.locations?.map(({ path }) => path) ?? []),
-    ...(tool.content?.flatMap(({ type, path }) => type === "diff" && path ? [path] : []) ?? []),
-  ])];
-  const { kind, rawInput } = tool;
-  const args = rawObject.safeParse(rawInput).data;
+function reviewPermission(tool: z.output<typeof permission>["toolCall"], project: string, redaction: Options["redaction"]) {
+  const { redact, display } = redaction;
+  const { kind, rawInput, content = [], locations = [] } = tool;
+  const paths = locations.map(({ path }) => path);
+  for (const item of content) {
+    if (kind !== "edit" || item.type !== "diff" || item.path === undefined) return;
+    paths.push(item.path);
+  }
+  const prefix = project.endsWith("/") ? project : `${project}/`;
+  const relative = (path: string) => path.startsWith(prefix) ? path.slice(prefix.length) : path;
+  let target: string;
   switch (kind) {
     case "read":
     case "edit":
-    case "delete":
-      if (!paths.length && !supplied(args?.path) && !supplied(args?.file_path)) return;
+    case "delete": {
+      if (rawInput != null) {
+        const args = fileInput.safeParse(rawInput).data;
+        if (!args) return;
+        paths.push("path" in args ? args.path : args.file_path);
+      }
+      const files = new Set(paths.map(relative));
+      if (files.size !== 1) return;
+      target = relative(paths[0]);
       break;
-    case "move":
-      if (paths.length < 2 && !(supplied(args?.source) && supplied(args?.destination))) return;
+    }
+    case "move": {
+      const args = moveInput.safeParse(rawInput).data;
+      if (!args) return;
+      const source = relative(args.source);
+      const destination = relative(args.destination);
+      if (source === destination || paths.map(relative).some((path) => path !== source && path !== destination)) return;
+      paths.push(args.source, args.destination);
+      target = `${source}\n${destination}`;
       break;
-    case "execute":
-      if (!supplied(rawInput) && !supplied(args?.command)) return;
+    }
+    case "execute": {
+      const args = executeInput.safeParse(rawInput).data;
+      if (!args || paths.length) return;
+      target = typeof args === "string" ? args : args.command;
       break;
-    case "fetch":
-      if (!supplied(args?.url)) return;
+    }
+    case "fetch": {
+      const args = fetchInput.safeParse(rawInput).data;
+      if (!args || paths.length || redact(args.url) !== args.url) return;
+      const url = URL.parse(args.url);
+      if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) return;
+      target = url.href;
       break;
-    case "search":
-      if (!supplied(args?.query) && !supplied(args?.pattern)) return;
+    }
+    case "search": {
+      const args = searchInput.safeParse(rawInput).data;
+      if (!args || paths.length) return;
+      target = "query" in args ? args.query : args.pattern;
       break;
+    }
     default: return;
   }
 
-  // Match keys and values before JSON escaping can change the credential bytes.
-  let masked = [tool.title, ...paths].some((value) => redact(value) !== value);
-  const details = JSON.stringify(rawInput, (key, value: unknown) => {
-    if (redact(key) !== key || (typeof value === "string" && redact(value) !== value)) {
-      masked = true;
-      return "[redacted]";
-    }
-    return value;
-  });
-  const targets = paths.map((path) => {
-    const encoded = JSON.stringify(path);
-    return encoded === `"${path}"` ? path : encoded;
-  });
-  if (details && rawInput !== null) targets.push(details);
-  const target = targets.join("\n");
-  if (masked || Buffer.byteLength(target) > 2048) return;
-  return { title: tool.title, effect: kind, target, canAllow: true };
+  if (paths.some((path) => redact(path) !== path || !projectPath.safeParse(relative(path)).success) ||
+      redact(tool.title) !== tool.title || display(target) !== target || Buffer.byteLength(target) > 2048) return;
+  return { title: display(tool.title).slice(0, 4096), effect: kind, target, canAllow: true };
 }
 
 export function connectAcp({
@@ -105,12 +142,16 @@ export function connectAcp({
   const processes = trackAgentProcesses(child);
   const output = redaction.stream(callbacks.output);
   const pending = new Map<number, { resolve(value: unknown): void; reject(): void }>();
+  const steps = new Map<string, { prompt: number; step: Parameters<Callbacks["step"]>[0] }>();
+  const permissions = new Map<string | number, PermissionRequest>();
+  const replyPrompts = new Map<string, number>();
   let requestId = 0;
   let received = 0;
   let childrenExited = false;
   let stopping = false;
   let close: Promise<boolean> | undefined;
   let sessionId: string | undefined;
+  let activePrompt: number | undefined;
   let chunks: Buffer[] = [];
 
   const send = (message: object) => {
@@ -128,24 +169,40 @@ export function connectAcp({
   const request = (method: string, params: object) => new Promise<unknown>((resolve, reject) => {
     if (childrenExited || stopping) return reject(new Error("Agent is unavailable."));
     const id = ++requestId;
+    if (method === "session/prompt") activePrompt = id;
     pending.set(id, { resolve, reject: () => reject(new Error("Agent request failed.")) });
     send({ id, method, params });
   });
 
   async function answerPermission(id: string | number, params: unknown) {
+    const previous = permissions.get(id);
+    const request: PermissionRequest = { duplicate: false };
+    if (previous) {
+      previous.duplicate = true;
+      previous.denyPending?.();
+    } else if (permissions.size < maxPermissionIds) permissions.set(id, request);
     const parsed = permission.safeParse(params);
+    const prompt = activePrompt;
     let selected: string | undefined;
     if (!stopping && sessionId && parsed.success && parsed.data.sessionId === sessionId) {
       const { toolCall, options } = parsed.data;
       const offers = options.filter(({ kind }) => kind === "allow_once");
       const deny = options.find(({ kind }) => kind === "reject_once")?.optionId;
-      const review = offers.length === 1 ? reviewPermission(toolCall, redaction.redact) : undefined;
+      request.rejectOption = deny;
+      // Keep used IDs for the whole session. Once full, deny new requests without evicting any ID.
+      const review = prompt && permissions.get(id) === request && offers.length === 1
+        ? reviewPermission(toolCall, project, redaction) : undefined;
       if (review) {
-        const approved = await callbacks.permission(review);
-        if (!stopping) selected = approved ? offers[0].optionId : deny;
+        const approval = callbacks.permission(review);
+        request.denyPending = approval?.deny;
+        const approved = await approval?.decision;
+        request.denyPending = undefined;
+        if (request.duplicate) return;
+        if (!stopping && activePrompt === prompt) selected = approved ? offers[0].optionId : deny;
       } else {
         callbacks.permissionDenied();
-        selected = deny;
+        // A conflicting duplicate could reuse the original Allow ID as its Reject ID.
+        if (!previous || previous.rejectOption === deny) selected = deny;
       }
     } else if (!stopping) {
       callbacks.permissionDenied();
@@ -153,20 +210,53 @@ export function connectAcp({
     send({ id, result: { outcome: selected ? { outcome: "selected", optionId: selected } : { outcome: "cancelled" } } });
   }
 
+  function receiveUpdate(params: unknown) {
+    const message = update.safeParse(params);
+    if (!message.success || message.data.sessionId !== sessionId) return;
+    const value = message.data.update;
+    if (value.sessionUpdate === "agent_message_chunk") {
+      if (value.messageId) {
+        if (!replyPrompts.has(value.messageId)) replyPrompts.set(value.messageId, activePrompt ?? 0);
+        if (replyPrompts.get(value.messageId) !== activePrompt) return;
+      }
+      // ACP v1 has no prompt ID on these notifications. A message ID can identify a
+      // previously seen reply, but the active prompt only describes when new chunks arrived.
+      if (activePrompt) output.write(value.content.text);
+      return;
+    }
+    if (!activePrompt) return;
+    const current = steps.get(value.toolCallId);
+    if (value.sessionUpdate === "tool_call") {
+      if (current) return;
+      const step = {
+        id: steps.size + 1, title: redaction.display(value.title).slice(0, 4096),
+        kind: value.kind, status: value.status ?? "pending" as const,
+      };
+      steps.set(value.toolCallId, { prompt: activePrompt, step });
+      callbacks.step(step);
+    } else if (current?.prompt === activePrompt && (!value.kind || value.kind === current.step.kind) && value.status &&
+      current.step.status !== "completed" && current.step.status !== "failed" && value.status !== "pending" &&
+      value.status !== current.step.status) {
+      current.step = { ...current.step, status: value.status };
+      callbacks.step(current.step);
+    }
+  }
+
   function receive(line: Buffer) {
     const packet = envelope.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(line)));
     if (packet.method === "session/request_permission" && packet.id !== undefined) {
       void answerPermission(packet.id, packet.params).catch(() => terminate("Invalid agent permission request."));
     } else if (packet.method === "session/update" && packet.id === undefined) {
-      const message = update.safeParse(packet.params);
-      if (sessionId && message.success && message.data.sessionId === sessionId) {
-        output.write(message.data.update.content.text);
-      }
+      receiveUpdate(packet.params);
     } else if (packet.method && packet.id !== undefined) {
       send({ id: packet.id, error: { code: -32601, message: "Client capability unavailable." } });
     } else if (!packet.method && typeof packet.id === "number") {
       const call = pending.get(packet.id);
       pending.delete(packet.id);
+      if (packet.id === activePrompt) {
+        activePrompt = undefined;
+        output.flush();
+      }
       if (packet.error !== undefined || !Object.hasOwn(packet, "result")) call?.reject();
       else call?.resolve(packet.result);
     }
@@ -227,12 +317,13 @@ export function connectAcp({
     close() {
       close ??= (async () => {
         stopping = true;
+        activePrompt = undefined;
+        output.flush();
         clearTimeout(deadline);
         const cleaned = await processes.stop(() => {
           if (sessionId) send({ method: "session/cancel", params: { sessionId } });
           for (const call of pending.values()) call.reject();
           pending.clear();
-          output.flush();
           child.stdin.end();
         });
         child.stdout.destroy();

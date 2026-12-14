@@ -153,6 +153,7 @@ export async function configuredAgent(options: AgentConfiguration & {
       env, allowed,
     ]),
     redact: redaction.redact,
+    display: redaction.display,
     async connect(callbacks, signal) {
       const mcp = options.mcp(allowed);
       signal.throwIfAborted();

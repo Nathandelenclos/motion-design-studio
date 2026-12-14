@@ -8,7 +8,7 @@ import { readGitWorktree } from "../agent-bridge/infrastructure/git-worktree.js"
 import { readMcpAllowlist, studioAgentReads } from "../mcp/project-scope.js";
 import { z } from "zod";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import process from "node:process";
 import {
   AlignNarrationUseCase,
@@ -382,14 +382,16 @@ function composeStudioAgent(
   const { project } = agentConfiguration;
   return new RunAgentUseCase({
     project,
+    projectLabel: basename(project),
     id: randomUUID,
     digest: agentDigest,
     comments,
     worktree: () => readGitWorktree(project),
     audit: (session, decision) => options?.audit(session, decision),
     expirePermission(deny) {
+      const deadline = performance.now() + 30_000;
       const timeout = setTimeout(deny, 30_000);
-      return () => clearTimeout(timeout);
+      return { cancel: () => clearTimeout(timeout), expired: () => performance.now() >= deadline };
     },
     async configure() {
       if (!options) throw new AgentSessionError("Studio agent launch is unavailable.");

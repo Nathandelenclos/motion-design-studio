@@ -24,7 +24,11 @@ export async function readGitWorktree(project: string): Promise<Worktree | undef
     const prefix = (await run(["rev-parse", "--show-prefix"])).trimEnd();
     const status = (await run([...overrides, "status", "--porcelain=v1", "--no-renames", "-z", "--untracked-files=all", "--ignore-submodules=all", "--", "."]))
       .split("\0").filter(Boolean).map((entry) => entry.slice(0, 3) + entry.slice(3 + prefix.length));
-    const diff = ["diff", "--relative", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--ignore-submodules=all"];
+    const diff = [
+      "diff", "--relative", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--ignore-submodules=all",
+      "--src-prefix=a/", "--dst-prefix=b/", "--line-prefix=",
+      "--output-indicator-new=+", "--output-indicator-old=-", "--output-indicator-context= ",
+    ];
     const staged = await run([...overrides, ...diff, "--cached", "--", "."]);
     const unstaged = await run([...overrides, ...diff, "--", "."]);
     return { status, staged, unstaged };
