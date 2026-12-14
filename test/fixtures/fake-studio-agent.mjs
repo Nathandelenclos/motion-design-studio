@@ -13,8 +13,26 @@ const write = (value) => {
   process.stdout.write(line);
 };
 const update = (update, id = sessionId) => write({ method: "session/update", params: { sessionId: id, update } });
-const sendText = (text, id) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }, id);
+const sendText = (text, id, messageId) => update({ sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } }, id);
 let turn;
+let promptCount = 0;
+const permissionVariants = {
+  "permission-read-multiple": { kind: "read", locations: [{ path: "tracked.txt" }, { path: "agent-mode.txt" }] },
+  "permission-edit-extra": { rawInput: { path: "tracked.txt", diagnostics: "hidden payload" } },
+  "permission-unknown-kind": { kind: "future-kind" },
+  "permission-missing-kind": { kind: undefined },
+  "permission-execute": { kind: "execute", locations: [], rawInput: { command: "git status --short" } },
+  "permission-execute-cwd": { kind: "execute", locations: [], rawInput: { command: "git status --short", cwd: "another-directory" } },
+  "permission-execute-location": { kind: "execute", locations: [{ path: "another-directory" }], rawInput: "git status --short" },
+  "permission-execute-bidi": { kind: "execute", locations: [], rawInput: "git status \u202e--short" },
+  "permission-fetch": { kind: "fetch", locations: [], rawInput: { url: "https://example.test/asset" } },
+  "permission-fetch-credentials": { kind: "fetch", locations: [], rawInput: { url: "https://example-user:fixture@example.test/asset" } },
+  "permission-fetch-scheme": { kind: "fetch", locations: [], rawInput: { url: "file:///tmp/fixture" } },
+  "permission-search": { kind: "search", locations: [], rawInput: { pattern: "fixture" } },
+  "permission-move": { kind: "move", rawInput: { source: "tracked.txt", destination: "moved.txt" } },
+  "permission-move-missing-direction": { kind: "move", locations: [{ path: "tracked.txt" }, { path: "moved.txt" }] },
+  "permission-display-title": { title: "x".repeat(4094) + " /" },
+};
 const holds = ["hold", "detached", "ignore-term"].includes(mode);
 if (holds) {
   const ignore = mode === "ignore-term";
@@ -34,10 +52,27 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (method === "session/new") write({ id, result: { sessionId } });
   if (method === "session/prompt") {
     turn = id;
+    promptCount++;
     if (mode === "limit") {
       process.stderr.write("x".repeat(1024 * 1024 - stdoutBytes));
     } else if (holds) {
       sendText("Waiting for Stop.");
+    } else if (mode === "turn-secret" || mode === "pending-secret") {
+      const key = process.env.OPENAI_API_KEY ?? "";
+      sendText(promptCount === 1 ? `Reply: ${key.slice(0, 7)}` : key.slice(7));
+      if (mode === "turn-secret") write({ id, result: { stopReason: "end_turn" } });
+    } else if (mode === "late-chunks") {
+      if (promptCount === 1) {
+        sendText("First reply.", sessionId, "first");
+        write({ id, result: { stopReason: "end_turn" } });
+        sendText("Idle late reply.", sessionId, "idle-late");
+        sendText("Untagged idle reply.");
+      } else {
+        sendText("Late first reply.", sessionId, "first");
+        sendText("Late idle reply.", sessionId, "idle-late");
+        sendText("Second reply.", sessionId, "second");
+        write({ id, result: { stopReason: "end_turn" } });
+      }
     } else if (mode.startsWith("permission")) {
       const toolCall = { title: "Edit scene", kind: "edit", locations: [{ path: "tracked.txt" }] };
       if (mode === "permission-incomplete") {
@@ -57,15 +92,29 @@ for await (const line of createInterface({ input: process.stdin })) {
         toolCall.locations = [{ path: "../outside.txt" }];
       } else if (mode === "permission-summary") {
         toolCall.locations = [{ path: `${process.cwd()}/tracked.txt` }];
-        toolCall.rawInput = { path: "tracked.txt", diagnostics: "hidden payload" };
+        toolCall.rawInput = { path: "tracked.txt" };
+        toolCall.rawOutput = "hidden payload";
       }
-      write({ id: "permit-fake", method: "session/request_permission", params: {
-        sessionId, toolCall,
+      const permission = { id: "permit-fake", method: "session/request_permission", params: {
+        sessionId, toolCall: { ...toolCall, ...permissionVariants[mode] },
         options: [
           { optionId: "allow", kind: "allow_once", name: "Allow once" },
           { optionId: mode === "permission-ambiguous" ? "allow" : "deny", kind: "reject_once", name: "Deny" },
         ],
-      } });
+      } };
+      if (mode === "permission-id-budget") {
+        for (let id = 0; id < 4096; id++) write({ id, method: "session/request_permission", params: null });
+      }
+      write(permission);
+      if (mode === "permission-duplicate-pending") write(permission);
+      if (mode === "permission-duplicate-conflict") {
+        write({ ...permission, params: {
+          ...permission.params,
+          options: permission.params.options.map((option) => ({
+            ...option, optionId: option.optionId === "allow" ? "deny" : "allow",
+          })),
+        } });
+      }
     } else {
       writeFileSync("tracked.txt", "Changed by fake agent\n");
       const key = process.env.OPENAI_API_KEY;

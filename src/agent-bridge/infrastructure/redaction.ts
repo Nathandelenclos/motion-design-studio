@@ -1,6 +1,6 @@
 // Quoted paths can contain spaces. Preserve surrounding markup and URL schemes.
-const absolutePath = /(^|[\s(=[{,;>|&]|:(?=["'`]|\/(?!\/)))(?:(["'`])(?:file:[\\/]+|[a-z]:[\\/]|\\\\|\/)(?:(?!\2)[^\r\n])*(?:\2|(?=[\r\n]|$))|(?:file:[\\/]+|[a-z]:[\\/]|\\\\|\/)(?:\\[ \t]|[^\s"'`<>])*)/giu;
-const pathPrefix = /(?:^|[\s(=[{,;>|&]|:(?=["'`]))((?:["'`](?:f(?:i(?:l(?:e:?)?)?)?|[a-z]:?|\\)?|f(?:i(?:l(?:e:?)?)?)?|[a-z]:?|\\))$/iu;
+const absolutePath = /(?<![\w.~/\\-])(?:(\\?"|['`])(?:file:[\\/]+|[a-z]:[\\/]|\\\\|\/(?!\/))(?:(?!\1)[^\r\n])*(?:\1|(?=[\r\n]|$))|(-I)?(?!(?<=<)\/[a-z][\w:-]*[ \t]*>)(?:file:[\\/]+|[a-z]:[\\/]|\\\\|\/(?!\/))(?:\\[ \t]|[^\s"'`<>*])*)/giu;
+const pathPrefix = /(?<![\w.~/\\-])((?:\\?"|['`]|-I?)(?:f(?:i(?:l(?:e:?)?)?)?|[a-z]:?|\\)?|f(?:i(?:l(?:e:?)?)?)?|[a-z]:?|\\)$/iu;
 
 export function secretRedaction(values: (string | undefined)[]) {
   const secrets = [...new Set(values.filter((value): value is string => Boolean(value)))];
@@ -14,7 +14,7 @@ export function secretRedaction(values: (string | undefined)[]) {
 
   return {
     redact,
-    display: (text: string) => redact(text).replace(absolutePath, "$1[path]"),
+    display: (text: string) => redact(text).replace(absolutePath, "$2[path]"),
     stream(emit: (text: string) => void) {
       let pending = "";
       let pathTail = "";
@@ -22,12 +22,12 @@ export function secretRedaction(values: (string | undefined)[]) {
       function writeDisplay(text: string, done = false) {
         const source = context + pathTail + text;
         pathTail = "";
-        let safe = source.replace(absolutePath, (value, lead: string, quote: string | undefined, offset: number) => {
+        let safe = source.replace(absolutePath, (value, quote: string | undefined, flag: string | undefined, offset: number) => {
           if (!done && offset + value.length === source.length && (!quote || !value.endsWith(quote))) {
-            pathTail = quote ? `${quote}/` : value.endsWith("\\") ? "/\\" : "/";
-            return lead;
+            pathTail = value;
+            return "";
           }
-          return `${lead}[path]`;
+          return `${flag ?? ""}[path]`;
         });
         if (!done && !pathTail) {
           pathTail = pathPrefix.exec(safe)?.[1] ?? "";
@@ -35,9 +35,9 @@ export function secretRedaction(values: (string | undefined)[]) {
         }
         safe = safe.slice(context.length);
         if (safe) {
-          // Keep the preceding delimiter so a chunk boundary cannot turn relative text into a path.
+          // Retain the preceding boundary without matching a path inside already emitted text.
           const last = safe.slice(-1);
-          context = /[\s(=[{,;>|&:]/u.test(last) ? last : "]";
+          context = last === "<" ? "<" : /[\w.~/\\-]/u.test(last) ? "~" : " ";
           emit(safe);
         }
       }
@@ -59,7 +59,7 @@ export function secretRedaction(values: (string | undefined)[]) {
           pending = hold ? safe.slice(-hold) : "";
         },
         flush() {
-          writeDisplay(redact(pending), true);
+          writeDisplay(pending ? marker : "", true);
           pending = "";
           context = "";
         },

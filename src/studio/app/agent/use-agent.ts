@@ -10,15 +10,18 @@ const launchDetails = z.object({
 type Launch = { input: { controller: string; videoSlug: string; request: string }; approval: string; warning: string; details: z.infer<typeof launchDetails> };
 type Result = Extract<AgentEvent, { type: "finished" }>;
 type Permission = Extract<AgentEvent, { type: "permission" }>;
-type Session = { id: string; working: boolean; output: string; permissions: Permission[]; result?: Result };
+type Session = { id: string; working: boolean; output: string; outputTurn?: number; permissions: Permission[]; result?: Result };
 
-function applyAgentEvent(current: Session | undefined, event: Exclude<AgentEvent, { type: "ready" }>): Session | undefined {
+export function applyAgentEvent(current: Session | undefined, event: Exclude<AgentEvent, { type: "ready" }>): Session | undefined {
   if (event.type === "started") return { id: event.session, working: true, output: "", permissions: [] };
   if (!current || current.id !== event.session) return current;
   switch (event.type) {
     case "message":
     case "tool-step": return current;
-    case "output": return { ...current, output: current.output + event.text };
+    case "output": {
+      const separator = current.output && current.outputTurn !== event.turn ? "\n" : "";
+      return { ...current, output: current.output + separator + event.text, outputTurn: event.turn };
+    }
     case "working":
     case "idle": return { ...current, working: event.type === "working" };
     case "permission": return { ...current, permissions: [...current.permissions, event] };

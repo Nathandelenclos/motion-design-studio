@@ -28,3 +28,25 @@ it("preserves markup, relative paths and web URLs while masking paths in JSON", 
   expect(display('{"file":"/Users/test/project","link":"https://example.test/a","relative":"src/file.ts"}'))
     .toBe('{"file":[path],"link":"https://example.test/a","relative":"src/file.ts"}');
 });
+
+it.each([
+  ["**/Users/test/project**", "**[path]**"],
+  ["</Users/test/project>", "<[path]>"],
+  [String.raw`\"/Users/test/project\"`, "[path]"],
+  ["-I/Users/test/project", "-I[path]"],
+  ["'/Users/test/project'", "[path]"],
+  ["*/Users/test/project", "*[path]"],
+  ["https://example.test/a", "https://example.test/a"],
+  ["<b>literal</b>", "<b>literal</b>"],
+])("preserves the boundaries of %s in direct and streamed displays", (source, expected) => {
+  const redaction = secretRedaction([]);
+  expect(redaction.display(source)).toBe(expected);
+  for (let split = 1; split < source.length; split++) {
+    const chunks: string[] = [];
+    const output = redaction.stream((chunk) => chunks.push(chunk));
+    output.write(source.slice(0, split));
+    output.write(source.slice(split));
+    output.flush();
+    expect(chunks.join(""), `split at ${split}`).toBe(expected);
+  }
+});

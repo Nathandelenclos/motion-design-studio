@@ -65,8 +65,9 @@ async function fixture(mode = "normal", dirty = false) {
   }
   if (dirty) await writeFile(join(project, "tracked.txt"), "User's existing edit\n");
   const server = await listenOnLoopback();
+  const audit = vi.fn();
   const { agent, commands } = composeStudio(project, config, vi.fn(), {
-    token, previewCapability: "test-preview-capability", mcpCli: "/fixture/main.mjs", audit: vi.fn(),
+    token, previewCapability: "test-preview-capability", mcpCli: "/fixture/main.mjs", audit,
   });
   const app = createStudioApp({
     origin: server.origin, previewOrigin: "http://127.0.0.1:3101", token, commands,
@@ -132,7 +133,7 @@ async function fixture(mode = "normal", dirty = false) {
   };
   return {
     input, event, events, post, project, challenge, protocol, connection, comments, commentsPath,
-    configurationFile, configData,
+    configurationFile, configData, audit,
   };
 }
 
@@ -291,6 +292,66 @@ describe("Studio agent launch", () => {
     expect(app.events.some(({ type }) => type === "permission")).toBe(false);
   });
 
+  it.each([
+    "read-multiple", "edit-extra", "unknown-kind", "missing-kind", "execute-cwd", "execute-location",
+    "execute-bidi", "fetch-credentials", "fetch-scheme", "move-missing-direction", "id-budget",
+  ])("rejects %s once and audits the refusal", async (mode) => {
+    const app = await fixture(`permission-${mode}`);
+    const { data: { session } } = await app.post("start", app.input, await app.challenge());
+    await app.event("idle");
+    const response = (await app.protocol()).find(({ id, result }) => id === "permit-fake" && result);
+    expect(response?.result.outcome).toEqual({ outcome: "selected", optionId: "deny" });
+    expect(app.events.some(({ type }) => type === "permission")).toBe(false);
+    expect(app.audit).toHaveBeenCalledWith(session, "permission-denied");
+  });
+
+  it.each([
+    ["execute", "git status --short"],
+    ["fetch", "https://example.test/asset"],
+    ["search", "fixture"],
+    ["move", "tracked.txt\nmoved.txt"],
+  ])("summarizes the validated %s target", async (effect, target) => {
+    const app = await fixture(`permission-${effect}`);
+    await app.post("start", app.input, await app.challenge());
+    expect((await app.event("permission")).request).toMatchObject({ effect, target, canAllow: true });
+  });
+
+  it("bounds the permission title after path masking expands it", async () => {
+    const app = await fixture("permission-display-title");
+    await app.post("start", app.input, await app.challenge());
+    const { request } = await app.event("permission");
+    expect(request.title).toBe(`${"x".repeat(4094)} [`);
+  });
+
+  it("rejects a duplicate permission ID from an earlier turn", async () => {
+    const app = await fixture("permission-duplicate-turn");
+    const { data: { session } } = await app.post("start", app.input, await app.challenge());
+    const { id } = await app.event("permission");
+    await app.post("permission", { controller: app.input.controller, session, permission: id, allow: true });
+    await app.event("idle");
+    await app.post("message", { controller: app.input.controller, session, text: "Next turn" });
+    await vi.waitFor(() => expect(app.events.filter(({ type }) => type === "idle")).toHaveLength(2));
+    const answers = (await app.protocol()).filter(({ id, result }) => id === "permit-fake" && result);
+    expect(answers.map(({ result }) => result.outcome.optionId)).toEqual(["allow", "deny"]);
+    expect(app.events.filter(({ type }) => type === "permission")).toHaveLength(1);
+  });
+
+  it("rejects a duplicate while the first permission is pending", async () => {
+    const app = await fixture("permission-duplicate-pending");
+    await app.post("start", app.input, await app.challenge());
+    await app.event("idle");
+    const answers = (await app.protocol()).filter(({ id, result }) => id === "permit-fake" && result);
+    expect(answers.map(({ result }) => result.outcome.optionId)).toEqual(["deny"]);
+  });
+
+  it("cancels a duplicate whose reject option would allow the original request", async () => {
+    const app = await fixture("permission-duplicate-conflict");
+    await app.post("start", app.input, await app.challenge());
+    await app.event("idle");
+    const answers = (await app.protocol()).filter(({ id, result }) => id === "permit-fake" && result);
+    expect(answers.map(({ result }) => result.outcome)).toEqual([{ outcome: "cancelled" }]);
+  });
+
   it("keeps a multiline credential out of permission events, including its escaped representation", async () => {
     const app = await fixture("permission-multiline");
     await app.post("start", app.input, await app.challenge());
@@ -306,6 +367,8 @@ describe("Studio agent launch", () => {
     await app.post("start", app.input, await app.challenge());
     const pending = await app.event("permission");
     expect(await app.event("permission-ended")).toMatchObject({ id: pending.id, outcome: "expired" });
+    expect(app.audit).toHaveBeenCalledWith(pending.session, "permission-expired");
+    expect(app.audit).not.toHaveBeenCalledWith(pending.session, "permission-denied");
     expect((await app.post("permission", {
       controller: app.input.controller, session: pending.session, permission: pending.id, allow: true,
     })).status).toBe(409);
@@ -419,5 +482,46 @@ describe("Studio agent launch", () => {
     for (const hidden of [app.project, "fake-agent-credential", "hidden payload", "foreign reply", "untrusted challenge", "ambiguous.txt"]) {
       expect(serialized).not.toContain(hidden);
     }
+  });
+
+  it("masks a credential prefix before the next turn can complete it", async () => {
+    const app = await fixture("turn-secret");
+    const { data: { session } } = await app.post("start", app.input, await app.challenge());
+    await app.event("idle");
+    await app.post("message", { controller: app.input.controller, session, text: "Next turn" });
+    await vi.waitFor(() => expect(app.events.filter(({ type }) => type === "idle")).toHaveLength(2));
+    const output = app.events.filter((event) => event.type === "output");
+    expect(output.filter(({ turn }) => turn === 1).map(({ text }) => text).join("")).toBe("Reply: [redacted]");
+    expect(output.map(({ text }) => text).join("")).not.toContain("fake-agent-credential");
+  });
+
+  it("masks a pending credential prefix on Stop", async () => {
+    const app = await fixture("pending-secret");
+    const { data: { session } } = await app.post("start", app.input, await app.challenge());
+    await app.event("output");
+    await app.post("stop", { controller: app.input.controller, session });
+    await app.event("finished");
+    expect(app.events.filter((event) => event.type === "output").map(({ text }) => text).join("")).toBe("Reply: [redacted]");
+  });
+
+  it("keeps a pending credential prefix private when the controlling stream disconnects", async () => {
+    const app = await fixture("pending-secret");
+    const { data: { session } } = await app.post("start", app.input, await app.challenge());
+    await app.event("output");
+    app.connection.abort();
+    await vi.waitFor(() => expect(app.audit).toHaveBeenCalledWith(session, "Controller disconnected."));
+    expect(app.events.filter((event) => event.type === "output").map(({ text }) => text).join("")).toBe("Reply: ");
+  });
+
+  it("drops tagged late chunks received between turns and during a later turn", async () => {
+    const app = await fixture("late-chunks");
+    const { data: { session } } = await app.post("start", app.input, await app.challenge());
+    await app.event("idle");
+    await app.post("message", { controller: app.input.controller, session, text: "Next turn" });
+    await vi.waitFor(() => expect(app.events.filter(({ type }) => type === "idle")).toHaveLength(2));
+    expect(app.events.filter((event) => event.type === "output")).toEqual([
+      { type: "output", session, turn: 1, text: "First reply." },
+      { type: "output", session, turn: 2, text: "Second reply." },
+    ]);
   });
 });

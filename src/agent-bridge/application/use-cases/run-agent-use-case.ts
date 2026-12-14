@@ -165,7 +165,7 @@ export class RunAgentUseCase {
         const outcome = expiry.expired() ? "expired" : decision;
         expiry.cancel();
         const permitted = outcome === "approved" && request.canAllow;
-        this.ports.audit(session.id, permitted ? "permission-allowed" : "permission-denied");
+        this.ports.audit(session.id, outcome === "expired" ? "permission-expired" : permitted ? "permission-allowed" : "permission-denied");
         this.send(session, {
           type: "permission-ended", session: session.id, id,
           outcome: outcome === "approved" && !permitted ? "denied" : outcome,

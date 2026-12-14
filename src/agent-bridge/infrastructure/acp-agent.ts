@@ -30,7 +30,7 @@ const permission = z.object({
   sessionId: token,
   toolCall: z.object({
     title,
-    kind: toolEffect,
+    kind: z.unknown().optional(),
     locations: z.array(z.object({ path: z.string().min(1).max(4096) })).max(32).optional(),
     content: z.array(z.object({
       type: z.string(), path: z.string().min(1).max(4096).optional(),
@@ -47,6 +47,7 @@ const update = z.object({
   update: z.discriminatedUnion("sessionUpdate", [
     z.object({
       sessionUpdate: z.literal("agent_message_chunk"),
+      messageId: token.nullish(),
       content: z.object({ type: z.literal("text"), text: z.string() }),
     }),
     z.object({
@@ -60,66 +61,77 @@ const update = z.object({
   ]),
 });
 
-const rawObject = z.record(z.string(), z.unknown());
-const supplied = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+const argument = z.string().refine((value) =>
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: Keep effects and targets legible in the permission dialog.
+  value.trim().length > 0 && !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(value));
+const fileInput = z.union([z.strictObject({ path: argument }), z.strictObject({ file_path: argument })]);
+const moveInput = z.strictObject({ source: argument, destination: argument });
+const executeInput = z.union([argument, z.strictObject({ command: argument })]);
+const fetchInput = z.strictObject({ url: argument });
+const searchInput = z.union([z.strictObject({ query: argument }), z.strictObject({ pattern: argument })]);
+const maxPermissionIds = 4096;
 
 function reviewPermission(tool: z.output<typeof permission>["toolCall"], project: string, redaction: Options["redaction"]) {
   const { redact, display } = redaction;
-  const paths = [
-    ...(tool.locations?.map(({ path }) => path) ?? []),
-    ...(tool.content?.flatMap(({ type, path }) => type === "diff" && path ? [path] : []) ?? []),
-  ];
-  const { kind, rawInput } = tool;
-  const args = rawObject.safeParse(rawInput).data;
-  const targets: string[] = [];
+  const { kind, rawInput, content = [], locations = [] } = tool;
+  const paths = locations.map(({ path }) => path);
+  for (const item of content) {
+    if (kind !== "edit" || item.type !== "diff" || item.path === undefined) return;
+    paths.push(item.path);
+  }
+  const prefix = project.endsWith("/") ? project : `${project}/`;
+  const relative = (path: string) => path.startsWith(prefix) ? path.slice(prefix.length) : path;
+  let target: string;
   switch (kind) {
     case "read":
     case "edit":
-    case "delete":
-      for (const candidate of [args?.path, args?.file_path]) {
-        if (typeof candidate === "string") paths.push(candidate);
+    case "delete": {
+      if (rawInput != null) {
+        const args = fileInput.safeParse(rawInput).data;
+        if (!args) return;
+        paths.push("path" in args ? args.path : args.file_path);
       }
-      if (!paths.length) return;
+      const files = new Set(paths.map(relative));
+      if (files.size !== 1) return;
+      target = relative(paths[0]);
       break;
-    case "move":
-      if (typeof args?.source === "string" && typeof args.destination === "string") paths.unshift(args.source, args.destination);
+    }
+    case "move": {
+      const args = moveInput.safeParse(rawInput).data;
+      if (!args) return;
+      const source = relative(args.source);
+      const destination = relative(args.destination);
+      if (source === destination || paths.map(relative).some((path) => path !== source && path !== destination)) return;
+      paths.push(args.source, args.destination);
+      target = `${source}\n${destination}`;
       break;
+    }
     case "execute": {
-      const command = typeof rawInput === "string" ? rawInput : args?.command;
-      if (!supplied(command) || (args && Object.keys(args).length !== 1)) return;
-      targets.push(command);
+      const args = executeInput.safeParse(rawInput).data;
+      if (!args || paths.length) return;
+      target = typeof args === "string" ? args : args.command;
       break;
     }
     case "fetch": {
-      if (!supplied(args?.url) || Object.keys(args ?? {}).length !== 1) return;
+      const args = fetchInput.safeParse(rawInput).data;
+      if (!args || paths.length || redact(args.url) !== args.url) return;
       const url = URL.parse(args.url);
       if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) return;
-      targets.push(args.url);
+      target = url.href;
       break;
     }
     case "search": {
-      const query = args?.query ?? args?.pattern;
-      if (!supplied(query) || Object.keys(args ?? {}).length !== 1) return;
-      targets.push(query);
+      const args = searchInput.safeParse(rawInput).data;
+      if (!args || paths.length) return;
+      target = "query" in args ? args.query : args.pattern;
       break;
     }
+    default: return;
   }
 
-  // Inspect before JSON escaping can change the credential bytes.
-  let masked = redact(tool.title) !== tool.title;
-  JSON.stringify(rawInput, (key, value: unknown) => {
-    masked ||= redact(key) !== key || (typeof value === "string" && redact(value) !== value);
-    return value;
-  });
-  const prefix = project.endsWith("/") ? project : `${project}/`;
-  const relative = [...new Set(paths.map((path) => path.startsWith(prefix) ? path.slice(prefix.length) : path))];
-  if (paths.some((path) => redact(path) !== path) ||
-      relative.some((path) => !projectPath.safeParse(path).success) ||
-      (kind === "move" && relative.length !== 2)) return;
-  targets.push(...relative);
-  const target = targets.join("\n");
-  if (masked || display(target) !== target || Buffer.byteLength(target) > 2048) return;
-  return { title: display(tool.title), effect: kind, target, canAllow: true };
+  if (paths.some((path) => redact(path) !== path || !projectPath.safeParse(relative(path)).success) ||
+      redact(tool.title) !== tool.title || display(target) !== target || Buffer.byteLength(target) > 2048) return;
+  return { title: display(tool.title).slice(0, 4096), effect: kind, target, canAllow: true };
 }
 
 export function connectAcp({
@@ -130,7 +142,8 @@ export function connectAcp({
   const output = redaction.stream(callbacks.output);
   const pending = new Map<number, { resolve(value: unknown): void; reject(): void }>();
   const steps = new Map<string, { prompt: number; step: Parameters<Callbacks["step"]>[0] }>();
-  const permissions = new Set<string | number>();
+  const permissions = new Map<string | number, { duplicate: boolean; deny?: string }>();
+  const replyPrompts = new Map<string, number>();
   let requestId = 0;
   let received = 0;
   let childrenExited = false;
@@ -161,20 +174,29 @@ export function connectAcp({
   });
 
   async function answerPermission(id: string | number, params: unknown) {
+    const previous = permissions.get(id);
+    const request: { duplicate: boolean; deny?: string } = { duplicate: false };
+    if (previous) previous.duplicate = true;
+    else if (permissions.size < maxPermissionIds) permissions.set(id, request);
     const parsed = permission.safeParse(params);
     const prompt = activePrompt;
     let selected: string | undefined;
-    if (!stopping && prompt && sessionId && parsed.success && parsed.data.sessionId === sessionId) {
+    if (!stopping && sessionId && parsed.success && parsed.data.sessionId === sessionId) {
       const { toolCall, options } = parsed.data;
       const offers = options.filter(({ kind }) => kind === "allow_once");
       const deny = options.find(({ kind }) => kind === "reject_once")?.optionId;
-      const review = offers.length === 1 ? reviewPermission(toolCall, project, redaction) : undefined;
+      request.deny = deny;
+      // Keep used IDs for the whole session. Once full, deny new requests without evicting any ID.
+      const review = prompt && permissions.get(id) === request && offers.length === 1
+        ? reviewPermission(toolCall, project, redaction) : undefined;
       if (review) {
         const approved = await callbacks.permission(review);
+        if (request.duplicate) return;
         if (!stopping && activePrompt === prompt) selected = approved ? offers[0].optionId : deny;
       } else {
         callbacks.permissionDenied();
-        selected = deny;
+        // A conflicting duplicate could reuse the original Allow ID as its Reject ID.
+        if (!previous || previous.deny === deny) selected = deny;
       }
     } else if (!stopping) {
       callbacks.permissionDenied();
@@ -184,9 +206,19 @@ export function connectAcp({
 
   function receiveUpdate(params: unknown) {
     const message = update.safeParse(params);
-    if (!activePrompt || !message.success || message.data.sessionId !== sessionId) return;
+    if (!message.success || message.data.sessionId !== sessionId) return;
     const value = message.data.update;
-    if (value.sessionUpdate === "agent_message_chunk") return output.write(value.content.text);
+    if (value.sessionUpdate === "agent_message_chunk") {
+      if (value.messageId) {
+        if (!replyPrompts.has(value.messageId)) replyPrompts.set(value.messageId, activePrompt ?? 0);
+        if (replyPrompts.get(value.messageId) !== activePrompt) return;
+      }
+      // ACP v1 has no prompt ID on these notifications. A message ID can identify a
+      // previously seen reply, but the active prompt only describes when new chunks arrived.
+      if (activePrompt) output.write(value.content.text);
+      return;
+    }
+    if (!activePrompt) return;
     const current = steps.get(value.toolCallId);
     if (value.sessionUpdate === "tool_call") {
       if (current) return;
@@ -207,8 +239,6 @@ export function connectAcp({
   function receive(line: Buffer) {
     const packet = envelope.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(line)));
     if (packet.method === "session/request_permission" && packet.id !== undefined) {
-      if (permissions.has(packet.id)) return;
-      permissions.add(packet.id);
       void answerPermission(packet.id, packet.params).catch(() => terminate("Invalid agent permission request."));
     } else if (packet.method === "session/update" && packet.id === undefined) {
       receiveUpdate(packet.params);
@@ -281,12 +311,13 @@ export function connectAcp({
     close() {
       close ??= (async () => {
         stopping = true;
+        activePrompt = undefined;
+        output.flush();
         clearTimeout(deadline);
         const cleaned = await processes.stop(() => {
           if (sessionId) send({ method: "session/cancel", params: { sessionId } });
           for (const call of pending.values()) call.reject();
           pending.clear();
-          output.flush();
           child.stdin.end();
         });
         child.stdout.destroy();

@@ -14,3 +14,20 @@ it("omits absolute, traversing and mismatched Git paths", () => {
     priorEdits: false, uncertain: true, staged: { files: [], omitted: true }, unstaged: null, untracked: [],
   });
 });
+
+it.each(["+", "-"])("omits diff lines containing a credential across %s lines", (change) => {
+  const before = { staged: "", unstaged: "", status: [] };
+  const patch = [
+    "diff --git a/tracked.txt b/tracked.txt",
+    "--- a/tracked.txt",
+    "+++ b/tracked.txt",
+    "@@ -1,2 +1,2 @@",
+    `${change}fixture-first`,
+    `${change === "+" ? "-" : "+"}replacement`,
+    " fixture-second",
+    "",
+  ].join("\n");
+  const redact = (text: string) => text.replaceAll("fixture-first\nfixture-second", "[redacted]");
+  const result = reviewChanges(before, { ...before, staged: patch }, { redact, display: redact });
+  expect(result.staged?.files[0]).toMatchObject({ path: "tracked.txt", lines: null });
+});
