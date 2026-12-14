@@ -48,6 +48,8 @@ describe("VoiceAction", () => {
     }));
     const html = render("pending");
     expect(html).toContain(">Approve</button>");
+    expect(html).toContain('aria-label="Approve voice generation"');
+    expect(html).toContain('aria-label="Cancel voice generation"');
     expect(html).toContain('Estimated cost</dt><dd><span class="voice-cost">$0.00002</span>');
     expect(html).toContain('Maximum cost</dt><dd><span class="voice-cost">$0.00003</span>');
     expect(html).toContain('Remaining budget</dt><dd><span class="voice-cost">$0.00005</span>');

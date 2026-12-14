@@ -28,6 +28,15 @@
   background: var(--color-agent-surface);
 }
 
+.agent-card-studio {
+  background: var(--color-raised);
+}
+
+.agent-actions button[aria-disabled="true"] {
+  color: var(--color-muted);
+  cursor: default;
+}
+
 .agent-card > :first-child,
 .agent-confirmation > :first-child {
   margin-block-start: 0;

@@ -83,8 +83,8 @@ export function VoiceApprovalCard({ card, headingId, cancel, confirm }: {
       <p role="status">{approvalLabels[card.status]}</p>
       <VoicePlan card={card} />
       {pending && <div className="agent-actions">
-        <button type="button" onClick={() => setReviewing(true)}>Approve</button>
-        <button type="button" onClick={() => { heading.current?.focus(); cancel(card.id); }}>Cancel</button>
+        <button type="button" aria-label="Approve voice generation" onClick={() => setReviewing(true)}>Approve</button>
+        <button type="button" aria-label="Cancel voice generation" onClick={() => { heading.current?.focus(); cancel(card.id); }}>Cancel</button>
       </div>}
       {pending && reviewing && (
         <ConfirmationDialog title="Confirm voice generation" confirmLabel="Generate voice-over" trigger={heading}

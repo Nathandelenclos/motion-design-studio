@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { StudioClient } from "../client.js";
 import { type VoiceApprovalActions, VoiceApprovalCard } from "../voice/index.js";
 import { type Entry, useAgent } from "./use-agent.js";
@@ -32,7 +32,7 @@ function LaunchConfirmation({ launch, start, cancel }: {
       ) : <p>No open comments.</p>}
       <p>{warning}</p>
       <div className="agent-actions">
-        <button type="button" onClick={cancel}>Cancel</button>
+        <button type="button" aria-label="Cancel agent launch" onClick={cancel}>Cancel</button>
         <button type="button" onClick={start}>Start agent</button>
       </div>
     </div>
@@ -107,14 +107,18 @@ function ConversationEntry({ entry: { event, outcome }, headingId, disabled, ans
         <pre>{event.request.target}</pre>
         <p role="status">{outcome ? permissionStatus[outcome] : "Awaiting decision"}</p>
         {!outcome && <div className="agent-actions">
-          {[false, ...(event.request.canAllow ? [true] : [])].map((allow) => (
-            <button type="button" key={String(allow)} aria-disabled={disabled}
-              onFocus={() => { focusedAction.current = true; }}
-              onBlur={(event) => { if (event.relatedTarget) focusedAction.current = false; }}
-              onClick={() => { if (!disabled) decide(allow); }}>
-              {allow ? "Allow once" : "Deny"}
-            </button>
-          ))}
+          {[false, ...(event.request.canAllow ? [true] : [])].map((allow) => {
+            const label = allow ? "Allow once" : "Deny";
+            return (
+              <button type="button" key={String(allow)} aria-disabled={disabled}
+                aria-label={`${label}: ${event.request.title} (${event.request.target})`}
+                onFocus={() => { focusedAction.current = true; }}
+                onBlur={(event) => { if (event.relatedTarget) focusedAction.current = false; }}
+                onClick={() => { if (!disabled) decide(allow); }}>
+                {label}
+              </button>
+            );
+          })}
         </div>}
       </>
     );
@@ -147,24 +151,29 @@ export function AgentPanel({ client, videoSlug, active, voice, onAnnouncement, o
   const previous = useRef<string[]>([]);
   const session = agent.session;
   const running = Boolean(session && !session.result && agent.connected);
-  const entries = session?.entries ?? [];
-  const permissions = entries.filter(({ event, outcome }) => event.type === "permission" && !outcome);
+  const entries = session?.entries;
+  const approvals = voice?.approvals.length ? voice.approvals : undefined;
+  const pending = useMemo(() => [
+    ...(entries ?? []).filter(({ event, outcome }) => event.type === "permission" && !outcome)
+      .map((entry) => ({ at: entry.at, key: entryKey(entry), announcement: "Agent permission requested." })),
+    ...(approvals ?? []).filter((card) => card.status === "pending")
+      .map((card) => ({ at: card.at, key: `voice-${card.id}`, announcement: "Studio voice approval requested." })),
+  ].sort((a, b) => a.at - b.at), [entries, approvals]);
+  const waitingForPermission = entries?.some(({ event, outcome }) => event.type === "permission" && !outcome);
+  const submitDisabled = agent.busy || (running && Boolean(session?.working));
   const items = [
-    ...entries.map((entry) => ({
-      at: entry.at, key: entryKey(entry), pending: entry.event.type === "permission" && !entry.outcome,
-      announcement: "Agent permission requested.",
-      tinted: entry.event.type !== "message",
+    ...(entries ?? []).map((entry) => ({
+      at: entry.at, key: entryKey(entry),
+      className: entry.event.type === "message" ? "agent-card" : "agent-card agent-card-tinted",
       content: <ConversationEntry entry={entry} headingId={`${prefix}-${entryKey(entry)}`}
         disabled={!running || agent.busy} answer={agent.answer} />,
     })),
     ...(voice ? voice.approvals.map((card) => ({
-      at: card.at, key: `voice-${card.id}`, pending: card.status === "pending", tinted: true,
-      announcement: "Studio voice approval requested.",
+      at: card.at, key: `voice-${card.id}`, className: "agent-card agent-card-studio",
       content: <VoiceApprovalCard card={card} headingId={`${prefix}-voice-${card.id}`}
         cancel={voice.cancel} confirm={voice.confirm} />,
     })) : []),
   ].sort((a, b) => a.at - b.at);
-  const pending = items.filter((item) => item.pending);
   useEffect(() => {
     const seen = previous.current;
     const fresh = pending.find(({ key }) => !seen.includes(key));
@@ -180,7 +189,7 @@ export function AgentPanel({ client, videoSlug, active, voice, onAnnouncement, o
     }
   }, [active, onAnnouncement, pending, prefix]);
   const label = !agent.connected ? agent.error ? "Disconnected" : "Connecting…" :
-    permissions.length ? "Waiting for permission" : session?.working ? "Working" : "Ready";
+    waitingForPermission ? "Waiting for permission" : session?.working ? "Working" : "Ready";
   useEffect(() => onStatus({ videoId: videoSlug, label }), [onStatus, videoSlug, label]);
   const result = session?.result;
   useEffect(() => { if (result) onFinished(); }, [result, onFinished]);
@@ -190,12 +199,17 @@ export function AgentPanel({ client, videoSlug, active, voice, onAnnouncement, o
       {!agent.connected && !agent.error && <p role="status">Connecting to Studio…</p>}
       {agent.error && <p role="alert">{agent.error}</p>}
       {!agent.connected && agent.error && <button type="button" onClick={agent.reconnect}>Reconnect</button>}
+      <div className="agent-announcement" role="status" aria-atomic="false" aria-live="polite">
+        {entries?.map((entry) => entry.event.type === "tool-step" && entry.event.status === "failed" && (
+          <p key={entryKey(entry)}>Agent tool failed: {entry.event.title}</p>
+        ))}
+      </div>
       <div id="agent-conversation" ref={log} role="log" aria-label="Agent conversation" aria-live="off" tabIndex={-1}>
         {items.length > 0 && (
           // biome-ignore lint/a11y/noRedundantRoles: Safari drops list semantics when list markers are hidden.
           <ol className="agent-conversation" role="list">
-            {items.map(({ key, tinted, content }) => (
-              <li key={key} className={tinted ? "agent-card agent-card-tinted" : "agent-card"}>{content}</li>
+            {items.map(({ key, className, content }) => (
+              <li key={key} className={className}>{content}</li>
             ))}
           </ol>
         )}
@@ -212,7 +226,7 @@ export function AgentPanel({ client, videoSlug, active, voice, onAnnouncement, o
       ) : agent.connected && (
         <form ref={composer} onSubmit={(event) => {
           event.preventDefault();
-          if (!text.trim()) return;
+          if (submitDisabled || !text.trim()) return;
           if (running) {
             void agent.message(text);
             setText("");
@@ -221,7 +235,7 @@ export function AgentPanel({ client, videoSlug, active, voice, onAnnouncement, o
           <label htmlFor="agent-request">{running ? "Follow-up message" : "Agent request"}</label>
           <textarea id="agent-request" ref={request} value={text} onChange={(event) => setText(event.target.value)} maxLength={2000} required />
           <div className="agent-actions">
-            <button type="submit" disabled={agent.busy || (running && session?.working)}>
+            <button type="submit" aria-disabled={submitDisabled}>
               {running ? "Send message" : "Review launch"}
             </button>
             {running && <button type="button" onClick={() => void agent.stop()}>Stop agent</button>}
@@ -230,7 +244,7 @@ export function AgentPanel({ client, videoSlug, active, voice, onAnnouncement, o
       )}
       {running && (
         <p role="status">
-          {permissions.length ? "Agent is waiting for a permission decision." :
+          {waitingForPermission ? "Agent is waiting for a permission decision." :
             session?.working ? "Agent is working." : "Agent is ready for a follow-up."}
         </p>
       )}

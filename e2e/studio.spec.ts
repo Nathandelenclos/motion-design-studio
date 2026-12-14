@@ -583,7 +583,7 @@ for (const loseReply of [false, true]) {
         const heading = pendingVoice.getByRole("heading", { name: "Voice approval" });
         await expect(heading).toBeFocused();
         await expect(pendingVoice).toContainText(path);
-        await pendingVoice.getByRole("button", { name: "Approve", exact: true }).press("Enter");
+        await pendingVoice.getByRole("button", { name: "Approve voice generation", exact: true }).press("Enter");
         await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
       };
       for (const dismiss of ["Escape", "Enter"]) {
