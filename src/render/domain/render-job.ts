@@ -94,6 +94,7 @@ export class RenderQueue {
   readonly #limits: RenderQueueLimits;
   #rendering?: ActiveRenderJob;
   #sequence = 0;
+  #revision = 0;
   #closed = false;
 
   constructor(private readonly launchId: string, limits: RenderQueueLimits) {
@@ -103,6 +104,10 @@ export class RenderQueue {
       }
     }
     this.#limits = { ...limits };
+  }
+
+  get revision(): number {
+    return this.#revision;
   }
 
   enqueue(expected: RenderPublicationExpectation): RenderAdmission & { reserved?: RenderReservation } {
@@ -116,6 +121,7 @@ export class RenderQueue {
     }
 
     const job: RenderReservation = { id: `${this.launchId}:${++this.#sequence}`, target, expected };
+    this.#revision++;
     if (!this.#rendering) return { ok: true, id: job.id, reserved: this.#reserve(job) };
     this.#queued.push(job);
     return { ok: true, id: job.id };
@@ -126,6 +132,7 @@ export class RenderQueue {
     if (active?.id === id) {
       if (active.state === "cancel-requested" || active.progress.phase === "publication") return "unchanged";
       this.#rendering = { ...active, state: "cancel-requested" };
+      this.#revision++;
       return "cancel-requested";
     }
 
@@ -133,6 +140,7 @@ export class RenderQueue {
     if (index < 0) return this.#recent.some((job) => job.id === id) ? "unchanged" : "unknown-job";
     const [queued] = this.#queued.splice(index, 1);
     this.#record(queued, { state: "canceled" });
+    this.#revision++;
     return "canceled";
   }
 
@@ -148,6 +156,7 @@ export class RenderQueue {
   finish(id: RenderJobId, outcome: RenderOutcome): RenderReservation | undefined {
     const active = this.#rendering;
     if (active?.id !== id) return;
+    this.#revision++;
     if (outcome.state === "cleanup-uncertain") {
       // Unconfirmed cleanup keeps the reservation for the rest of the launch.
       this.#rendering = { ...active, publication: Object.freeze({ status: "cleanup-uncertain", output: outcome.output }) };
@@ -174,6 +183,7 @@ export class RenderQueue {
 
   close(): void {
     this.#closed = true;
+    if (this.#queued.length) this.#revision++;
     this.#queued.length = 0;
   }
 
@@ -199,15 +209,17 @@ export class RenderQueue {
 
     const total = isFrameNumber(totalFrames) ? totalFrames : undefined;
     const validRendered = isFrameNumber(renderedFrames) && (total === undefined || renderedFrames <= total);
-    this.#rendering = {
-      ...active,
-      progress: {
-        phase,
-        ...(validRendered ? { renderedFrames } : {}),
-        ...(total !== undefined ? { totalFrames: total } : {}),
-        ...(percentage !== undefined && percentage >= 0 && percentage <= 100 ? { percentage } : {}),
-      },
+    const progress = {
+      phase,
+      ...(validRendered ? { renderedFrames } : {}),
+      ...(total !== undefined ? { totalFrames: total } : {}),
+      ...(percentage !== undefined && percentage >= 0 && percentage <= 100 ? { percentage } : {}),
     };
+    const previous = active.progress;
+    if (previous.phase === phase && previous.renderedFrames === progress.renderedFrames &&
+      previous.totalFrames === progress.totalFrames && previous.percentage === progress.percentage) return true;
+    this.#rendering = { ...active, progress };
+    this.#revision++;
     return true;
   }
 

@@ -18,6 +18,8 @@ const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 export class RenderJobQueue {
   readonly #queue: RenderQueue;
+  readonly #changes = new EventTarget();
+  #notifiedRevision = 0;
   #activeRender?: { id: RenderJobId; cancellation: AbortController; done: Promise<boolean> };
   #shutdown?: Promise<RenderQueueShutdown>;
 
@@ -37,17 +39,28 @@ export class RenderJobQueue {
     const admission = this.#queue.enqueue(expected);
     if (!admission.ok) return admission;
     this.#dispatch(admission.reserved);
+    this.#notify();
     return { ok: true, id: admission.id };
   }
 
   cancel(id: RenderJobId): RenderCancelResult {
     const result = this.#queue.cancel(id);
     if (result === "cancel-requested") this.#activeRender?.cancellation.abort();
+    this.#notify();
     return result;
+  }
+
+  get revision(): number {
+    return this.#queue.revision;
   }
 
   snapshot(): RenderQueueSnapshot {
     return this.#queue.snapshot();
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.#changes.addEventListener("change", listener);
+    return () => this.#changes.removeEventListener("change", listener);
   }
 
   shutdown(): Promise<RenderQueueShutdown> {
@@ -66,6 +79,13 @@ export class RenderJobQueue {
     });
     this.cancel(active.id);
     return promise;
+  }
+
+  #notify(): void {
+    const revision = this.revision;
+    if (revision === this.#notifiedRevision) return;
+    this.#notifiedRevision = revision;
+    this.#changes.dispatchEvent(new Event("change"));
   }
 
   #dispatch(job: RenderReservation | undefined): void {
@@ -90,8 +110,15 @@ export class RenderJobQueue {
         videoSlug: expected.videoSlug,
         target,
         signal,
-        reportProgress: (progress) => this.#queue.reportProgress(id, progress),
-        beginPublication: () => (entered = this.#queue.beginPublication(id)),
+        reportProgress: (progress) => {
+          this.#queue.reportProgress(id, progress);
+          this.#notify();
+        },
+        beginPublication: () => {
+          entered = this.#queue.beginPublication(id);
+          this.#notify();
+          return entered;
+        },
         publish: async (staged) => {
           if (!entered || publication || !this.#queue.beginPublication(id)) {
             throw new RenderJobError("Publication was not authorized.");
@@ -115,9 +142,13 @@ export class RenderJobQueue {
         : { state: "complete", path: result.output };
     }
     const next = this.#queue.finish(id, outcome);
-    if (outcome.state === "cleanup-uncertain") return false;
+    if (outcome.state === "cleanup-uncertain") {
+      this.#notify();
+      return false;
+    }
     this.#activeRender = undefined;
     this.#dispatch(next);
+    this.#notify();
     return true;
   }
 }
