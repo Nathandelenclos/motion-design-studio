@@ -248,7 +248,12 @@ export function Timeline({
         tabIndex={0}
         onFocusCapture={({ target, currentTarget }) => {
           if (target !== currentTarget && target.matches(":focus-visible")) {
-            target.scrollIntoView({ block: "nearest", inline: "nearest" });
+            const { scrollPaddingInlineStart, scrollPaddingInlineEnd } = getComputedStyle(currentTarget);
+            const visibleWidth =
+              currentTarget.clientWidth - parseFloat(scrollPaddingInlineStart) - parseFloat(scrollPaddingInlineEnd);
+            // Nearest leaves clips spanning both edges partially hidden under the sticky label.
+            const inline = target.getBoundingClientRect().width > visibleWidth ? "start" : "nearest";
+            target.scrollIntoView({ block: "nearest", inline });
           }
         }}
       >
