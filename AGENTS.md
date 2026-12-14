@@ -46,6 +46,7 @@ Maintainer agents get architecture and code conventions from the Grace MCP serve
 
 - before code: `grace_prepare_task` with the talents the ticket touches;
 - before the PR: `grace_review`, then `grace_record_validation`.
+- Delegated sub-agents skip `grace-update` / `grace_check_installation`; only the coordinating agent checks the Grace kit.
 
 Grace rules take precedence over conventions inferred from the code. The Grace project is `motion-design-studio-fe14` (`.mcp.json` for Claude Code, `.codex/config.toml` for Codex).
 
