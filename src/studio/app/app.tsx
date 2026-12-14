@@ -21,6 +21,7 @@ import { useStudioProject } from "./shell/use-studio-project.js";
 import { SettingsScreen } from "./settings/index.js";
 import { AppearanceSelect, Shortcuts, useAppearance } from "./settings/controls.js";
 import { CommandPaletteButton, StudioUndoControls } from "./undo/index.js";
+import { useVoice, VoiceAction, VoiceFeedback } from "./voice/index.js";
 
 const noDrafts: ScriptDrafts = new Map();
 
@@ -44,19 +45,23 @@ export function Studio({ client }: { client: StudioClient }) {
   const { notices, notify, dismiss } = useToasts();
   const appearance = useAppearance(client, notify);
   const {
-    project, video, revision, commentsRevision, connection, projectReadError, retry, refreshDocument,
+    project, video, revision, commentsRevision, connection, projectReadError, retry, refreshDocument, refreshVideo,
     budget, nextStep, lastVideo, agentStatus, setAgentStatus, refreshShell,
   } = useStudioProject(client, route, notify);
   const studioOptions = useRef<HTMLElement>(null);
   const inspector = useRef<InspectorHandle>(null);
+  const voiceTrigger = useRef<HTMLButtonElement>(null);
   const firstVideo = project?.videos[0];
+  const drafts = (video && draftsByVideo.get(video.id)) ?? noDrafts;
+  const voice = useVoice(client, route, Boolean(video && !drafts.size && nextStep === "voice"), revision, refreshVideo);
 
   useEffect(() => {
     const change = () => setRoute(readRoute(location.hash));
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
-  const action = project && shellAction(screen, video?.id, lastVideo, firstVideo, nextStep);
+  const step = drafts.size ? "script" : voice.pending ? "voice" : nextStep;
+  const action = project && shellAction(screen, video?.id, lastVideo, firstVideo, step);
 
   return (
     <StudioUndoControls client={client} onRestored={refreshDocument} notify={notify}>
@@ -83,7 +88,9 @@ export function Studio({ client }: { client: StudioClient }) {
         <BudgetGauge budget={budget} />
         <span className="connection-pill" data-state={connection}>Connection: {connectionLabels[connection]}</span>
         {projectReadError !== undefined && !project ? <button className="primary" type="button" onClick={retry}>Retry</button> :
-          action && <PrimaryAction action={action} onFocusTarget={(target) => inspector.current?.focus(target)} />}
+          action && ("voice" in action
+            ? <VoiceAction voice={voice} trigger={voiceTrigger} openScript={() => inspector.current?.focus("script-title")} />
+            : <PrimaryAction action={action} onFocusTarget={(target) => inspector.current?.focus(target)} />)}
         <details className="studio-options">
           <summary ref={studioOptions}>Studio options</summary>
           <div className="bar-controls">
@@ -108,7 +115,8 @@ export function Studio({ client }: { client: StudioClient }) {
               revision={revision}
               commentsRevision={commentsRevision}
               client={client}
-              drafts={draftsByVideo.get(video.id) ?? noDrafts}
+              drafts={drafts}
+              scriptFeedback={<VoiceFeedback voice={voice} refresh={refreshVideo} />}
               changeDraft={changeDraft}
               inspectorRef={inspector}
               onAgentStatus={setAgentStatus}

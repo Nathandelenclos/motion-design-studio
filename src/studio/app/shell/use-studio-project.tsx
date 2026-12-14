@@ -25,13 +25,14 @@ export function useStudioProject(client: StudioClient, route: Route, notify: Not
   );
 
   const { refreshShell } = shell;
+  const refreshVideo = useCallback(() => {
+    setRevision((value) => value + 1);
+    refreshShell();
+  }, [refreshShell]);
   const refreshDocument = useCallback((path: string) => {
     if (path.endsWith("/comments.json")) setCommentsRevision((value) => value + 1);
-    else {
-      setRevision((value) => value + 1);
-      refreshShell();
-    }
-  }, [refreshShell]);
+    else refreshVideo();
+  }, [refreshVideo]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -43,7 +44,7 @@ export function useStudioProject(client: StudioClient, route: Route, notify: Not
         if (event === "comments") setCommentsRevision((value) => value + 1);
         else {
           setRevision((value) => value + 1);
-          if (!initialChange) refreshShell();
+          if (!initialChange || event === "voice") refreshShell();
         }
         initialChange = false;
       },
@@ -96,5 +97,5 @@ export function useStudioProject(client: StudioClient, route: Route, notify: Not
     return () => controller.abort();
   }, [client, revision, notify, retry]);
 
-  return { ...shell, project, video, revision, commentsRevision, connection, projectReadError, retry, refreshDocument };
+  return { ...shell, project, video, revision, commentsRevision, connection, projectReadError, retry, refreshDocument, refreshVideo };
 }

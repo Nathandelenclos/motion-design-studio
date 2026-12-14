@@ -179,6 +179,8 @@ For example, **Replace narration clip and spend up to $0.24** can show that the 
 
 Put initial focus on **Cancel**. Enter activates only the focused button. Confirming sends the catalog approval through the studio API and the agreed ceiling as `maxCost`. Changed inputs, targets or revisions, or an estimate above the ceiling, require a fresh summary and confirmation. Cancel and Escape dismiss the dialog before a side effect. On close return focus to the trigger, or its nearest logical replacement. [Approval and spending policy](../adr/0009-define-commands-once-in-the-catalog.md#dispatch-and-confirmation)
 
+Voice generation uses one confirmation for the whole narration plan. The top bar shows the live quote on **Generate voice** when narration is next and the script has no unsaved draft. Script shows any budget refusal, progress and the result. A lost execution response leaves the outcome unconfirmed. Voice events refresh the preview, budget and pipeline status, while the execution response identifies the result of the user's call. [Studio voice approval](../adr/0020-confirm-studio-voice-generation-once-per-narration-plan.md)
+
 ### Keyboard and focus
 
 | Input | Action |

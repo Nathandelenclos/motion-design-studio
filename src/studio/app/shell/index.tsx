@@ -1,7 +1,7 @@
 import type { StudioClient } from "../client.js";
 import { budgetDisplay, type Route, type ShellAction, videoHref } from "./model.js";
 
-export { readRoute, shellAction } from "./model.js";
+export { formatUsd, readRoute, type Route, shellAction } from "./model.js";
 export { useStudioShell } from "./use-shell-data.js";
 
 type Budget = Awaited<ReturnType<StudioClient["readBudget"]>>;
@@ -41,7 +41,7 @@ export function ShellEmptyState() {
 }
 
 export function PrimaryAction({ action, onFocusTarget }: {
-  action: ShellAction;
+  action: Exclude<ShellAction, { voice: true }>;
   onFocusTarget?(target: string): boolean | undefined;
 }) {
   if ("href" in action) return <a className="primary button" href={action.href}>{action.label}</a>;

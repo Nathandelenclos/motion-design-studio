@@ -1,6 +1,8 @@
-import type { z } from "zod";
+import { z } from "zod";
 import type { composeStudio } from "../../catalog/compose.js";
 import { studioRenderQueueSchema } from "../../render/index.js";
+import { providerIds } from "../../shared/index.js";
+import { voiceEvent } from "../protocol.js";
 
 type Commands = ReturnType<typeof composeStudio>["commands"];
 type Input<Name extends keyof Commands> = z.input<Commands[Name]["inputSchema"]>;
@@ -16,8 +18,34 @@ export type EditScene = Input<"script-write">;
 export type Comments = Result<"comments">;
 export type AddComment = Input<"comments-add">;
 export type RenderQueue = Result<"render-queue">;
+export type VoiceQuote = Extract<Result<"voice">, { operation: "generate-narration" }>;
+export type VoiceInput = { videoSlug: string; maxCost: number };
+const usdMicros = z.int().nonnegative();
+const wavPath = z.string().regex(/^videos\/[a-z0-9-]+\/audio\/narration-[a-z0-9-]+\.wav$/);
+const studioVoiceQuote = z.strictObject({
+  operation: z.literal("generate-narration"),
+  provider: z.enum(providerIds).nullable(),
+  scenes: z.array(z.string().regex(/^[a-z0-9-]+$/)),
+  replacements: z.array(z.strictObject({
+    path: wavPath,
+    metadataPath: z.string().regex(/^videos\/[a-z0-9-]+\/audio\/narration-[a-z0-9-]+\.json$/),
+  })),
+  estimate: usdMicros,
+  maxCost: usdMicros.nullable(),
+  remainingBudget: usdMicros.nullable(),
+  canExecute: z.boolean(),
+}) satisfies z.ZodType<VoiceQuote>;
+const voiceOutput = z.strictObject({
+  invocationId: voiceEvent.shape.invocationId,
+  estimate: usdMicros,
+  result: z.strictObject({ clips: z.array(z.object({ path: wavPath })) }),
+});
 
-export class StudioCommandFailure extends Error {}
+export class StudioCommandFailure extends Error {
+  constructor(message: string, readonly code?: string) {
+    super(message);
+  }
+}
 
 export class StudioApprovalRequired extends Error {
   constructor(message: string, readonly approval: string, readonly preview?: unknown) {
@@ -72,11 +100,11 @@ export function studioClient(token: string) {
         body: JSON.stringify(input),
         signal,
       }).catch(() => {
-        throw new Error(
+        throw new StudioCommandFailure(
           "Could not reach Studio. Check that the project dev server is still running.",
         );
       });
-      if (response.status === 401) throw new Error(expiredMessage);
+      if (response.status === 401) throw new StudioCommandFailure(expiredMessage);
       if (!response.ok) {
         const error = await response.json().catch(() => undefined);
         if (
@@ -90,12 +118,30 @@ export function studioClient(token: string) {
           typeof error?.message === "string"
             ? error.message
             : "Studio could not load project data.",
+          typeof error?.code === "string" ? error.code : undefined,
         );
       }
       return response.json();
     },
     readBudget(signal?: AbortSignal) {
       return this.command("studio-budget", {}, signal);
+    },
+    async readVoiceQuote(videoSlug: string, signal?: AbortSignal): Promise<VoiceQuote> {
+      return studioVoiceQuote.parse(await this.command("voice", { videoSlug, estimateOnly: true }, signal));
+    },
+    async generateVoice(input: VoiceInput, approval?: string) {
+      try {
+        const output = await this.command("voice", input, undefined, approval);
+        return { kind: "succeeded", ...voiceOutput.parse(output) } as const;
+      } catch (error) {
+        if (!(error instanceof StudioApprovalRequired) || approval) throw error;
+        const quote = studioVoiceQuote.safeParse(error.preview);
+        if (!quote.success || !quote.data.canExecute || quote.data.maxCost !== input.maxCost ||
+            quote.data.estimate > input.maxCost) {
+          throw new StudioCommandFailure("Studio returned an invalid voice confirmation.", "invalid-confirmation");
+        }
+        return { kind: "confirm", approval: error.approval, quote: quote.data } as const;
+      }
     },
     readVideoStatus(
       videoSlug: Input<"studio-video-status">["videoSlug"],
@@ -122,7 +168,7 @@ export function studioClient(token: string) {
     },
     async watch(
       signal: AbortSignal,
-      refresh: (event: "change" | "comments") => void,
+      refresh: (event: "change" | "comments" | "voice") => void,
       status: (state: ConnectionState) => void,
       receiveQueue?: (snapshot: RenderQueue) => void,
     ) {
@@ -137,7 +183,7 @@ export function studioClient(token: string) {
           receiveQueue?.(snapshot);
         };
         try {
-          const response = await fetch("/api/events", {
+          const response = await fetch("/api/events?voice=1", {
             headers: authorization,
             signal: connectionSignal,
           });
@@ -167,7 +213,17 @@ export function studioClient(token: string) {
               const snapshot = studioRenderQueueSchema.safeParse(payload);
               if (snapshot.success) receiveSnapshot(snapshot.data);
             }
-            if (event !== "change" && event !== "comments") return;
+            if (event === "voice") {
+              // The execution response identifies the local invocation. Broadcasts only refresh reads.
+              let value: unknown;
+              try {
+                value = JSON.parse(data);
+              } catch {
+                return;
+              }
+              const update = voiceEvent.safeParse(value);
+              if (!update.success || update.data.phase === "running") return;
+            } else if (event !== "change" && event !== "comments") return;
             if (!receiveQueue) failures = 0;
             status("connected");
             refresh(event);

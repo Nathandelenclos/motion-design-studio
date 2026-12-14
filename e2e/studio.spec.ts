@@ -9,15 +9,17 @@ import AxeBuilder from "@axe-core/playwright";
 import { chromium, expect, type Locator, type Page, test } from "@playwright/test";
 import { ensureBrowser, renderFrames, selectComposition } from "@remotion/renderer";
 import {
+  composeStudio,
   composeSpending,
   composeVideoRenderer,
   composeVoice,
   prepareVideoCompositions,
 } from "../src/catalog/compose.js";
+import { createStudioApp } from "../src/studio/server/apps.js";
 import { narrationKey, type NarrationRequest } from "../src/narration/index.js";
 import { NodeNarrationClips } from "../src/narration/infrastructure/node-narration-clips.js";
 import { cost } from "../src/shared/index.js";
-import { FakeSpeechSynthesizer } from "../test/fixtures/fake-speech-synthesizer.js";
+import { FakeSpeechSynthesizer, fakeSynthesis } from "../test/fixtures/fake-speech-synthesizer.js";
 import { isolateStudioNode } from "../test/fixtures/private-studio-node.js";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -463,24 +465,25 @@ test("reflows the workspace and navigates its inspector with the keyboard", asyn
 
 test("opens an inspector tab before focusing the shell action target", async ({ page }) => {
   let nextStep: string | null = null;
+  let agentOffline = false;
   await page.route("**/api/commands/studio-video-status", (route) => route.fulfill({ json: { nextStep } }));
   await page.route("**/api/events?agent=1", (route) =>
-    nextStep === "voice" ? route.fulfill({ status: 503 }) : route.continue());
+    agentOffline ? route.fulfill({ status: 503 }) : route.continue());
   const project = await fixture(page);
   try {
     const banner = page.getByRole("banner");
     const agentStatus = banner.getByRole("status", { name: "Agent", exact: true });
-    for (const [step, action, tab, heading] of [
+    for (const [step, action, tab, heading, offline] of [
       [null, "Review video", "Details", "Preview"],
       ["script", "Review script", "Script", "Script"],
       ["review", "Review comments", "Comments", "Comments"],
       ["music", "Ask agent about music", "Agent", null],
-      ["voice", "Ask agent about voice", "Agent", "Agent"],
+      ["music", "Ask agent about music", "Agent", "Agent", true],
     ] as const) {
       nextStep = step;
+      agentOffline = !!offline;
       await page.getByRole("link", { name: "Open video Hello, motion" }).click();
-      if (step === "music") await expect(agentStatus).toHaveText("Ready");
-      if (step === "voice") await expect(agentStatus).toHaveText("Disconnected");
+      if (step === "music") await expect(agentStatus).toHaveText(offline ? "Disconnected" : "Ready");
       await page.getByRole("tab", { name: "Details" }).click();
       await banner.getByRole("button", { name: action, exact: true }).click();
       await expect(page.getByRole("tab", { name: tab })).toHaveAttribute("aria-selected", "true");
@@ -493,6 +496,123 @@ test("opens an inspector tab before focusing the shell action target", async ({ 
     await project.close();
   }
 });
+
+for (const loseReply of [false, true]) {
+  test(`reviews one voice plan and ${loseReply ? "does not resend after a lost reply" : "refreshes after generation"}`, async ({ page }) => {
+    const project = await fixture(page, false, async (root) => {
+      const videoPath = join(root, "videos/example/video.json");
+      const video = JSON.parse(await readFile(videoPath, "utf8"));
+      await writeFile(videoPath, JSON.stringify({ ...video, musicBeds: [] }));
+      await addTimelineNarration(root);
+      const scriptPath = join(root, "videos/example/script.json");
+      const script = JSON.parse(await readFile(scriptPath, "utf8"));
+      script.scenes[0].narration = "Revised opening";
+      await writeFile(scriptPath, JSON.stringify(script));
+    });
+    const release = Promise.withResolvers<void>();
+    const fake = new FakeSpeechSynthesizer(async (request) => {
+      await release.promise;
+      return fakeSynthesis(request);
+    });
+    try {
+      const manifestPath = join(project.directory, "motion.json");
+      const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+      const setBudget = (usdMicros: number) => writeFile(manifestPath, JSON.stringify({
+        ...manifest, budget: { usdMicros },
+      }));
+      await setBudget(0);
+      const origin = new URL(page.url()).origin;
+      const token = "voice-fixture";
+      const { commands } = composeStudio(project.directory, project.configuration, async () => "", undefined, composeVoice(fake));
+      const app = createStudioApp({
+        origin, previewOrigin: origin, token, commands, changes: new EventTarget(),
+        appDirectory: project.directory, authenticated: async () => {}, trace: async () => {},
+      });
+      let estimateUnavailable = true;
+      const executions: unknown[] = [];
+      await page.route("**/api/commands/voice", async (route) => {
+        const request = route.request();
+        const approval = request.headers()["x-studio-approval"];
+        const input = request.postDataJSON();
+        if (input.estimateOnly && estimateUnavailable) {
+          await route.fulfill({ status: 422, json: { code: "check-failed", message: "The narration estimate is unavailable." } });
+          return;
+        }
+        if (approval) executions.push(input);
+        const response = await app.request(request.url(), {
+          method: "POST", body: request.postData(),
+          headers: {
+            Host: new URL(origin).host, Origin: origin, Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json", ...(approval && { "X-Studio-Approval": approval }),
+          },
+        });
+        if (approval && loseReply) await route.abort("connectionreset");
+        else await route.fulfill({ status: response.status, json: await response.json() });
+      });
+
+      const path = "videos/example/audio/narration-intro.wav";
+      const before = await readFile(join(project.directory, path));
+      await page.getByRole("link", { name: "Open video Hello, motion" }).click();
+      const banner = page.getByRole("banner");
+      const action = banner.getByRole("button", { name: /^Generate voice ≈/ });
+      const script = page.getByRole("tabpanel", { name: "Script" });
+      await expect(banner.getByRole("button", { name: "Generate voice · Estimate unavailable" })).toBeDisabled();
+      await page.getByRole("tab", { name: "Script" }).click();
+      estimateUnavailable = false;
+      await script.getByRole("button", { name: "Refresh voice estimate" }).click();
+      await expect(action).toBeDisabled();
+      await expect(script.getByText(/Voice generation requires a sufficient project budget/)).toBeVisible();
+      await setBudget(500_000);
+      await expect(action).toHaveText("Generate voice ≈ $0.00003");
+
+      await script.getByRole("textbox", { name: "Narration for intro" }).fill("A draft");
+      await expect(banner.getByRole("button", { name: "Review script" })).toBeVisible();
+      await script.getByRole("button", { name: "Discard draft" }).click();
+      const dialog = page.getByRole("dialog", { name: "Confirm voice generation" });
+      for (const dismiss of ["Escape", "Enter"]) {
+        await action.click();
+        await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+        await expect(dialog).toContainText("openai");
+        await expect(dialog).toContainText("Remaining budget");
+        await expect(dialog).toContainText("$0.50");
+        await expect(dialog).toContainText("Maximum cost");
+        await expect(dialog).toContainText("$0.00003");
+        await expect(dialog).toContainText(path);
+        await expect(dialog).toContainText(path.replace(".wav", ".json"));
+        if (dismiss === "Escape" && !loseReply) {
+          expect((await new AxeBuilder({ page }).include('dialog[open]').withTags(wcag).analyze()).violations).toEqual([]);
+        }
+        await page.keyboard.press(dismiss);
+        await expect(dialog).toBeHidden();
+        await expect(action).toBeFocused();
+      }
+      expect(executions).toEqual([]);
+      expect(fake.attempts).toBe(0);
+      expect(await readFile(join(project.directory, path))).toEqual(before);
+
+      await action.click();
+      await dialog.getByRole("button", { name: "Generate voice-over", exact: true }).click();
+      await expect(banner.getByRole("button", { name: "Generating voice…" })).toBeDisabled();
+      await expect.poll(() => fake.attempts).toBe(1);
+      release.resolve();
+      if (loseReply) {
+        await expect(script.getByRole("alert")).toContainText("Studio could not confirm the voice outcome");
+        await expect(script.getByText("Voice generation complete.")).toHaveCount(0);
+      } else {
+        await expect(script.getByText("Voice generation complete.")).toBeVisible();
+        await expect(script.getByText(path, { exact: true })).toBeVisible();
+      }
+      await expect(banner.getByRole("button", { name: "Review comments", exact: true })).toBeVisible();
+      await expect(banner.getByText("$0.000015 / $0.50")).toBeVisible();
+      expect(await readFile(join(project.directory, path))).not.toEqual(before);
+      expect(executions).toEqual([{ videoSlug: "example", maxCost: 30 }]);
+      expect(fake.attempts).toBe(1);
+    } finally {
+      release.resolve();
+      await project.close();
+    }
+  });
+}
 
 test("keeps all 100 Home cards reachable at 320 CSS pixels", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 900 });
@@ -944,7 +1064,7 @@ for (const terminal of [
       let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
       let status = 200;
       window.fetch = (input, init) => {
-        if (input !== "/api/events") return fetch(input, init);
+        if (input !== "/api/events?voice=1") return fetch(input, init);
         performance.mark(`watch-response-${status}`);
         return Promise.resolve(new Response(
           status === 200 ? new ReadableStream({ start: (controller) => { stream = controller; } }) : null,
@@ -1984,7 +2104,7 @@ test("agent panel confirms a fake session, shows its changes and passes axe", as
     const change = "event: change\ndata: {}\n\n";
     let first = true;
     window.fetch = (input, init) => {
-      if (input !== "/api/events") return fetch(input, init);
+      if (input !== "/api/events?voice=1") return fetch(input, init);
       if (first) { first = false; return Promise.resolve(new Response(change)); }
       return Promise.resolve(new Response(new ReadableStream({
         start: (stream) => stream.enqueue(new TextEncoder().encode(`${change}${change}event: comments\ndata: {}\n\n`)),
