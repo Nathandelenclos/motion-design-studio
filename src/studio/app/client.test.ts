@@ -267,20 +267,23 @@ describe("Studio voice requests", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("uses validated terminal events only to refresh reads", async () => {
+  it("ignores malformed and running events without disconnecting before a valid terminal event", async () => {
     const controller = new AbortController();
     const event = (id: string, phase: string) =>
       `event: voice\ndata: ${JSON.stringify({ invocationId: id, phase })}\n\n`;
     const fetch = vi.fn(async () => new Response(
+      "event: voice\ndata: {\n\n" +
       event("invalid", "succeeded") + event(invocationId, "running") + event(invocationId, "uncertain"),
     ));
     vi.stubGlobal("fetch", fetch);
     const refresh = vi.fn(() => controller.abort());
-    await studioClient("fixture").watch(controller.signal, refresh, vi.fn());
-    expect(fetch).toHaveBeenCalledWith("/api/events?voice=1", expect.objectContaining({
+    const status = vi.fn((state) => { if (state !== "connected") controller.abort(); });
+    await studioClient("fixture").watch(controller.signal, refresh, status);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/events?voice=1", expect.objectContaining({
       headers: { Authorization: "Bearer fixture" },
     }));
     expect(refresh).toHaveBeenCalledExactlyOnceWith("voice");
+    expect(status).toHaveBeenCalledExactlyOnceWith("connected");
   });
 });
 

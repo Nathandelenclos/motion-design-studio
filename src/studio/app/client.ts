@@ -100,11 +100,11 @@ export function studioClient(token: string) {
         body: JSON.stringify(input),
         signal,
       }).catch(() => {
-        throw new Error(
+        throw new StudioCommandFailure(
           "Could not reach Studio. Check that the project dev server is still running.",
         );
       });
-      if (response.status === 401) throw new Error(expiredMessage);
+      if (response.status === 401) throw new StudioCommandFailure(expiredMessage);
       if (!response.ok) {
         const error = await response.json().catch(() => undefined);
         if (
@@ -215,7 +215,13 @@ export function studioClient(token: string) {
             }
             if (event === "voice") {
               // The execution response identifies the local invocation. Broadcasts only refresh reads.
-              const update = voiceEvent.safeParse(JSON.parse(data));
+              let value: unknown;
+              try {
+                value = JSON.parse(data);
+              } catch {
+                return;
+              }
+              const update = voiceEvent.safeParse(value);
               if (!update.success || update.data.phase === "running") return;
             } else if (event !== "change" && event !== "comments") return;
             if (!receiveQueue) failures = 0;

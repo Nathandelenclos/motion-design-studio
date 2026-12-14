@@ -1,8 +1,11 @@
 import type { RefObject } from "react";
 import type { VoiceQuote } from "../client.js";
 import { ConfirmationDialog } from "../confirmation-dialog.js";
-import { formatUsd } from "../shell/model.js";
+import { formatUsd } from "../shell/index.js";
 import type { useVoice } from "./use-voice.js";
+import "./voice.css";
+
+export { useVoice } from "./use-voice.js";
 
 type Voice = ReturnType<typeof useVoice>;
 
@@ -11,13 +14,13 @@ export function VoiceAction({ voice, trigger, openScript }: {
   trigger: RefObject<HTMLButtonElement | null>;
   openScript(): void;
 }) {
-  const { quote, pending, operation, confirmation } = voice;
-  const disabled = pending || !quote?.canExecute || operation?.kind === "uncertain";
+  const { quote, quoteReady, pending, operation, confirmation } = voice;
+  const disabled = pending || !quoteReady || !quote?.canExecute || operation?.kind === "uncertain";
   const label = operation?.kind === "running" ? "Generating voice…" :
     pending ? "Preparing voice…" :
     operation?.kind === "uncertain" ? "Voice outcome uncertain" :
     quote === null ? "Generate voice · Estimate unavailable" :
-    quote ? `Generate voice ≈ ${formatUsd(quote.estimate)}${quote.canExecute ? "" : " · Budget insufficient"}` :
+    quote ? <>Generate voice ≈ <CostFigure micros={quote.estimate} />{quote.canExecute ? "" : " · Budget insufficient"}</> :
     "Estimating voice…";
   return (
     <>
@@ -30,14 +33,14 @@ export function VoiceAction({ voice, trigger, openScript }: {
         {label}
       </button>
       {confirmation && (
-        <ConfirmationDialog title="Confirm voice generation" confirmLabel="Confirm" trigger={trigger}
+        <ConfirmationDialog title="Confirm voice generation" confirmLabel="Generate voice-over" trigger={trigger}
           onCancel={voice.cancel} onConfirm={voice.confirm}>
           <dl className="voice-quote">
             <dt>Operation</dt><dd>Generate voice</dd>
             <dt>Provider</dt><dd>{confirmation.quote.provider ?? "Cached audio"}</dd>
             <dt>Scenes</dt><dd>{confirmation.quote.scenes.join(", ")}</dd>
-            <dt>Estimated cost</dt><dd>{formatUsd(confirmation.quote.estimate)}</dd>
-            <dt>Maximum cost</dt><dd>{formatUsd(confirmation.input.maxCost)}</dd>
+            <dt>Estimated cost</dt><dd><CostFigure micros={confirmation.quote.estimate} /></dd>
+            <dt>Maximum cost</dt><dd><CostFigure micros={confirmation.input.maxCost} /></dd>
             <dt>Remaining budget</dt><dd>{remaining(confirmation.quote)}</dd>
           </dl>
           {confirmation.quote.replacements.length > 0 && (
@@ -55,8 +58,12 @@ export function VoiceAction({ voice, trigger, openScript }: {
   );
 }
 
+function CostFigure({ micros }: { micros: number }) {
+  return <span className="voice-cost">{formatUsd(micros)}</span>;
+}
+
 function remaining(quote: VoiceQuote) {
-  return quote.remainingBudget === null ? "No budget set" : formatUsd(quote.remainingBudget);
+  return quote.remainingBudget === null ? "No budget set" : <CostFigure micros={quote.remainingBudget} />;
 }
 
 export function VoiceFeedback({ voice, refresh }: { voice: Voice; refresh(): void }) {
@@ -82,7 +89,7 @@ export function VoiceFeedback({ voice, refresh }: { voice: Voice; refresh(): voi
         </>
       )}
       {quote && !quote.canExecute && (
-        <p>Voice generation requires a sufficient project budget. Estimate {formatUsd(quote.estimate)}. Remaining budget {remaining(quote)}.</p>
+        <p>Voice generation requires a sufficient project budget. Estimate <CostFigure micros={quote.estimate} />. Remaining budget {remaining(quote)}.</p>
       )}
     </div>
   );

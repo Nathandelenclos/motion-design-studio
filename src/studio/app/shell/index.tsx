@@ -1,7 +1,7 @@
 import type { StudioClient } from "../client.js";
 import { budgetDisplay, type Route, type ShellAction, videoHref } from "./model.js";
 
-export { readRoute, shellAction } from "./model.js";
+export { formatUsd, readRoute, type Route, shellAction } from "./model.js";
 export { useStudioShell } from "./use-shell-data.js";
 
 type Budget = Awaited<ReturnType<StudioClient["readBudget"]>>;

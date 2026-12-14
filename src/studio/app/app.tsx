@@ -21,8 +21,7 @@ import { useStudioProject } from "./shell/use-studio-project.js";
 import { SettingsScreen } from "./settings/index.js";
 import { AppearanceSelect, Shortcuts, useAppearance } from "./settings/controls.js";
 import { CommandPaletteButton, StudioUndoControls } from "./undo/index.js";
-import { VoiceAction, VoiceFeedback } from "./voice/index.js";
-import { useVoice } from "./voice/use-voice.js";
+import { useVoice, VoiceAction, VoiceFeedback } from "./voice/index.js";
 
 const noDrafts: ScriptDrafts = new Map();
 

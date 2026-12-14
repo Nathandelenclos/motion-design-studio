@@ -591,7 +591,7 @@ for (const loseReply of [false, true]) {
       expect(await readFile(join(project.directory, path))).toEqual(before);
 
       await action.click();
-      await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
+      await dialog.getByRole("button", { name: "Generate voice-over", exact: true }).click();
       await expect(banner.getByRole("button", { name: "Generating voice…" })).toBeDisabled();
       await expect.poll(() => fake.attempts).toBe(1);
       release.resolve();

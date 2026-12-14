@@ -1,29 +1,34 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { type StudioClient, StudioCommandFailure, type VoiceInput, type VoiceQuote } from "../client.js";
-import type { Route } from "../shell/model.js";
+import type { Route } from "../shell/index.js";
 
 type Reply = Awaited<ReturnType<StudioClient["generateVoice"]>>;
+type QuoteRead = { route: Route; revision: number; quote: VoiceQuote | null; signal: AbortSignal };
 type Operation =
-  | { kind: "preparing" | "running" }
-  | (Extract<Reply, { kind: "confirm" }> & { input: VoiceInput; route: Route })
+  | { kind: "preparing"; read: QuoteRead }
+  | { kind: "running" }
+  | (Extract<Reply, { kind: "confirm" }> & { input: VoiceInput; read: QuoteRead })
   | Extract<Reply, { kind: "succeeded" }>
   | { kind: "failed" | "uncertain"; message: string };
 
 export function useVoice(client: StudioClient, route: Route, quoteNeeded: boolean, revision: number, refresh: () => void) {
-  const [read, setRead] = useState<{ route: Route; revision: number; quote: VoiceQuote | null }>();
+  const [read, setRead] = useState<QuoteRead>();
   const [operations, setOperations] = useState<ReadonlyMap<string, Operation>>(new Map());
   const current = useRef(new Map<string, Operation>());
   const videoSlug = route.videoId;
-  const quote = quoteNeeded && read?.route === route && read.revision === revision ? read.quote : undefined;
-  const operation = videoSlug ? operations.get(videoSlug) : undefined;
-  const confirmation = operation?.kind === "confirm" && operation.route === route ? operation : undefined;
+  const displayedRead = quoteNeeded && read?.route === route ? read : undefined;
+  const freshRead = displayedRead?.revision === revision && !displayedRead.signal.aborted ? displayedRead : undefined;
+  const quote = displayedRead?.quote;
+  const active = videoSlug ? operations.get(videoSlug) : undefined;
+  const operation = active && "read" in active && active.read !== freshRead ? undefined : active;
+  const confirmation = operation?.kind === "confirm" ? operation : undefined;
   const pending = operation?.kind === "preparing" || operation?.kind === "running" || !!confirmation;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!videoSlug || !quoteNeeded) return;
     const controller = new AbortController();
     const record = (quote: VoiceQuote | null) => {
-      if (!controller.signal.aborted) setRead({ route, revision, quote });
+      if (!controller.signal.aborted) setRead({ route, revision, quote, signal: controller.signal });
     };
     void client.readVoiceQuote(videoSlug, controller.signal).then(record, () => record(null));
     return () => controller.abort();
@@ -35,50 +40,62 @@ export function useVoice(client: StudioClient, route: Route, quoteNeeded: boolea
     setOperations(new Map(current.current));
   }
 
-  async function send(input: VoiceInput, approval?: string) {
-    record(input.videoSlug, { kind: approval ? "running" : "preparing" });
+  async function send(read: QuoteRead, input: VoiceInput, approval?: string) {
+    const attempt: Operation = approval ? { kind: "running" } : { kind: "preparing", read };
+    const isCurrent = () => current.current.get(input.videoSlug) === attempt;
+    record(input.videoSlug, attempt);
     try {
       const reply = await client.generateVoice(input, approval);
       if (reply.kind === "confirm") {
-        record(input.videoSlug, { ...reply, input, route });
+        if (isCurrent()) record(input.videoSlug, read.signal.aborted ? undefined : { ...reply, input, read });
         return;
       }
-      record(input.videoSlug, reply);
+      if (isCurrent()) record(input.videoSlug, reply);
     } catch (error) {
+      if (!isCurrent()) return;
+      if (!approval && read.signal.aborted) {
+        record(input.videoSlug);
+        return;
+      }
       const code = error instanceof StudioCommandFailure ? error.code : undefined;
-      if (code === "provider-outcome-uncertain") {
+      if (approval && code === "provider-outcome-uncertain") {
         record(input.videoSlug, {
           kind: "uncertain",
           message: "Voice billing is uncertain. Reconcile the charge before generating voice again.",
         });
-      } else if (code && code !== "internal" && error instanceof StudioCommandFailure) {
-        record(input.videoSlug, { kind: "failed", message: error.message });
-      } else {
+      } else if (approval && (!code || code === "internal")) {
         record(input.videoSlug, {
           kind: "uncertain",
           message: "Studio could not confirm the voice outcome. Check the clips and spending before generating voice again.",
         });
+      } else {
+        record(input.videoSlug, {
+          kind: "failed",
+          message: error instanceof StudioCommandFailure ? error.message : "Studio could not prepare voice generation. Try again.",
+        });
+        if (!approval && (!code || code === "internal")) return;
       }
     }
     refresh();
   }
 
   return {
-    quote, operation, confirmation, pending,
+    quote, quoteReady: !!freshRead, operation, confirmation, pending,
     start() {
-      if (!videoSlug || !quote?.canExecute) return;
+      if (!videoSlug || !freshRead?.quote?.canExecute || freshRead.signal.aborted) return;
       const active = current.current.get(videoSlug);
-      if (active?.kind === "preparing" || active?.kind === "running" || active?.kind === "uncertain" ||
-          (active?.kind === "confirm" && active.route === route)) return;
-      void send({ videoSlug, maxCost: quote.estimate });
+      if (active?.kind === "running" || active?.kind === "uncertain" ||
+          (active && "read" in active && active.read === freshRead)) return;
+      void send(freshRead, { videoSlug, maxCost: freshRead.quote.estimate });
     },
     cancel() {
       if (confirmation && current.current.get(confirmation.input.videoSlug) === confirmation)
         record(confirmation.input.videoSlug);
     },
     confirm() {
-      if (confirmation && current.current.get(confirmation.input.videoSlug) === confirmation)
-        void send(confirmation.input, confirmation.approval);
+      if (confirmation && !confirmation.read.signal.aborted &&
+          current.current.get(confirmation.input.videoSlug) === confirmation)
+        void send(confirmation.read, confirmation.input, confirmation.approval);
     },
   };
 }
