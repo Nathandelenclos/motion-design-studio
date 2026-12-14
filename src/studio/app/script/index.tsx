@@ -2,17 +2,10 @@ import { type FormEvent, memo, type RefObject, useCallback, useEffect, useRef, u
 import {
   type EditScene,
   StudioApprovalRequired,
-  type StudioClient,
   StudioCommandFailure,
 } from "../client.js";
 import { UndoButton } from "../undo/index.js";
-import {
-  type ChangeDraft,
-  type Draft,
-  type Scene,
-  type ScriptDrafts,
-  useScript,
-} from "./use-script.js";
+import type { ChangeDraft, Draft, Scene, ScriptDrafts, useScript } from "./use-script.js";
 import "./script.css";
 
 type SaveState =
@@ -276,23 +269,20 @@ function SceneEditor({
 }
 
 export const ScriptPanel = memo(function ScriptPanel({
-  client,
+  script: { snapshot, error, refresh, write },
   videoSlug,
-  revision,
   currentScene,
   drafts,
   changeDraft,
   active,
 }: {
-  client: StudioClient;
+  script: ReturnType<typeof useScript>;
   videoSlug: string;
-  revision: number;
   currentScene?: string;
   drafts: ScriptDrafts;
   changeDraft: ChangeDraft;
   active: boolean;
 }) {
-  const { snapshot, error, refresh, write } = useScript(client, videoSlug, revision, changeDraft);
   const title = useRef<HTMLHeadingElement>(null);
   const liveIds = new Set(snapshot?.scenes.map(({ id }) => id));
   const removed = [...drafts.values()].filter(({ scene }) => !liveIds.has(scene.id));
@@ -341,3 +331,4 @@ export const ScriptPanel = memo(function ScriptPanel({
 });
 
 export type { ChangeDraft, ScriptDrafts } from "./use-script.js";
+export { useScript } from "./use-script.js";

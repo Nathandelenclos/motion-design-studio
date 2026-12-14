@@ -57,7 +57,7 @@ Cards keep project order and show the full title, aspect ratio, dimensions, fps 
 | Seconds     0s              1s                  2s                 3s                |
 | Comments                    [● 1]                                [✓ 1]               |
 | Scenes      [Intro]         [Product                             ] [End]              |
-| Narration    /vvv\           /vvvvvvv\                                               |
+| Narration    /vvv\           [- Product, Stale -]                                    |
 | Music        /vvv///vvvv////vvvvvvvvv\                                                |
 | Sound effects                ^                                    ^                  |
 +---------------------------------------------------------------------------------------+
@@ -68,6 +68,8 @@ Below 72rem, the order is Videos, Preview and transport, Timeline, then Inspecto
 The shell's `nextStep` from `studio-video-status` determines the primary action. **Review script** selects Script and focuses its heading. Voice and music select Agent and focus the request field or the Agent heading. **Review comments** selects Comments and focuses its heading. A failed inspector panel receives focus on its container. **Open Render** navigates to Render. **Review video** focuses the Preview heading while status is loading or unavailable, or when all reported steps are ready.
 
 The ruler, clips and comment markers share the preview playhead. The five lane labels stay visible while the tracks scroll horizontally. Tab into the tracks to scroll with the arrow keys. Press Enter or Space on a scene or marker to seek. Music uses hatching and a legend for ducking. A preview error replaces the frame area with its status and recovery action. The transport shows when the preview is reloading or unavailable.
+
+A dashed **Stale** block stays visible for outdated narration after the preview drops the audio. It shows the scene name and frame range. The label follows the saved script and updates after Undo.
 
 The preview bar wraps in reading order. Its icons shuttle backward, step back, play or pause, step forward and shuttle forward. Hover or tab to a button to see its action and shortcut, and press Escape to dismiss the hint. Space, J/K/L and the arrow keys act in the focused Preview transport region. Buttons, fields and the scrubber keep their native keys. The monospace readout shows the current and full duration as minutes, seconds and remaining frames. Open it to enter seconds, or edit Frame directly.
 
