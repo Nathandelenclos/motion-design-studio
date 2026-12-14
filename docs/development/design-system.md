@@ -68,8 +68,8 @@ Studio chrome uses its own tokens. The project's Theme applies to the video. Def
 | `--color-panel` | `#1a1c22` | `#ffffff` | Panels, controls and preview surround |
 | `--color-raised` | `#23262e` | `#eceff6` | Raised and hover surfaces |
 | `--color-selected` | `#2c3142` | `#e5e9fb` | Selected rows and blocks |
-| `--color-text` | `#eef0f4` | `#171c2b` | Main text, functional icons and waveforms |
-| `--color-muted` | `#a3a9b8` | `#4c5671` | Secondary and disabled labels, scene control markers and ducking hatching |
+| `--color-text` | `#eef0f4` | `#171c2b` | Main text and functional icons |
+| `--color-muted` | `#a3a9b8` | `#4c5671` | Secondary and disabled labels, ruler ticks and ducking hatching |
 | `--color-divider` | `#2b2f39` | `#d8dce6` | Structural lines around panels, rows and clips |
 | `--color-border` | `#858fa9` | `#66708a` | Control outlines |
 | `--color-primary` | `#ff7a5c` | `#a8321b` | Coral fill for the active view's primary action |
@@ -91,6 +91,16 @@ Studio chrome uses its own tokens. The project's Theme applies to the video. Def
 Require at least 4.5:1 for text, including secondary and disabled labels. Check each `on-*` token against both fills for its role. Require at least 3:1 for control outlines, focus rings, fill edges, selection indicators, scene control markers, waveforms and ducking hatching against adjacent colours. Structural dividers carry no required information. Test in Dark, Light and System with a light preference.
 
 Keep the focus ring offset from filled controls. Pair colour with an outline or marker and current-state semantics for selection. Use neutral, underlined inline links. Use the existing labels to identify agent content and retain the standard control styles for requests and human decisions. Keep warnings and errors distinct with their status colours and text.
+
+Timeline labels use neutral text. The accents mark lane edges, clips, waveforms and comment markers.
+
+| Lane | Token | Dark | Light |
+| --- | --- | --- | --- |
+| Scenes | `--color-border` | `#858fa9` | `#66708a` |
+| Narration | `--color-selection` | `#8ea2ff` | `#334cb4` |
+| Music | `--color-track-music` | `#2dd4bf` | `#11665d` |
+| Sound effects | `--color-warning` | `#ffd082` | `#7b4200` |
+| Comments | `--color-track-comments` | `#f2a0cb` | `#8c3468` |
 
 ### Motion
 
@@ -117,7 +127,7 @@ Keep transitions under 300 ms. Transition opacity or transforms to clarify an in
 | Control group | Studio options disclosure | Experimental | Expands within the top bar to reveal Appearance and Shortcuts. Closing the Shortcuts dialog returns focus to its button inside the open disclosure |
 | Control group | Budget gauge | Experimental | Shows loading, unavailable, spent without a limit, spent with a zero limit, or spent with a meter for a positive limit. Unavailability is announced as a status. The meter caps at 100% and the amount shows the actual spend |
 | Templates | Project home, video workspace, script review, render queue | Experimental | Use the same placement and labels for the same action at each scope. See the [wireframes](studio-wireframes.md) |
-| Region | Timeline | Experimental | Scene and marker buttons seek when the preview is ready. The current scene has an underline. Comments pinned to the same start frame share a marker. Audio clips show their waveform or report its loading or unavailable state. Music uses hatching during ducked intervals. Follow playhead starts enabled and preserves keyboard focus |
+| Region | Timeline | Experimental | Scene and marker buttons seek when the preview is ready. The current scene has an underline. Comments pinned to the same start frame share a marker with a count and an open, resolved or mixed shape. Audio clips show a `--space-5` waveform or report its loading or unavailable state. Music uses hatching and a text legend for ducked frame intervals |
 | Screen examples | Populated project and video, empty project, empty script and render queue | Experimental | Exercise a 200-character video title, long localized labels, empty lists and 100-item lists before marking a component stable. Exercise these command palette states: match, no match with Clear search, reopen with an empty query |
 
 Use this guide as the component reference. All components listed above are experimental. Keep states with their component and mark new patterns experimental until exercised in a screen and checked in both Light and Dark appearances.
@@ -127,7 +137,7 @@ Use this guide as the component reference. All components listed above are exper
 - **Feedback:** show a pressed state, pending label or other visible acknowledgement within 100 ms. At 400 ms show a loading or progress state in the affected region. For voice and render jobs, show phase, progress when known, cost or ceiling when applicable and **Cancel** when supported. Distinguish cancellation requested, canceled and outcome uncertain. Reconnect and refresh status before offering another attempt on an uncertain job. An uncertain paid call is offered again only after a person settles it with `costs-settle` (ADR-0008). Keep success and error messages near the last action. Announce meaningful state changes without reading every frame or progress tick.
 - **Empty states:** show an icon, a title naming what is missing and one next step. For work owned by the agent, offer **Copy prompt** with the video or project context. A successful copy gives immediate feedback. Reserve images for explaining a layout or action.
 - **Edits and undo:** drafts stay editable on validation errors and conflicts. Saving the script or adding or resolving a comment overwrites the corresponding project file when it already exists. Follow [ADR-0009](../adr/0009-define-commands-once-in-the-catalog.md#dispatch-and-confirmation). Show the file in the dialog and ask the person in the studio to confirm the overwrite. After saving script text, comments or render settings, offer **Undo** next to the success message and in the palette. Undo uses the same revision-checked command path and confirmation rules as any other write. If the file changed on disk, keep the draft, explain the conflict and offer to review the latest version. Undo covers the studio's project edits. A billed call remains billed.
-- **Timeline and comments:** read-only scene and audio tracks show narration clips, music beds and ducking, sound effects, waveforms and markers. Label tracks and expose clip names and frame ranges in text. Activating a scene seeks to its first frame. Follow the playhead without stealing focus. Let users enter the start and end frames of a comment from the inspector, and keep resolved comments and their resolution notes visible in history.
+- **Timeline and comments.** A seconds ruler and a shared playhead align with Comments, Scenes, Narration, Music and Sound effects. On long videos the ruler skips whole seconds to keep the ticks readable. Labels stay visible while the tracks scroll. Tab into Timeline tracks and use the arrow keys to scroll, or tab to a scene or comment marker and press Enter or Space to seek to its first frame. Clip labels and marker descriptions give exact frame ranges. Follow playhead starts enabled and pauses during playback while keyboard focus is inside the tracks. Use Frame in the preview transport for exact positioning.
 - **Script review:** show one disclosure per scene. The scene under the playhead opens automatically, and its summary identifies it as **Under playhead**. A stale narration status appears below the disclosure, even when the scene is collapsed. Open or close a scene with click, Enter or Space. Playhead changes keep the focused editor and pending approvals open. Collapsing a scene keeps its draft and conflict recovery. Use the script write command so the project's key order stays stable.
 - **Render queue:** distinguish queued, rendering, cancel requested, canceled, failed and complete. Show the project-relative output path and offer **Copy path** when available. When the queue reports that rendering is unavailable, show **Rendering unavailable** and disable **Start render**. Show the selected video's saved MP4 or GIF format. Ask for confirmation before replacing either the media or its receipt, and list both paths in the dialog. After reconnecting, refresh the queue and keep the latest revision if progress arrived first.
 

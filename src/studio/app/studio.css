@@ -70,6 +70,11 @@
   --color-warning: #ffd082;
   --color-success: #89e0b0;
   --color-info: #9ad8ff;
+  --color-track-scenes: #858fa9;
+  --color-track-narration: #8ea2ff;
+  --color-track-music: #2dd4bf;
+  --color-track-sound-effects: #ffd082;
+  --color-track-comments: #f2a0cb;
 }
 
 :root[data-appearance="light"] {
@@ -97,6 +102,11 @@
   --color-warning: #7b4200;
   --color-success: #17613d;
   --color-info: #175a85;
+  --color-track-scenes: #66708a;
+  --color-track-narration: #334cb4;
+  --color-track-music: #11665d;
+  --color-track-sound-effects: #7b4200;
+  --color-track-comments: #8c3468;
 }
 
 @media (prefers-color-scheme: light) {
@@ -125,6 +135,11 @@
     --color-warning: #7b4200;
     --color-success: #17613d;
     --color-info: #175a85;
+    --color-track-scenes: #66708a;
+    --color-track-narration: #334cb4;
+    --color-track-music: #11665d;
+    --color-track-sound-effects: #7b4200;
+    --color-track-comments: #8c3468;
   }
 }
 
