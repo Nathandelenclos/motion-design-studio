@@ -62,13 +62,15 @@ export function AppearanceSelect({ appearance, saving, change, label = "Appearan
 
 export function Shortcuts() {
   const dialog = useRef<HTMLDialogElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
   return (
     <>
-      <button ref={trigger} type="button" onClick={() => dialog.current?.showModal()}>
+      <button type="button" onClick={({ currentTarget }) => {
+        currentTarget.focus({ preventScroll: true });
+        dialog.current?.showModal();
+      }}>
         Shortcuts
       </button>
-      <dialog ref={dialog} aria-labelledby="shortcut-title" onClose={() => trigger.current?.focus()}>
+      <dialog ref={dialog} aria-labelledby="shortcut-title">
         <h2 id="shortcut-title">Studio shortcuts</h2>
         <ShortcutList />
         <form method="dialog">

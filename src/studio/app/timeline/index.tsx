@@ -270,6 +270,16 @@ export function Timeline({
         aria-label="Timeline tracks"
         // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users can scroll the read-only tracks.
         tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+          // A native arrow scroll can continue after Tab brings a clip into view.
+          event.preventDefault();
+          event.currentTarget.scrollBy({
+            left: event.key === "ArrowLeft" ? -40 : 40,
+            behavior: "instant",
+          });
+        }}
         onFocusCapture={({ target, currentTarget }) => {
           if (target !== currentTarget && target.matches(":focus-visible")) {
             const { scrollPaddingInlineStart, scrollPaddingInlineEnd } = getComputedStyle(currentTarget);
