@@ -267,6 +267,20 @@ describe("Studio voice requests", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    { remainingBudget: 10 },
+    { replacements: [{ path: "videos/other/audio/narration-intro.wav", metadataPath: "videos/other/audio/narration-intro.json" }] },
+  ])("refuses a challenge with an unsafe confirmation preview %j", async (changes) => {
+    const fetch = vi.fn(async () => Response.json({
+      code: "confirmation-required", message: "Confirm narration generation.", approval: "one-use",
+      preview: { ...quote, maxCost: quote.estimate, ...changes },
+    }, { status: 409 }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(studioClient("fixture").generateVoice({ videoSlug: "example", maxCost: quote.estimate }))
+      .rejects.toMatchObject({ code: "invalid-confirmation" });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("ignores malformed and running events without disconnecting before a valid terminal event", async () => {
     const controller = new AbortController();
     const event = (id: string, phase: string) =>

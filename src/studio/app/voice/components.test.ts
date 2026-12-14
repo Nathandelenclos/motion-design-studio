@@ -1,8 +1,8 @@
-import { createElement, createRef } from "react";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { VoiceQuote } from "../client.js";
-import { VoiceAction, VoiceFeedback } from "./index.js";
+import { VoiceAction, VoiceApprovalCard, VoiceFeedback } from "./index.js";
 import type { useVoice } from "./use-voice.js";
 
 const quote: VoiceQuote = {
@@ -10,13 +10,13 @@ const quote: VoiceQuote = {
   estimate: 20, maxCost: null, remainingBudget: 50, canExecute: true,
 };
 const ready: ReturnType<typeof useVoice> = {
-  quote, quoteReady: true, operation: undefined, confirmation: undefined, pending: false,
+  quote, quoteReady: true, operation: undefined, approvals: [], pending: false,
   start: vi.fn(), cancel: vi.fn(), confirm: vi.fn(),
 };
 
 function action(voice: ReturnType<typeof useVoice>) {
   return renderToStaticMarkup(createElement(VoiceAction, {
-    voice, trigger: createRef<HTMLButtonElement>(), openScript: vi.fn(),
+    voice, openAgent: vi.fn(),
   }));
 }
 
@@ -36,20 +36,25 @@ describe("VoiceAction", () => {
       .toContain('role="alert">Could not reach Studio.</p>');
   });
 
-  it("names the effect and formats every cost in the confirmation", () => {
-    const read = { route: { screen: "Video" as const, videoId: "example" }, revision: 1, quote, signal: new AbortController().signal };
-    const confirmation = {
-      kind: "confirm" as const, input: { videoSlug: "example", maxCost: 30 }, approval: "fixture", read,
+  it("names the effect and formats every cost on the approval card", () => {
+    const card = {
+      id: 1, at: 0, status: "pending" as const, ceiling: 30,
       quote: { ...quote, maxCost: 30, replacements: [{
         path: "videos/example/audio/narration-intro.wav", metadataPath: "videos/example/audio/narration-intro.json",
       }] },
     };
-    const html = action({ ...ready, operation: confirmation, confirmation, pending: true });
-    expect(html).toContain('<dialog aria-label="Confirm voice generation">');
-    expect(html).toContain(">Generate voice-over</button>");
+    const render = (status: "pending" | "approved") => renderToStaticMarkup(createElement(VoiceApprovalCard, {
+      card: { ...card, status }, headingId: "approval", cancel: vi.fn(), confirm: vi.fn(),
+    }));
+    const html = render("pending");
+    expect(html).toContain(">Approve</button>");
+    expect(html).toContain('aria-label="Approve voice generation"');
+    expect(html).toContain('aria-label="Cancel voice generation"');
     expect(html).toContain('Estimated cost</dt><dd><span class="voice-cost">$0.00002</span>');
     expect(html).toContain('Maximum cost</dt><dd><span class="voice-cost">$0.00003</span>');
     expect(html).toContain('Remaining budget</dt><dd><span class="voice-cost">$0.00005</span>');
     expect(html).toContain('<ul class="voice-files"><li>videos/example/audio/narration-intro.wav</li>');
+    expect(render("approved")).toContain("Approval accepted");
+    expect(render("approved")).not.toContain("<button");
   });
 });

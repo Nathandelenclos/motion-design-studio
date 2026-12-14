@@ -5,7 +5,7 @@ export function ConfirmationDialog({ title, label = title, confirmLabel, childre
   label?: string;
   confirmLabel: string;
   children: ReactNode;
-  trigger: RefObject<HTMLButtonElement | null>;
+  trigger: RefObject<HTMLElement | null>;
   onCancel(): void;
   onConfirm(): void;
 }) {

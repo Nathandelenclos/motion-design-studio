@@ -42,7 +42,7 @@ const voiceOutput = z.strictObject({
 });
 
 export class StudioCommandFailure extends Error {
-  constructor(message: string, readonly code?: string) {
+  constructor(message: string, readonly code?: string, readonly invocationId?: string) {
     super(message);
   }
 }
@@ -119,6 +119,7 @@ export function studioClient(token: string) {
             ? error.message
             : "Studio could not load project data.",
           typeof error?.code === "string" ? error.code : undefined,
+          voiceEvent.shape.invocationId.safeParse(error?.invocationId).data,
         );
       }
       return response.json();
@@ -136,8 +137,12 @@ export function studioClient(token: string) {
       } catch (error) {
         if (!(error instanceof StudioApprovalRequired) || approval) throw error;
         const quote = studioVoiceQuote.safeParse(error.preview);
+        const directory = `videos/${input.videoSlug}/`;
         if (!quote.success || !quote.data.canExecute || quote.data.maxCost !== input.maxCost ||
-            quote.data.estimate > input.maxCost) {
+            quote.data.estimate > input.maxCost || !error.approval ||
+            quote.data.estimate > (quote.data.remainingBudget ?? 0) ||
+            quote.data.replacements.some(({ path, metadataPath }) =>
+              !path.startsWith(directory) || !metadataPath.startsWith(directory))) {
           throw new StudioCommandFailure("Studio returned an invalid voice confirmation.", "invalid-confirmation");
         }
         return { kind: "confirm", approval: error.approval, quote: quote.data } as const;

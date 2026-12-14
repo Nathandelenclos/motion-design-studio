@@ -6,6 +6,7 @@ const panelId = (tab: Tab) => `inspector-${tab.toLowerCase()}`;
 
 const focusTabs = new Map<string, Tab>([
   ["agent-request", "Agent"],
+  ["agent-conversation", "Agent"],
   ["script-title", "Script"],
   ["comments-title", "Comments"],
 ]);
@@ -14,9 +15,11 @@ export type InspectorHandle = { focus(target: string): boolean };
 
 export function Inspector({
   ref,
+  announcement,
   panel,
 }: {
   ref?: Ref<InspectorHandle>;
+  announcement: string;
   panel(tab: Tab, active: boolean): ReactNode;
 }) {
   const [selection, select] = useState<{ tab: Tab; target?: string }>({ tab: "Agent" });
@@ -39,6 +42,7 @@ export function Inspector({
 
   return (
     <aside className="inspector" aria-label="Inspector">
+      <p className="agent-announcement" role="status">{announcement}</p>
       <div className="inspector-tabs" role="tablist" aria-label="Inspector sections">
         {tabs.map((tab, index) => (
           <button
